@@ -105,10 +105,12 @@
     <DCCReference Include="ZDS-Booster\Systems\KPD3\BoosterKPD3.pas" />
     <DCCReference Include="ZDS-Booster\Systems\KPD3\BoosterKPD3Display.pas" />
     <DCCReference Include="ZDS-Booster\Systems\KPD3\BoosterKPD3Runtime.pas" />
+    <DCCReference Include="ZDS-Booster\UI\BoosterDraw2D.pas" />
     <DCCReference Include="ZDS-Booster\UI\BoosterMenu.pas" />
     <DCCReference Include="ZDS-Booster\UI\CheatMenu.pas" />
     <DCCReference Include="ZDS-Booster\UI\KeyboardPanel.pas" />
     <DCCReference Include="ZDS-Booster\UI\Menu.pas" />
+    <DCCReference Include="ZDS-Booster\World\BoosterMegaRealism.pas" />
     <DCCReference Include="ZDS-Booster\World\BoosterWorld.pas" />
   </ItemGroup>
 </Project>
