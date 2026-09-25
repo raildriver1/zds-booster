@@ -63,7 +63,35 @@ Color4 : boolean = false; VColor1: integer = 0; VColor2: integer = 0; VColor3: i
 var
 LColor : Array [1..4] of GLFloat;
 
+// ZDS-Booster: precomputed unit circle (cos/sin) shared by every circle /
+// rounded-rect primitive, so per-frame UI drawing never calls Sin/Cos.
+const
+  UNIT_CIRCLE_SEGMENTS = 64;
+var
+  UnitCircleCos, UnitCircleSin : array [0..UNIT_CIRCLE_SEGMENTS] of single;
+
+// Segment stride into the unit-circle table for a given radius
+// (1 = 64 segments, 2 = 32, 4 = 16). Small circles need fewer vertices.
+function CircleStride(Radius : integer) : integer;
+
 implementation
+
+function CircleStride(Radius : integer) : integer;
+begin
+ if Radius <= 6 then result:=4 else
+ if Radius <= 20 then result:=2 else
+ result:=1;
+end;
+
+procedure InitUnitCircle;
+var i : integer;
+begin
+ for i:=0 to UNIT_CIRCLE_SEGMENTS do
+ begin
+  UnitCircleCos[i]:=Cos(i*2*Pi/UNIT_CIRCLE_SEGMENTS);
+  UnitCircleSin[i]:=Sin(i*2*Pi/UNIT_CIRCLE_SEGMENTS);
+ end;
+end;
 
 procedure Begin2D; stdcall;
 begin
@@ -581,41 +609,53 @@ glEnable(GL_TEXTURE_2D);
 end;
 {------------------------------------------------------------------}
 procedure DrawCircle2D_Fill(Xpos, Ypos, Radius, Color : integer; Alpha : byte = 255); stdcall;
+var i, stride : integer;
 begin
+if Radius <= 0 then Exit;
 glDisable(GL_TEXTURE_2D);
-glPushMatrix();
  if Alpha<>255 then
  glEnable(GL_BLEND);
 glcolor4ub(GetRValue(Color),GetGValue(Color),GetBValue(Color),Alpha);
- glTranslatef(XPos, YPos, 0);
- gluDisk(QuadraticObject, 0, Radius, 24, 1);
+ // ZDS-Booster perf: one triangle fan from the precomputed table instead of
+ // glPushMatrix + gluDisk + glPopMatrix per circle.
+ stride:=CircleStride(Radius);
+ glBegin(GL_TRIANGLE_FAN);
+  glVertex2f(Xpos, Ypos);
+  i:=0;
+  while i<=UNIT_CIRCLE_SEGMENTS do
+  begin
+   glVertex2f(Xpos+UnitCircleCos[i]*Radius, Ypos+UnitCircleSin[i]*Radius);
+   Inc(i, stride);
+  end;
+ glEnd;
  if Alpha<>255 then
  glDisable(GL_BLEND);
-GlPopMatrix();
 glEnable(GL_TEXTURE_2D);
 end;
 {------------------------------------------------------------------}
 procedure DrawCircle2D(X, Y, Radius, Color : integer; Alpha : byte = 255); stdcall;
-const
- Pi2 = Pi * 2;
-var
- w: Word;
- S: Single;
- _x, _y: Integer;
+var i, stride : integer;
 begin
  Radius:= Abs(Radius);
-
- S:= Pi2 * Radius;
- W:= 0;
-
- while (w <= S) do
+ if Radius = 0 then Exit;
+ // ZDS-Booster perf: the original plotted every pixel of the circumference
+ // with its own PutPoint2D (glBegin/glEnd + state toggles per point).
+ // A single GL_LINE_LOOP gives the same 1px outline in one draw call.
+ glDisable(GL_TEXTURE_2D);
+ if Alpha<>255 then glEnable(GL_BLEND);
+ glLineWidth(1.0);
+ glcolor4ub(GetRValue(Color),GetGValue(Color),GetBValue(Color),Alpha);
+ stride:=CircleStride(Radius);
+ glBegin(GL_LINE_LOOP);
+  i:=0;
+  while i<UNIT_CIRCLE_SEGMENTS do
   begin
-   _x:= Round(X + Radius * Cos(Pi2 * w / s));
-   _y:= Round(Y - Radius * Sin(Pi2 * w / s));
-  if (_X>0) and (_Y>0) and (_X<InitResX) and (_Y<InitResY) then
-   PutPoint2D(_X,_Y,Color,Alpha);
-   Inc(w);
- end;
+   glVertex2f(X+0.5+UnitCircleCos[i]*Radius, Y+0.5-UnitCircleSin[i]*Radius);
+   Inc(i, stride);
+  end;
+ glEnd;
+ if Alpha<>255 then glDisable(GL_BLEND);
+ glEnable(GL_TEXTURE_2D);
 end;
 {------------------------------------------------------------------}
 procedure DrawEllipse2D(Center: TPoint; Radius0, Radius1, Vertices: Integer; Color: Cardinal; Alpha: byte=255); stdcall;
@@ -651,22 +691,53 @@ begin
 end;
 
 procedure DrawText2D(Font : Cardinal; X,Y : integer; Text : string; Color : integer; Alpha : integer = 255; Scale : real = 1.0); stdcall;
-var i : integer;
-s : string;
-Bukrect : TRect;
+var i, idx, SumW, GX, w, h : integer;
+    fw, fh, cx, cy, hw, hh, u0, v0, u1, v1 : single;
+    Started : boolean;
 begin
-if DGLFonts[Font].Load then
-begin
- s:='';
+// ZDS-Booster perf: the original called GetTextWidth on the growing prefix
+// and DrawTexture2D_Split (bind + push/pop matrix + glBegin/glEnd) for every
+// glyph, i.e. O(n^2) work and n draw calls per string. Glyph placement is
+// identical here (X + Round(prefixWidth*Scale), quad scaled around the glyph
+// center), but all glyphs go into a single GL_QUADS batch.
+if (Text='') or (Font>=Cardinal(Length(DGLFonts))) or (not DGLFonts[Font].Load) then Exit;
+Started:=false;
+SumW:=0;
+fw:=DGLFonts[Font].Width;
+fh:=DGLFonts[Font].Height;
  for i:=1 to length(Text) do
   begin
-   Bukrect.Left:=DGLFonts[Font].Buks[ord(Text[i])-32].X;
-   Bukrect.Top:=DGLFonts[Font].Buks[ord(Text[i])-32].Y;
-   Bukrect.Right:=Bukrect.Left+DGLFonts[Font].Buks[ord(Text[i])-32].W;
-   Bukrect.Bottom:=Bukrect.Top+DGLFonts[Font].Buks[ord(Text[i])-32].H;
-   DrawTexture2D_Split(DGLFonts[Font].Texture,X+GetTextWidth(Font,s,Scale),Y,DGLFonts[Font].Width,DGLFonts[Font].Height,0,Alpha,Color,Bukrect,Scale);
-   s:=s+text[i];
+   idx:=ord(Text[i])-32;
+   if idx<0 then Continue;
+   w:=DGLFonts[Font].Buks[idx].W;
+   h:=DGLFonts[Font].Buks[idx].H;
+   GX:=X+Round(SumW*Scale);
+   SumW:=SumW+w;
+   if not RectInScreen(GX,Y,w,h) then Continue;
+   if not Started then
+   begin
+    glEnable(GL_BLEND);
+    glBindTexture(GL_TEXTURE_2D, DGLFonts[Font].Texture);
+    glcolor4ub(GetRValue(Color),GetGValue(Color),GetBValue(Color),Alpha);
+    glBegin(GL_QUADS);
+    Started:=true;
+   end;
+   cx:=GX+w/2; cy:=Y+h/2;
+   hw:=w/2*Scale; hh:=h/2*Scale;
+   u0:=DGLFonts[Font].Buks[idx].X/fw;
+   v0:=DGLFonts[Font].Buks[idx].Y/fh;
+   u1:=(DGLFonts[Font].Buks[idx].X+DGLFonts[Font].Buks[idx].W)/fw;
+   v1:=(DGLFonts[Font].Buks[idx].Y+DGLFonts[Font].Buks[idx].H)/fh;
+   glTexCoord2f(u0, v0); glVertex2f(cx-hw, cy-hh);
+   glTexCoord2f(u1, v0); glVertex2f(cx+hw, cy-hh);
+   glTexCoord2f(u1, v1); glVertex2f(cx+hw, cy+hh);
+   glTexCoord2f(u0, v1); glVertex2f(cx-hw, cy+hh);
   end;
+if Started then
+begin
+ glEnd;
+ glDisable(GL_BLEND);
+ glBindTexture(GL_TEXTURE_2D, 0);
 end;
 end;
 {------------------------------------------------------------------}
@@ -686,7 +757,8 @@ end;
  end;
 r:=0;
 for i:=1 to length(Text) do
- r:=r+DGLFonts[Font].Buks[ord(Text[i])-32].W;
+ if ord(Text[i])>=32 then
+ r:=r+integer(DGLFonts[Font].Buks[ord(Text[i])-32].W);
 result:=round(r*Scale);
 end;
 {------------------------------------------------------------------}
@@ -710,8 +782,12 @@ end;
  end;
 r:=0;
 for i:=1 to length(Text) do
- r:=max(DGLFonts[Font].Buks[ord(Text[i])-32].H,r);
+ if ord(Text[i])>=32 then
+ r:=max(integer(DGLFonts[Font].Buks[ord(Text[i])-32].H),r);
 result:=round(r*Scale);
 end;
+
+initialization
+  InitUnitCircle;
 
 end.
