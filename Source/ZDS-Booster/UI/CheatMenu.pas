@@ -230,7 +230,8 @@ procedure LoadConfig; stdcall;
 implementation
 
 uses
-  EngineCore, CustomImages3D; // EngineCore только в implementation — иначе circular reference
+  EngineCore, CustomImages3D, // EngineCore только в implementation — иначе circular reference
+  BoosterConfigText, BoosterDraw2D;
 
 const
   FREECAM_CONTROL_COUNT = 2;
@@ -256,7 +257,12 @@ var
   MenuVisible: Boolean = False;
   Settings: TCheatSettings;
   RenderWindow, WorldWindow, LocomotiveWindow, MenuWindow: TWindow;
-  LastFrameTime: Cardinal = 0;
+  // Время прошлого кадра анимаций в секундах (QueryPerformanceCounter).
+  // GetTickCount тикает с шагом ~15.6 мс, из-за чего DeltaTime скакал
+  // 0/15/16 мс и анимации окон заметно дёргались на 120+ Гц.
+  LastFrameTime: Double = 0;
+  // DeltaTime последнего кадра — нужен HoverFor для плавной подсветки.
+  FrameDeltaTime: Single = 0.016;
   
   // === ПЕРЕМЕННЫЕ ДЛЯ ЯЗЫКА ===
   CurrentLanguage: TLanguage = langRussian;
@@ -274,8 +280,13 @@ var
   PendingApply: Boolean = False;
   
   // === ОПТИМИЗАЦИЯ: Ограничение частоты чтения конфига ===
+  // Раз в ConfigReadInterval проверяем только «штамп» файла (время записи +
+  // размер, без открытия). Полный LoadConfig — лишь когда файл реально
+  // изменился (например, Alt+X в DrawFunc3D.SaveConfigLocal). Раньше при
+  // открытом меню файл парсился целиком 5 раз в секунду → микрофризы.
   LastConfigReadTime: Cardinal = 0;
-  ConfigReadInterval: Cardinal = 200;
+  ConfigReadInterval: Cardinal = 250;
+  ConfigFileStamp: Int64 = 0;
   
   // Переменные для патча "Новые позиции КЛУБ"
   ClubPositionsPatched: Boolean = False;
@@ -365,22 +376,33 @@ const
   CORNER_RADIUS = 12.0;
   DRAG_EXPANSION = 25.0; // Расширение окна при перетаскивании
 
-  // Apple Dark Mode palette
-  COLOR_BACKGROUND = $1C1C1E;      // systemBackground (dark)
-  COLOR_SURFACE = $2C2C2E;         // secondarySystemBackground
-  COLOR_SURFACE_VARIANT = $3A3A3C; // tertiarySystemBackground
-  COLOR_PRIMARY = $0A84FF;         // systemBlue
-  COLOR_PRIMARY_VARIANT = $0064D2; // systemBlue (darker)
-  COLOR_ACCENT = $34C759;          // systemGreen (toggle ON)
-  COLOR_ON_SURFACE = $F5F5F7;      // label (primary text)
-  COLOR_ON_PRIMARY = $FFFFFF;      // white
-  COLOR_BORDER = $38383A;          // separator
-  COLOR_BORDER_LIGHT = $48484A;    // separator (opaque)
-  COLOR_SUCCESS = $30D158;         // systemGreen
-  COLOR_WARNING = $FF9F0A;         // systemOrange
-  COLOR_SHADOW = $000000;
-  COLOR_TOGGLE_OFF = $636366;      // systemGray (toggle track OFF)
-  COLOR_SECONDARY_LABEL = $8E8E93; // secondaryLabel
+  // Dark palette (macOS-like). ВНИМАНИЕ: DrawFunc2D принимает COLORREF
+  // ($BBGGRR), поэтому hex ниже записан в BGR, а в комментарии — привычный
+  // #RRGGBB. Раньше палитра была записана в RGB и «системный синий» на
+  // экране выходил оранжевым, а «оранжевый» — синим.
+  COLOR_BACKGROUND      = $201C1B;  // #1B1C20 тело окна
+  COLOR_SURFACE         = $2D2725;  // #25272D панели секций
+  COLOR_SURFACE_VARIANT = $3A3330;  // #30333A кнопки / треки
+  COLOR_HEADER_TOP      = $3A332F;  // #2F333A заголовок окна (верх градиента)
+  COLOR_HEADER_BOTTOM   = $2E2926;  // #26292E заголовок окна (низ градиента)
+  COLOR_PRIMARY         = $FF840A;  // #0A84FF systemBlue
+  COLOR_PRIMARY_VARIANT = $DB6A0A;  // #0A6ADB systemBlue (темнее)
+  COLOR_PRIMARY_HOVER   = $FF9C40;  // #409CFF systemBlue (светлее)
+  COLOR_ACCENT          = $58D130;  // #30D158 systemGreen (toggle ON)
+  COLOR_ACCENT_HOVER    = $6FDE4A;  // #4ADE6F
+  COLOR_ON_SURFACE      = $F7F2F2;  // #F2F2F7 основной текст
+  COLOR_ON_PRIMARY      = $FFFFFF;  // белый
+  COLOR_BORDER          = $433C3A;  // #3A3C43 разделители
+  COLOR_BORDER_LIGHT    = $5E5653;  // #53565E контуры
+  COLOR_SUCCESS         = $58D130;  // #30D158
+  COLOR_WARNING         = $0A9FFF;  // #FF9F0A systemOrange
+  COLOR_LINK            = $FFB564;  // #64B5FF ссылки
+  COLOR_SHADOW          = $000000;
+  COLOR_TOGGLE_OFF      = $4A423F;  // #3F424A трек выключенного тумблера
+  COLOR_SECONDARY_LABEL = $938E8E;  // #8E8E93 вторичный текст
+
+  PANEL_RADIUS  = 10;  // скругление панелей секций
+  BUTTON_RADIUS = 6;   // скругление кнопок / полей
 
 // === МАССИВЫ ТЕКСТОВ ДЛЯ РАЗНЫХ ЯЗЫКОВ ===
 type
@@ -671,6 +693,16 @@ begin
   Result := A + (B - A) * T;
 end;
 
+// Экспоненциальное приближение Current к Target, не зависящее от FPS.
+function Approach(Current, Target, Speed, DeltaTime: Single): Single;
+var
+  K: Single;
+begin
+  K := 1.0 - Exp(-Speed * DeltaTime);
+  Result := Current + (Target - Current) * K;
+  if Abs(Target - Result) < 0.002 then Result := Target;
+end;
+
 function LerpColor(ColorA, ColorB: Integer; T: Single): Integer;
 var
   RA, GA, BA: Byte;
@@ -757,31 +789,49 @@ begin
   DrawText2D(0, X, Y, Text, Color, Alpha, Size);
 end;
 
-// Простая но эффективная отрисовка прямоугольника с границами
+// Кнопка / поле: скруглённый прямоугольник с тонким контуром.
 procedure DrawStyledRect(X, Y, Width, Height: Integer; Color: Integer; Alpha: Integer; Filled: Boolean; BorderColor: Integer = 0);
+var
+  R: Integer;
 begin
+  R := BUTTON_RADIUS;
+  if R > Height div 3 then R := Height div 3;
   if Filled then
-    DrawRectangle2D(X, Y, Width, Height, Color, Alpha, True);
-  
-  // Рамка
-  DrawRectangle2D(X, Y, Width, Height, BorderColor, Alpha div 2, False);
+    DrawRoundRect2D(X, Y, Width, Height, R, Color, Alpha);
+  DrawRoundRectOutline2D(X, Y, Width, Height, R, BorderColor, Alpha div 2);
 end;
 
-// Apple-style soft multi-layer shadow (diffused, larger spread)
+// Мягкая тень окна: одна заливка + градиентное кольцо (2 draw call'а
+// вместо пяти полупрозрачных прямоугольников).
 procedure DrawShadow(X, Y, Width, Height: Integer; Alpha: Integer; Intensity: Single = 1.0);
-var
-  i: Integer;
-  LayerAlpha: Integer;
-  Spread: Integer;
 begin
-  // Multiple layers with increasing spread and decreasing opacity
-  for i := 1 to 5 do
-  begin
-    Spread := Round(i * 3 * Intensity);
-    LayerAlpha := Round(Alpha * Intensity / (4 + i * 3));
-    if LayerAlpha > 0 then
-      DrawRectangle2D(X - Spread div 3, Y + Spread, Width + Spread, Height + Spread div 2, COLOR_SHADOW, LayerAlpha, True);
-  end;
+  DrawSoftShadow2D(X, Y, Width, Height, Round(CORNER_RADIUS),
+    Round(6 + 12 * Intensity), Round(3 + 5 * Intensity),
+    COLOR_SHADOW, Round(Alpha * 0.55));
+end;
+
+// Панель раскрытой секции (фон под слайдерами / чекбоксами).
+procedure DrawSectionPanel(X, Y, Width, Height: Integer; Alpha: Integer);
+var
+  R: Integer;
+begin
+  if Height <= 0 then Exit;
+  R := PANEL_RADIUS;
+  if R > Height div 2 then R := Height div 2;
+  DrawRoundRect2D(X, Y, Width, Height, R, COLOR_SURFACE, Alpha);
+  DrawRoundRectOutline2D(X, Y, Width, Height, R, COLOR_BORDER, Alpha div 2);
+end;
+
+// Панель Dev Editor'а: заливка + контур со скруглением.
+procedure DrawPanel(X, Y, Width, Height: Integer; FillColor, FillAlpha,
+  BorderColor, BorderAlpha: Integer);
+var
+  R: Integer;
+begin
+  R := BUTTON_RADIUS;
+  if R > Height div 3 then R := Height div 3;
+  DrawRoundRect2D(X, Y, Width, Height, R, FillColor, FillAlpha);
+  DrawRoundRectOutline2D(X, Y, Width, Height, R, BorderColor, BorderAlpha);
 end;
 
 function InRect(X, Y, RX, RY, RW, RH: Integer): Boolean;
@@ -3281,7 +3331,8 @@ var
     Result := True;
   end;
 begin
-  if not FileExists('zdbooster.cfg') then Exit;
+  ConfigFileStamp := BoosterFileStamp('zdbooster.cfg');
+  if ConfigFileStamp = 0 then Exit;
 
   OldFreecamState := Settings.Freecam;
   
@@ -3552,8 +3603,9 @@ begin
 
   if (CurrentTime - LastConfigReadTime) >= ConfigReadInterval then
   begin
-    LoadConfig;
     LastConfigReadTime := CurrentTime;
+    if BoosterFileStamp('zdbooster.cfg') <> ConfigFileStamp then
+      LoadConfig;
   end;
 end;
 
@@ -3676,6 +3728,8 @@ begin
     end;
 
     CloseFile(F);
+    // Свою же запись не перечитываем в LoadConfigThrottled.
+    ConfigFileStamp := BoosterFileStamp('zdbooster.cfg');
   except
     on E: Exception do
     begin
@@ -3970,24 +4024,22 @@ begin
 end;
 
 // Функция трансформации координат с поворотом
-procedure TransformCoords(var X, Y: Integer; CenterX, CenterY: Integer; Scale, Rotation: Single);
+// Монотонные часы высокого разрешения для анимаций меню (секунды).
 var
-  DX, DY: Single;
-  NewX, NewY: Single;
-begin
-  // Смещаем в начало координат
-  DX := (X - CenterX) * Scale;
-  DY := (Y - CenterY) * Scale;
-  
-  // Поворачиваем
-  NewX := DX * Cos(Rotation) - DY * Sin(Rotation);
-  NewY := DX * Sin(Rotation) + DY * Cos(Rotation);
-  
-  // Возвращаем обратно
-  X := Round(CenterX + NewX);
-  Y := Round(CenterY + NewY);
-end;
+  MenuClockFreq: Int64 = 0;
 
+function MenuClockSeconds: Double;
+var
+  Counter: Int64;
+begin
+  if MenuClockFreq = 0 then
+    if not QueryPerformanceFrequency(MenuClockFreq) then
+      MenuClockFreq := -1;
+  if (MenuClockFreq > 0) and QueryPerformanceCounter(Counter) then
+    Result := Counter / MenuClockFreq
+  else
+    Result := GetTickCount / 1000.0;
+end;
 
 procedure AnimateWindow(var Win: TWindow; DeltaTime: Single; CanAnimate: Boolean; Progress: Single; CenterX, CenterY: Integer);
 const
@@ -3998,24 +4050,19 @@ const
   TY_SPEED   = 9.0;
   DRAG_SPEED = 14.0;
 begin
+  // Approach() = 1-exp(-speed*dt): та же «скорость» на 60 и на 240 Гц и
+  // без перелёта цели на просадках FPS (раньше x += d*speed*dt).
   if CanAnimate then
   begin
-    if Abs(Win.Alpha - Win.TargetAlpha) > 0.005 then
-      Win.Alpha := Win.Alpha + (Win.TargetAlpha - Win.Alpha) * FADE_SPEED * DeltaTime;
-    if Abs(Win.Scale - Win.TargetScale) > 0.005 then
-      Win.Scale := Win.Scale + (Win.TargetScale - Win.Scale) * SCALE_SPEED * DeltaTime;
-    if Abs(Win.Rotation - Win.TargetRotation) > 0.001 then
-      Win.Rotation := Win.Rotation + (Win.TargetRotation - Win.Rotation) * ROT_SPEED * DeltaTime;
-    if Abs(Win.TranslateY - Win.TargetTranslateY) > 0.5 then
-      Win.TranslateY := Win.TranslateY + (Win.TargetTranslateY - Win.TranslateY) * TY_SPEED * DeltaTime;
-    if Abs(Win.TransformProgress - Win.TargetTransformProgress) > 0.005 then
-      Win.TransformProgress := Win.TransformProgress + (Win.TargetTransformProgress - Win.TransformProgress) * POS_SPEED * DeltaTime;
-    if Abs(Win.ShadowIntensity - Win.TargetShadowIntensity) > 0.005 then
-      Win.ShadowIntensity := Win.ShadowIntensity + (Win.TargetShadowIntensity - Win.ShadowIntensity) * FADE_SPEED * DeltaTime;
+    Win.Alpha := Approach(Win.Alpha, Win.TargetAlpha, FADE_SPEED, DeltaTime);
+    Win.Scale := Approach(Win.Scale, Win.TargetScale, SCALE_SPEED, DeltaTime);
+    Win.Rotation := Approach(Win.Rotation, Win.TargetRotation, ROT_SPEED, DeltaTime);
+    Win.TranslateY := Approach(Win.TranslateY, Win.TargetTranslateY, TY_SPEED, DeltaTime);
+    Win.TransformProgress := Approach(Win.TransformProgress, Win.TargetTransformProgress, POS_SPEED, DeltaTime);
+    Win.ShadowIntensity := Approach(Win.ShadowIntensity, Win.TargetShadowIntensity, FADE_SPEED, DeltaTime);
   end;
   // Ширина при перетаскивании анимируется всегда, независимо от SpawnDelay
-  if Abs(Win.DragWidthExpansion - Win.TargetDragWidthExpansion) > 0.1 then
-    Win.DragWidthExpansion := Win.DragWidthExpansion + (Win.TargetDragWidthExpansion - Win.DragWidthExpansion) * DRAG_SPEED * DeltaTime;
+  Win.DragWidthExpansion := Approach(Win.DragWidthExpansion, Win.TargetDragWidthExpansion, DRAG_SPEED, DeltaTime);
   // Позиция (центр -> финальная) движется по общему MenuAnimationProgress
   if not Win.IsDragging then
   begin
@@ -4028,20 +4075,34 @@ end;
 // helpers; UpdateAnimations должна вызвать PaperDragTick на каждом кадре.
 procedure PaperDragTick(var Win: TWindow); forward;
 
+// Плавное приближение секции к 0/1 (expand/collapse). Скорость та же, что
+// была у ручных копий этого кода (5.0/сек), плюс ease при отрисовке.
+procedure AnimateSection(var Section: TExpandableSection; DeltaTime: Single);
+begin
+  if Section.Expanded then
+    Section.AnimProgress := Section.AnimProgress + 5.0 * DeltaTime
+  else
+    Section.AnimProgress := Section.AnimProgress - 5.0 * DeltaTime;
+  if Section.AnimProgress < 0 then Section.AnimProgress := 0;
+  if Section.AnimProgress > 1 then Section.AnimProgress := 1;
+end;
+
 procedure UpdateAnimations;
 var
-  CurrentTime: Cardinal;
+  CurrentTime: Double;
   DeltaTime: Single;
   CenterX, CenterY: Integer;
 begin
-  CurrentTime := GetTickCount;
+  CurrentTime := MenuClockSeconds;
   if LastFrameTime = 0 then LastFrameTime := CurrentTime;
 
-  DeltaTime := (CurrentTime - LastFrameTime) / 1000.0;
+  DeltaTime := CurrentTime - LastFrameTime;
+  if DeltaTime < 0 then DeltaTime := 0;
   if DeltaTime > 0.1 then DeltaTime := 0.1;
   LastFrameTime := CurrentTime;
+  FrameDeltaTime := DeltaTime;
 
-  if PendingApply and ((CurrentTime - LastApplyTime) >= ApplyInterval) then
+  if PendingApply and ((GetTickCount - LastApplyTime) >= ApplyInterval) then
     ApplySettingsThrottled;
 
   // Таймер для каскада появления окон: растёт во время открытия, сбрасывается при закрытии
@@ -4054,8 +4115,7 @@ begin
     MenuOpenTimer := 0.0;
 
   // === АНИМАЦИЯ ОБЩЕГО СОСТОЯНИЯ МЕНЮ ===
-  if Abs(MenuAnimationProgress - MenuTargetProgress) > 0.005 then
-    MenuAnimationProgress := MenuAnimationProgress + (MenuTargetProgress - MenuAnimationProgress) * MenuAnimationSpeed * DeltaTime;
+  MenuAnimationProgress := Approach(MenuAnimationProgress, MenuTargetProgress, MenuAnimationSpeed, DeltaTime);
 
   CenterX := InitResX div 2;
   CenterY := InitResY div 2;
@@ -4075,107 +4135,13 @@ begin
   AnimateWindow(MenuWindow,       DeltaTime, (not MenuVisible) or (MenuOpenTimer >= MenuWindow.SpawnDelay),       MenuAnimationProgress, CenterX, CenterY);
   
   // Анимация секций
-  with Settings do
-  begin
-    // Freecam секция
-    if FreecamSection.Expanded then
-    begin
-      if FreecamSection.AnimProgress < 1.0 then
-        FreecamSection.AnimProgress := FreecamSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if FreecamSection.AnimProgress > 0.0 then
-        FreecamSection.AnimProgress := FreecamSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if FreecamSection.AnimProgress < 0 then FreecamSection.AnimProgress := 0;
-    if FreecamSection.AnimProgress > 1 then FreecamSection.AnimProgress := 1;
-    
-    // MainCamera секция
-    if MainCameraSection.Expanded then
-    begin
-      if MainCameraSection.AnimProgress < 1.0 then
-        MainCameraSection.AnimProgress := MainCameraSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if MainCameraSection.AnimProgress > 0.0 then
-        MainCameraSection.AnimProgress := MainCameraSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if MainCameraSection.AnimProgress < 0 then MainCameraSection.AnimProgress := 0;
-    if MainCameraSection.AnimProgress > 1 then MainCameraSection.AnimProgress := 1;
-    
-    // MaxVisibleDistance секция
-    if MaxVisibleDistanceSection.Expanded then
-    begin
-      if MaxVisibleDistanceSection.AnimProgress < 1.0 then
-        MaxVisibleDistanceSection.AnimProgress := MaxVisibleDistanceSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if MaxVisibleDistanceSection.AnimProgress > 0.0 then
-        MaxVisibleDistanceSection.AnimProgress := MaxVisibleDistanceSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if MaxVisibleDistanceSection.AnimProgress < 0 then MaxVisibleDistanceSection.AnimProgress := 0;
-    if MaxVisibleDistanceSection.AnimProgress > 1 then MaxVisibleDistanceSection.AnimProgress := 1;
-
-    // PostFX секция (Phase 1 + Phase 2). Та же 5x exponential glide, что и
-    // у остальных раскрывающихся секций — глаз не различает разницы.
-    if PostFXSection.Expanded then
-    begin
-      if PostFXSection.AnimProgress < 1.0 then
-        PostFXSection.AnimProgress := PostFXSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if PostFXSection.AnimProgress > 0.0 then
-        PostFXSection.AnimProgress := PostFXSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if PostFXSection.AnimProgress < 0 then PostFXSection.AnimProgress := 0;
-    if PostFXSection.AnimProgress > 1 then PostFXSection.AnimProgress := 1;
-
-    // Developer секция
-    if DeveloperSection.Expanded then
-    begin
-      if DeveloperSection.AnimProgress < 1.0 then
-        DeveloperSection.AnimProgress := DeveloperSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if DeveloperSection.AnimProgress > 0.0 then
-        DeveloperSection.AnimProgress := DeveloperSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if DeveloperSection.AnimProgress < 0 then DeveloperSection.AnimProgress := 0;
-    if DeveloperSection.AnimProgress > 1 then DeveloperSection.AnimProgress := 1;
-
-    // Free Walk секция
-    if FreeWalkSection.Expanded then
-    begin
-      if FreeWalkSection.AnimProgress < 1.0 then
-        FreeWalkSection.AnimProgress := FreeWalkSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if FreeWalkSection.AnimProgress > 0.0 then
-        FreeWalkSection.AnimProgress := FreeWalkSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if FreeWalkSection.AnimProgress < 0 then FreeWalkSection.AnimProgress := 0;
-    if FreeWalkSection.AnimProgress > 1 then FreeWalkSection.AnimProgress := 1;
-
-    // NewSky секция
-    if NewSkySection.Expanded then
-    begin
-      if NewSkySection.AnimProgress < 1.0 then
-        NewSkySection.AnimProgress := NewSkySection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if NewSkySection.AnimProgress > 0.0 then
-        NewSkySection.AnimProgress := NewSkySection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if NewSkySection.AnimProgress < 0 then NewSkySection.AnimProgress := 0;
-    if NewSkySection.AnimProgress > 1 then NewSkySection.AnimProgress := 1;
-  end;
+  AnimateSection(Settings.FreecamSection, DeltaTime);
+  AnimateSection(Settings.MainCameraSection, DeltaTime);
+  AnimateSection(Settings.MaxVisibleDistanceSection, DeltaTime);
+  AnimateSection(Settings.PostFXSection, DeltaTime);
+  AnimateSection(Settings.DeveloperSection, DeltaTime);
+  AnimateSection(Settings.FreeWalkSection, DeltaTime);
+  AnimateSection(Settings.NewSkySection, DeltaTime);
 end;
 
 
@@ -4378,7 +4344,7 @@ begin
   SyncMegaRealismConfig(Settings.MegaRealism, Settings.MegaRealismCityIndex);
 
   // Инициализация окон с transform анимацией
-  RenderWindow.Title := GetText('RenderTitle');
+  RenderWindow.Title := LanguageTexts[CurrentLanguage].RenderTitle;
   RenderWindow.X := 50;
   RenderWindow.Y := 70;
   RenderWindow.Width := 310;
@@ -4402,7 +4368,7 @@ begin
   RenderWindow.TargetShadowIntensity := 0.8;
   RenderWindow.SpawnDelay := 0.0;
   
-  WorldWindow.Title := GetText('WorldTitle');
+  WorldWindow.Title := LanguageTexts[CurrentLanguage].WorldTitle;
   WorldWindow.X := 440;
   WorldWindow.Y := 70;
   WorldWindow.Width := 310;
@@ -4426,7 +4392,7 @@ begin
   WorldWindow.TargetShadowIntensity := 0.8;
   WorldWindow.SpawnDelay := 0.1;
   
-  LocomotiveWindow.Title := GetText('LocomotiveTitle');
+  LocomotiveWindow.Title := LanguageTexts[CurrentLanguage].LocomotiveTitle;
   LocomotiveWindow.X := 830;
   LocomotiveWindow.Y := 70;
   LocomotiveWindow.Width := 310;
@@ -4450,7 +4416,7 @@ begin
   LocomotiveWindow.TargetShadowIntensity := 0.8;
   LocomotiveWindow.SpawnDelay := 0.2;
   
-  MenuWindow.Title := GetText('MenuTitle');
+  MenuWindow.Title := LanguageTexts[CurrentLanguage].MenuTitle;
   MenuWindow.X := 1220;
   MenuWindow.Y := 70;
   MenuWindow.Width := 320;
@@ -4500,24 +4466,83 @@ begin
   end;
 end;
 
-// Универсальный hover-detection. Возвращает 1.0 если курсор находится
-// внутри прямоугольника (X, Y, W, H), иначе 0.0. Координаты курсора берутся
-// из глобальных MoveXcoord / MoveYcoord (screen-space, обновляются движком
-// каждый кадр), те же что используют гизмо и hover в DrawPostFXToggles.
+// Универсальный hover-detection с плавной анимацией. Возвращает 0..1:
+// 1.0 когда курсор уже какое-то время внутри прямоугольника (X, Y, W, H).
+// Координаты курсора — глобальные MoveXcoord / MoveYcoord (screen-space),
+// те же, что используют гизмо и DrawPostFXToggles.
 //
-// Бинарный (0/1) вместо плавной анимации: DrawModernToggle/Checkbox внутри
-// уже лерпит цвета через LerpColor(...) — на глаз получается мягкий
-// переход за счёт сглаживания между кадрами.
+// Раньше hover был бинарным (0/1) и подсветка «щёлкала». Теперь для
+// каждого прямоугольника в маленьком кэше хранится своё значение, которое
+// экспоненциально догоняет цель — ~80 мс на полный переход. Ключ кэша —
+// сам прямоугольник: у неподвижных элементов он стабилен между кадрами.
+type
+  THoverSlot = record
+    Key: Int64;
+    Value: Single;
+    LastFrame: Cardinal;
+  end;
+
+const
+  HOVER_SLOT_COUNT = 96;
+  HOVER_SPEED      = 22.0;
+  TOGGLE_SPEED     = 16.0;
+  HOVER_TAG_HOVER  = 0;
+  HOVER_TAG_TOGGLE = 1;
+
+var
+  HoverSlots: array[0..HOVER_SLOT_COUNT - 1] of THoverSlot;
+  HoverFrame: Cardinal = 1;
+
+// Анимированное значение 0..1, привязанное к прямоугольнику (X,Y,W,H) и
+// тегу. Первое появление — InitValue, далее экспоненциально к Target.
+// Кэш на HOVER_SLOT_COUNT слотов; вытесняется самый давно не использованный.
+function SmoothValue(Tag, X, Y, W, H: Integer; Target, InitValue, Speed: Single): Single;
+var
+  I, Slot, Oldest: Integer;
+  Key: Int64;
+begin
+  Key := (Int64(Tag and $F) shl 60) or (Int64(X and $FFFF) shl 44) or
+         (Int64(Y and $FFFF) shl 28) or (Int64(W and $3FFF) shl 14) or
+         Int64(H and $3FFF);
+  Slot := -1;
+  Oldest := 0;
+  for I := 0 to HOVER_SLOT_COUNT - 1 do
+  begin
+    if (HoverSlots[I].LastFrame <> 0) and (HoverSlots[I].Key = Key) then
+    begin
+      Slot := I;
+      Break;
+    end;
+    if HoverSlots[I].LastFrame < HoverSlots[Oldest].LastFrame then
+      Oldest := I;
+  end;
+
+  if Slot < 0 then
+  begin
+    Slot := Oldest;
+    HoverSlots[Slot].Key := Key;
+    HoverSlots[Slot].Value := InitValue;
+  end
+  else if HoverSlots[Slot].LastFrame <> HoverFrame then
+    HoverSlots[Slot].Value := Approach(HoverSlots[Slot].Value, Target,
+      Speed, FrameDeltaTime);
+
+  HoverSlots[Slot].LastFrame := HoverFrame;
+  Result := HoverSlots[Slot].Value;
+end;
+
 function HoverFor(X, Y, W, H: Integer): Single;
 var
   MX, MY: Integer;
+  Target: Single;
 begin
   MX := Round(MoveXcoord);
   MY := Round(MoveYcoord);
   if (MX >= X) and (MX < X + W) and (MY >= Y) and (MY < Y + H) then
-    Result := 1.0
+    Target := 1.0
   else
-    Result := 0.0;
+    Target := 0.0;
+  Result := SmoothValue(HOVER_TAG_HOVER, X, Y, W, H, Target, 0.0, HOVER_SPEED);
 end;
 
 function ClampF(V, A, B: Single): Single;
@@ -4581,128 +4606,109 @@ begin
   end;
 end;
 
-// Apple-style rounded checkbox (filled circle when checked)
+// Checkbox: скруглённый квадрат 18x18 (заливка + галочка когда включён).
 procedure DrawModernCheckbox(X, Y: Integer; Text: string; Checked: Boolean; Alpha: Integer; HoverProgress: Single = 0.0);
+const
+  SZ = 18;
 var
-  CX, CY, R: Integer;
-  BgColor, CheckColor, TextColor: Integer;
+  CX, CY: Integer;
+  TextColor: Integer;
 begin
-  R := 9;
-  CX := X + R;
-  CY := Y + R;
+  CX := X + SZ div 2;
+  CY := Y + SZ div 2;
 
   if Checked then
   begin
-    BgColor := LerpColor(COLOR_PRIMARY, $0A94FF, HoverProgress);
-    CheckColor := COLOR_ON_PRIMARY;
+    DrawRoundRect2D(X, Y, SZ, SZ, 5,
+      LerpColor(COLOR_PRIMARY, COLOR_PRIMARY_HOVER, HoverProgress), Alpha);
+    DrawLine2D(CX - 5, CY, CX - 1, CY + 4, COLOR_ON_PRIMARY, Alpha, 2.0, True);
+    DrawLine2D(CX - 1, CY + 4, CX + 5, CY - 4, COLOR_ON_PRIMARY, Alpha, 2.0, True);
     TextColor := COLOR_ON_SURFACE;
   end
   else
   begin
-    BgColor := COLOR_SURFACE;
-    CheckColor := COLOR_ON_PRIMARY;
-    TextColor := LerpColor(COLOR_ON_SURFACE, COLOR_ON_PRIMARY, HoverProgress * 0.3);
+    DrawRoundRect2D(X, Y, SZ, SZ, 5, COLOR_SURFACE_VARIANT, Alpha);
+    DrawRoundRectOutline2D(X, Y, SZ, SZ, 5,
+      LerpColor(COLOR_BORDER_LIGHT, COLOR_PRIMARY, HoverProgress), Alpha);
+    TextColor := LerpColor(COLOR_SECONDARY_LABEL, COLOR_ON_SURFACE, 0.6 + 0.4 * HoverProgress);
   end;
 
-  if Checked then
-  begin
-    // Filled blue circle
-    DrawCircle2D_Fill(CX, CY, R, BgColor, Alpha);
-    // Checkmark
-    DrawLine2D(CX - 4, CY, CX - 1, CY + 3, CheckColor, Alpha, 2.0, True);
-    DrawLine2D(CX - 1, CY + 3, CX + 4, CY - 3, CheckColor, Alpha, 2.0, True);
-  end
-  else
-  begin
-    // Empty circle with border
-    DrawCircle2D(CX, CY, R, LerpColor(COLOR_BORDER_LIGHT, COLOR_PRIMARY, HoverProgress), Alpha);
-  end;
-
-  // Text label
-  DrawModernText(X + R * 2 + 10, Y - 1, Text, TextColor, Alpha, 0.75);
+  DrawModernText(X + SZ + 10, Y - 1, Text, TextColor, Alpha, 0.75);
 end;
 
-// Apple-style slider (thin track, large rounded thumb with shadow)
+// Slider: тонкий скруглённый трек, активная часть systemBlue, белый thumb
+// с тенью и мягким ореолом при наведении/перетаскивании.
 procedure DrawModernSlider(X, Y: Integer; var Slider: TSlider; Text: string; Alpha: Integer; WinScale: Single = 1.0);
 var
-  Progress: Single;
+  Progress, Glow: Single;
   SliderX: Integer;
   ValueText: string;
-  TrackColor, ActiveColor, ThumbColor: Integer;
   ThumbSize: Integer;
   ScaledWidth: Integer;
-  TrackY, TrackH: Integer;
+  TrackY, TrackH, ActiveW: Integer;
 begin
   if Alpha <= 0 then Exit;
 
   ScaledWidth := Round(SLIDER_WIDTH * WinScale);
-  Progress := (Slider.Value - Slider.MinValue) / (Slider.MaxValue - Slider.MinValue);
+  if Slider.MaxValue > Slider.MinValue then
+    Progress := (Slider.Value - Slider.MinValue) / (Slider.MaxValue - Slider.MinValue)
+  else
+    Progress := 0;
+  if Progress < 0 then Progress := 0;
+  if Progress > 1 then Progress := 1;
   SliderX := X + Round(Progress * ScaledWidth);
 
   ValueText := FormatValue(Slider.Value);
+  if Slider.IsDragging then Glow := 1.0 else Glow := Slider.HoverProgress;
+  ThumbSize := Round(8 + Glow * 2);
 
-  // Colors
-  TrackColor := COLOR_SURFACE_VARIANT;
-  ActiveColor := COLOR_PRIMARY;
-  ThumbColor := COLOR_ON_PRIMARY;
-  ThumbSize := Round(9 + Slider.HoverProgress * 2);
-
-  // Label + value (secondary label color for value)
+  // Подпись слева, значение — выровнено по правому краю трека.
   DrawModernText(X, Y - 22, Text, COLOR_ON_SURFACE, Alpha, 0.7);
-  DrawModernText(X + Round(ScaledWidth * 0.7), Y - 22, ValueText, COLOR_SECONDARY_LABEL, Alpha, 0.65);
+  DrawModernText(X + ScaledWidth - GetTextWidth(0, ValueText, 0.65), Y - 22,
+    ValueText, LerpColor(COLOR_SECONDARY_LABEL, COLOR_PRIMARY_HOVER, Glow), Alpha, 0.65);
 
-  // Thin track (4px height, centered)
   TrackH := 4;
   TrackY := Y + 10 - TrackH div 2;
+  DrawPill2D(X, TrackY, ScaledWidth, TrackH, COLOR_SURFACE_VARIANT, Alpha);
+  ActiveW := Round(Progress * ScaledWidth);
+  if ActiveW >= TrackH then
+    DrawPill2D(X, TrackY, ActiveW, TrackH, COLOR_PRIMARY, Alpha);
 
-  // Inactive track (full width, simple rectangle)
-  DrawRectangle2D(X, TrackY, ScaledWidth, TrackH, TrackColor, Alpha, True);
-
-  // Active track (left part)
-  if Progress > 0.01 then
-    DrawRectangle2D(X, TrackY, Round(Progress * ScaledWidth), TrackH, ActiveColor, Alpha, True);
-
-  // Thumb: shadow + white circle
-  DrawCircle2D_Fill(SliderX + 1, Y + 11, ThumbSize, COLOR_SHADOW, Alpha div 5);
-  DrawCircle2D_Fill(SliderX, Y + 10, ThumbSize, ThumbColor, Alpha);
+  // Ореол, тень, thumb
+  if Glow > 0.01 then
+    DrawCircle2D_Fill(SliderX, Y + 10, ThumbSize + 5, COLOR_PRIMARY, Round(Alpha * 0.25 * Glow));
+  DrawCircle2D_Fill(SliderX, Y + 11, ThumbSize + 1, COLOR_SHADOW, Alpha div 4);
+  DrawCircle2D_Fill(SliderX, Y + 10, ThumbSize, COLOR_ON_PRIMARY, Alpha);
 end;
 
-// iOS-style pill toggle switch
+// iOS-style pill toggle. Положение «шарика» и цвет трека анимируются:
+// значение 0..1 хранится в общем кэше SmoothValue по координатам тумблера,
+// поэтому переключение выглядит как в iOS, а не мгновенным прыжком.
 procedure DrawPillToggle(X, Y: Integer; Enabled: Boolean; Alpha: Integer; HoverProgress: Single = 0.0);
+const
+  TrackW = 44;
+  TrackH = 26;
+  ThumbR = 10;
 var
-  TrackW, TrackH, TrackR: Integer;
-  TrackColor, ThumbColor: Integer;
-  ThumbX, ThumbY, ThumbR: Integer;
-  TrackAlpha: Integer;
+  TrackR: Integer;
+  T, Target: Single;
+  TrackColor: Integer;
+  ThumbX, ThumbY: Integer;
 begin
-  TrackW := 44;
-  TrackH := 26;
-  TrackR := TrackH div 2;  // полностью скруглённые концы
-  ThumbR := 10;
+  TrackR := TrackH div 2;
+  if Enabled then Target := 1.0 else Target := 0.0;
+  T := SmoothValue(HOVER_TAG_TOGGLE, X, Y, TrackW, TrackH, Target, Target, TOGGLE_SPEED);
 
-  // Track color: green when ON, gray when OFF
-  if Enabled then
-    TrackColor := LerpColor(COLOR_ACCENT, $30DB5B, HoverProgress)
-  else
-    TrackColor := LerpColor(COLOR_TOGGLE_OFF, COLOR_BORDER_LIGHT, HoverProgress);
-  ThumbColor := COLOR_ON_PRIMARY;
-  TrackAlpha := Round(Alpha * (0.85 + 0.15 * HoverProgress));
+  TrackColor := LerpColor(
+    LerpColor(COLOR_TOGGLE_OFF, COLOR_BORDER_LIGHT, HoverProgress),
+    LerpColor(COLOR_ACCENT, COLOR_ACCENT_HOVER, HoverProgress), T);
 
-  // Draw pill track: left circle + rect + right circle
-  DrawCircle2D_Fill(X + TrackR, Y + TrackR, TrackR, TrackColor, TrackAlpha);
-  DrawCircle2D_Fill(X + TrackW - TrackR, Y + TrackR, TrackR, TrackColor, TrackAlpha);
-  DrawRectangle2D(X + TrackR, Y, TrackW - TrackH, TrackH, TrackColor, TrackAlpha, True);
+  DrawPill2D(X, Y, TrackW, TrackH, TrackColor, Alpha);
 
-  // Thumb position: left when OFF, right when ON
-  if Enabled then
-    ThumbX := X + TrackW - TrackR
-  else
-    ThumbX := X + TrackR;
+  ThumbX := X + TrackR + Round((TrackW - TrackH) * T);
   ThumbY := Y + TrackR;
-
-  // Thumb shadow + circle
-  DrawCircle2D_Fill(ThumbX + 1, ThumbY + 1, ThumbR, COLOR_SHADOW, Alpha div 6);
-  DrawCircle2D_Fill(ThumbX, ThumbY, ThumbR, ThumbColor, Alpha);
+  DrawCircle2D_Fill(ThumbX, ThumbY + 1, ThumbR + 1, COLOR_SHADOW, Alpha div 4);
+  DrawCircle2D_Fill(ThumbX, ThumbY, ThumbR, COLOR_ON_PRIMARY, Alpha);
 end;
 
 // Apple-style toggle row: text + pill switch + optional chevron
@@ -4712,12 +4718,12 @@ var
   RowAlpha: Integer;
 begin
   // Subtle row background on hover
-  RowAlpha := Round(Alpha * HoverProgress * 0.08);
+  RowAlpha := Round(Alpha * HoverProgress * 0.07);
   if RowAlpha > 0 then
-    DrawRectangle2D(X, Y, 260, ITEM_HEIGHT, COLOR_ON_SURFACE, RowAlpha, True);
+    DrawRoundRect2D(X - 4, Y, 270, ITEM_HEIGHT, 8, COLOR_ON_SURFACE, RowAlpha);
 
   // Text label (left side)
-  TextColor := LerpColor(COLOR_ON_SURFACE, COLOR_ON_PRIMARY, HoverProgress * 0.3);
+  TextColor := LerpColor(COLOR_ON_SURFACE, COLOR_ON_PRIMARY, HoverProgress);
   DrawModernText(X + 4, Y + 6, Text, TextColor, Alpha, 0.75);
 
   // iOS pill toggle (always same X for alignment)
@@ -4728,18 +4734,15 @@ begin
     DrawModernExpandButton(ExpandButtonX, Y + 4, Expanded, Alpha, HoverProgress);
 end;
 
-// Apple-style segmented control button (pill-shaped)
+// Segmented-control кнопка (pill).
 procedure DrawModernLanguageButton(X, Y, Width, Height: Integer; Text: string; Alpha: Integer; Selected: Boolean = False; HoverProgress: Single = 0.0);
 var
   BgColor, TextColor: Integer;
-  TextWidth, TextX: Integer;
-  R: Integer;
+  TextX: Integer;
 begin
-  R := Height div 2;
-
   if Selected then
   begin
-    BgColor := COLOR_PRIMARY;
+    BgColor := LerpColor(COLOR_PRIMARY, COLOR_PRIMARY_HOVER, HoverProgress);
     TextColor := COLOR_ON_PRIMARY;
   end
   else
@@ -4748,21 +4751,14 @@ begin
     TextColor := LerpColor(COLOR_SECONDARY_LABEL, COLOR_ON_SURFACE, HoverProgress);
   end;
 
-  // Pill-shaped background: two semicircles + rectangle
-  DrawCircle2D_Fill(X + R, Y + R, R, BgColor, Alpha);
-  DrawCircle2D_Fill(X + Width - R, Y + R, R, BgColor, Alpha);
-  DrawRectangle2D(X + R, Y, Width - Height, Height, BgColor, Alpha, True);
-
-  // Outline when not selected
+  if Selected then
+    DrawSoftShadow2D(X, Y, Width, Height, Height div 2, 6, 2, COLOR_PRIMARY, Alpha div 5);
+  DrawPill2D(X, Y, Width, Height, BgColor, Alpha);
   if not Selected then
-  begin
-    DrawCircle2D(X + R, Y + R, R, COLOR_BORDER, Alpha div 2);
-    DrawCircle2D(X + Width - R, Y + R, R, COLOR_BORDER, Alpha div 2);
-  end;
+    DrawRoundRectOutline2D(X, Y, Width, Height, Height div 2,
+      LerpColor(COLOR_BORDER, COLOR_BORDER_LIGHT, HoverProgress), Alpha);
 
-  // Centered text
-  TextWidth := Length(Text) * 8;
-  TextX := X + (Width - TextWidth) div 2;
+  TextX := X + (Width - GetTextWidth(0, Text, 0.75)) div 2;
   DrawModernText(TextX, Y + (Height - 20) div 2, Text, TextColor, Alpha, 0.75);
 end;
 
@@ -4816,7 +4812,7 @@ begin
     3: // Gear / settings icon
     begin
       DrawCircle2D(CX, CY, R - 3, Color, Alpha);
-      DrawCircle2D(CX, CY, R - 6, COLOR_BACKGROUND, Alpha);
+      DrawCircle2D(CX, CY, R - 6, Color, Alpha div 2);
       // 6 gear teeth (small lines radiating out)
       for i := 0 to 5 do
       begin
@@ -4928,16 +4924,8 @@ var
       Inc(CurY, RowH);
       Exit;
     end;
-    // Простой бинарный hover: 1.0 если курсор внутри toggle-rect, иначе 0.
-    // Плавная анимация была бы приятнее, но для этого нужен per-toggle
-    // state, а тут toggle'ы безымянные — каждый кадр перерисовываются
-    // одной функцией. Бинарного достаточно: DrawModernToggle уже плавно
-    // лерпит цвет внутри фрейма.
-    if (MX >= X) and (MX < X + ToggleW) and
-       (MY >= CurY) and (MY < CurY + Round(ITEM_HEIGHT * WinScale)) then
-      Hover := 1.0
-    else
-      Hover := 0.0;
+    // Плавный hover из общего кэша (ключ — прямоугольник строки).
+    Hover := HoverFor(X, CurY, ToggleW, Round(ITEM_HEIGHT * WinScale));
     DrawModernToggle(X, CurY, GetText(TextKey), Enabled, Alpha,
                      False, 0, False, Hover);
     Inc(CurY, RowH);
@@ -5226,11 +5214,8 @@ var
   ScaledWidth, ScaledHeight: Integer;
   ScaledX, ScaledY: Integer;
   OffsetX, OffsetY: Integer;
-  HeaderGradientStart: Integer;
+  HeaderH, WinRadius: Integer;
   bilIdx: Integer;
-  // Transform координаты
-  TransformX1, TransformY1, TransformX2, TransformY2: Integer;
-  TransformX3, TransformY3, TransformX4, TransformY4: Integer;
   CenterX, CenterY: Integer;
 begin
   Alpha := Round(Win.Alpha * 255);
@@ -5333,23 +5318,6 @@ begin
   CenterX := ScaledX + ScaledWidth div 2;
   CenterY := ScaledY + ScaledHeight div 2;
   
-  // Вычисляем углы прямоугольника с учетом трансформации
-  TransformX1 := ScaledX;
-  TransformY1 := ScaledY;
-  TransformX2 := ScaledX + ScaledWidth;
-  TransformY2 := ScaledY;
-  TransformX3 := ScaledX + ScaledWidth;
-  TransformY3 := ScaledY + ScaledHeight;
-  TransformX4 := ScaledX;
-  TransformY4 := ScaledY + ScaledHeight;
-  
-  // Применяем трансформацию к углам (для hit-testing при ротации, не
-  // используется для отрисовки — отрисовку поворачивает glRotate ниже).
-  TransformCoords(TransformX1, TransformY1, CenterX, CenterY, 1.0, Win.Rotation);
-  TransformCoords(TransformX2, TransformY2, CenterX, CenterY, 1.0, Win.Rotation);
-  TransformCoords(TransformX3, TransformY3, CenterX, CenterY, 1.0, Win.Rotation);
-  TransformCoords(TransformX4, TransformY4, CenterX, CenterY, 1.0, Win.Rotation);
-
   // === ROTATION ВОКРУГ ЦЕНТРА ===
   // Без push/rotate/pop сюда DrawStyledRect и пр. рисуют axis-aligned, и
   // Win.Rotation никак не виден на экране. Begin2D к этому моменту уже
@@ -5366,31 +5334,38 @@ begin
     glTranslatef(-CenterX, -CenterY, 0);
   end;
 
-  // === СОВРЕМЕННАЯ ТЕНЬ ===
+  // === МЯГКАЯ ТЕНЬ ===
   DrawShadow(ScaledX, ScaledY, ScaledWidth, ScaledHeight, Round(Win.ShadowIntensity * Alpha), Win.ShadowIntensity);
-  
-  // === macOS-STYLE HEADER (subtle, translucent) ===
-  HeaderGradientStart := LerpColor(COLOR_SURFACE_VARIANT, COLOR_SURFACE, 0.5);
 
-  // Header background — frosted dark, no harsh borders
-  DrawRectangle2D(ScaledX, ScaledY, ScaledWidth, Round(HEADER_HEIGHT * Win.Scale), HeaderGradientStart, Alpha, True);
-  // Thin bottom separator
-  DrawLine2D(ScaledX, ScaledY + Round(HEADER_HEIGHT * Win.Scale),
-             ScaledX + ScaledWidth, ScaledY + Round(HEADER_HEIGHT * Win.Scale),
-             COLOR_BORDER, Alpha div 2, 1.0, False);
+  HeaderH := Round(HEADER_HEIGHT * Win.Scale);
+  WinRadius := Round(CORNER_RADIUS * Win.Scale);
 
-  // Window icon (left)
+  // === ТЕЛО ОКНА (скруглённое) ===
+  DrawRoundRect2D(ScaledX, ScaledY, ScaledWidth, ScaledHeight, WinRadius, COLOR_BACKGROUND, Alpha);
+
+  // === ЗАГОЛОВОК: вертикальный градиент, скруглён только сверху ===
+  DrawRoundRectGradient2D(ScaledX, ScaledY, ScaledWidth, HeaderH, WinRadius,
+    COLOR_HEADER_TOP, COLOR_HEADER_BOTTOM, Alpha, Alpha, True, False);
+  // Блик по верхней кромке (эффект «стекла»)
+  DrawLine2D(ScaledX + WinRadius, ScaledY + 1, ScaledX + ScaledWidth - WinRadius, ScaledY + 1,
+             COLOR_ON_PRIMARY, Alpha div 10, 1.0, False);
+  // Разделитель под заголовком
+  DrawLine2D(ScaledX, ScaledY + HeaderH, ScaledX + ScaledWidth, ScaledY + HeaderH,
+             COLOR_BORDER, Alpha, 1.0, False);
+
+  // Иконка окна на тонированной «плашке»
+  DrawRoundRect2D(ScaledX + Round(8 * Win.Scale), ScaledY + Round(7 * Win.Scale),
+    Round(28 * Win.Scale), Round(28 * Win.Scale), Round(8 * Win.Scale),
+    COLOR_PRIMARY, Alpha div 6);
   DrawWindowIcon(ScaledX + Round(10 * Win.Scale), ScaledY + Round(9 * Win.Scale),
-    Round(24 * Win.Scale), WindowType, COLOR_PRIMARY, Alpha);
+    Round(24 * Win.Scale), WindowType, COLOR_PRIMARY_HOVER, Alpha);
 
-  // Title text (after icon)
-  DrawModernText(ScaledX + Round(38 * Win.Scale), ScaledY + Round(12 * Win.Scale), Win.Title, COLOR_ON_SURFACE, Alpha, 0.85);
-  
-  // === ТЕЛО ОКНА (solid, minimal border) ===
-  DrawRectangle2D(ScaledX, ScaledY + Round(HEADER_HEIGHT * Win.Scale), ScaledWidth, ScaledHeight - Round(HEADER_HEIGHT * Win.Scale), COLOR_BACKGROUND, Alpha, True);
-  // Subtle outer frame (entire window)
-  DrawRectangle2D(ScaledX, ScaledY, ScaledWidth, ScaledHeight, COLOR_BORDER, Alpha div 3, False);
-  
+  // Заголовок
+  DrawModernText(ScaledX + Round(44 * Win.Scale), ScaledY + Round(12 * Win.Scale), Win.Title, COLOR_ON_SURFACE, Alpha, 0.85);
+
+  // Контур всего окна
+  DrawRoundRectOutline2D(ScaledX, ScaledY, ScaledWidth, ScaledHeight, WinRadius, COLOR_BORDER_LIGHT, Alpha div 3);
+
   ContentY := ScaledY + Round(HEADER_HEIGHT * Win.Scale) + Round(MARGIN * Win.Scale);
   
   case WindowType of
@@ -5398,7 +5373,7 @@ begin
     begin
       // Freecam
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('FreeCameraText'), Settings.Freecam, Alpha, True, ExpandButtonX, Settings.FreecamSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].FreeCameraText, Settings.Freecam, Alpha, True, ExpandButtonX, Settings.FreecamSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
       
@@ -5409,8 +5384,8 @@ begin
       begin
         SectionHeight := Round(170 * Settings.FreecamSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if SectionHeight > Round(50 * Win.Scale) then
         begin
@@ -5418,13 +5393,13 @@ begin
           Settings.BasespeedSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((35 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(35 * Win.Scale), Settings.BasespeedSlider, GetText('BaseSpeedText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(35 * Win.Scale), Settings.BasespeedSlider, LanguageTexts[CurrentLanguage].BaseSpeedText, Alpha, Win.Scale);
 
           // Быстрая скорость
           Settings.FastspeedSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((85 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(85 * Win.Scale), Settings.FastspeedSlider, GetText('FastSpeedText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(85 * Win.Scale), Settings.FastspeedSlider, LanguageTexts[CurrentLanguage].FastSpeedText, Alpha, Win.Scale);
         end;
 
         // Комбобокс управления: WASD / Стрелочки (с hover)
@@ -5433,7 +5408,7 @@ begin
           if HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(125 * Win.Scale),
                       Round(200 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)) > 0.5 then
             DrawText2D(0, ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale),
-              '< ' + FreecamControlNames[Settings.FreecamControlMode] + ' >', $FFFFFF, Alpha, 0.7)
+              '< ' + FreecamControlNames[Settings.FreecamControlMode] + ' >', COLOR_ON_SURFACE, Alpha, 0.7)
           else
             DrawText2D(0, ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale),
               '< ' + FreecamControlNames[Settings.FreecamControlMode] + ' >', COLOR_SECONDARY_LABEL, Alpha, 0.7);
@@ -5444,7 +5419,7 @@ begin
       
       // Main Camera
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('MainCameraText'), Settings.MainCamera, Alpha, True, ExpandButtonX, Settings.MainCameraSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].MainCameraText, Settings.MainCamera, Alpha, True, ExpandButtonX, Settings.MainCameraSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
       
@@ -5454,19 +5429,19 @@ begin
       begin
         SectionHeight := Round(200 * Settings.MainCameraSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if SectionHeight > Round(40 * Win.Scale) then
         begin
           Settings.StepForwardSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((25 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.StepForwardSlider, GetText('StepForwardText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.StepForwardSlider, LanguageTexts[CurrentLanguage].StepForwardText, Alpha, Win.Scale);
         end;
 
         if SectionHeight > Round(70 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), GetText('NewZoomText'), Settings.NewViewAngle, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), LanguageTexts[CurrentLanguage].NewZoomText, Settings.NewViewAngle, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
         if (SectionHeight > Round(110 * Win.Scale)) and Settings.NewViewAngle then
@@ -5474,11 +5449,11 @@ begin
           Settings.ViewAngleSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((95 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(95 * Win.Scale), Settings.ViewAngleSlider, GetText('ValueText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(95 * Win.Scale), Settings.ViewAngleSlider, LanguageTexts[CurrentLanguage].ValueText, Alpha, Win.Scale);
         end;
 
         if SectionHeight > Round(140 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale), GetText('SensitivityText'), Settings.CameraSensitivity, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale), LanguageTexts[CurrentLanguage].SensitivityText, Settings.CameraSensitivity, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
         if (SectionHeight > Round(170 * Win.Scale)) and Settings.CameraSensitivity then
@@ -5486,7 +5461,7 @@ begin
           Settings.CameraSensitivitySlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((165 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(165 * Win.Scale), Settings.CameraSensitivitySlider, GetText('ValueText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(165 * Win.Scale), Settings.CameraSensitivitySlider, LanguageTexts[CurrentLanguage].ValueText, Alpha, Win.Scale);
         end;
 
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
@@ -5499,7 +5474,7 @@ begin
       // expand/collapse секции.
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
       DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY,
-        GetText('PostFXText'), Settings.PostFXEnable, Alpha,
+        LanguageTexts[CurrentLanguage].PostFXText, Settings.PostFXEnable, Alpha,
         True, ExpandButtonX,
         Settings.PostFXSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
@@ -5513,8 +5488,8 @@ begin
       begin
         SectionHeight := Round(GetPostFXContentHeight * Settings.PostFXSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if SectionHeight > Round(POSTFX_PAD_TOP * Win.Scale) then
           DrawPostFXToggles(
@@ -5527,7 +5502,7 @@ begin
 
       // Free Walk (раскрывающийся toggle)
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('FreeWalkText'), Settings.FreecamWalkEnabled, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].FreeWalkText, Settings.FreecamWalkEnabled, Alpha,
         True, ExpandButtonX, Settings.FreeWalkSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
@@ -5539,12 +5514,12 @@ begin
         if Settings.FreecamCollisionEnabled then
           SectionHeight := SectionHeight + Round(30 * Settings.FreeWalkSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         // Коллизия DMD checkbox
         if SectionHeight > Round(10 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), GetText('CollisionText'), Settings.FreecamCollisionEnabled, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), LanguageTexts[CurrentLanguage].CollisionText, Settings.FreecamCollisionEnabled, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
         // Комбобокс Откл / Shift / Ctrl (с hover, только если коллизия включена)
@@ -5553,17 +5528,17 @@ begin
           if HoverFor(ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(40 * Win.Scale),
                       Round(200 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)) > 0.5 then
             DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
-              GetText('CollisionDisableText') + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', $FFFFFF, Alpha, 0.7)
+              LanguageTexts[CurrentLanguage].CollisionDisableText + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', COLOR_ON_SURFACE, Alpha, 0.7)
           else
             DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
-              GetText('CollisionDisableText') + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', $AAAAAA, Alpha, 0.7);
+              LanguageTexts[CurrentLanguage].CollisionDisableText + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', COLOR_SECONDARY_LABEL, Alpha, 0.7);
         end;
 
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
 
       // BIL-V Server
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('BilServerText'), BilServerRunning, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].BilServerText, BilServerRunning, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
@@ -5577,14 +5552,14 @@ begin
             ScaledX + Round((MARGIN + 8) * Win.Scale),
             ContentY + Round(5 * Win.Scale),
             BilServer_GetAddress(bilIdx),
-            $00FFAA, Alpha, 0.7);
+            COLOR_SUCCESS, Alpha, 0.7);
           Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
         end;
       end;
 
       // BIL-V Server Pro (отдельный платный сервер через BilVServerPro.dll)
       DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY,
-        GetText('BilServerProText'), BilServerPro_IsRunning, Alpha,
+        LanguageTexts[CurrentLanguage].BilServerProText, BilServerPro_IsRunning, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY,
           Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
@@ -5600,15 +5575,15 @@ begin
           ScaledX + Round((MARGIN + 8) * Win.Scale),
           ContentY + Round(5 * Win.Scale),
           BilServerPro_GetUrl,
-          $00FFAA, Alpha, 0.7);
+          COLOR_SUCCESS, Alpha, 0.7);
       end
       else if not BilServerPro_IsAuthorized then
       begin
         DrawText2D(0,
           ScaledX + Round((MARGIN + 8) * Win.Scale),
           ContentY + Round(5 * Win.Scale),
-          GetText('BilServerProBuyText'),
-          $66AAFF, Alpha, 0.7);
+          LanguageTexts[CurrentLanguage].BilServerProBuyText,
+          COLOR_LINK, Alpha, 0.7);
       end;
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
     end;
@@ -5617,7 +5592,7 @@ begin
     begin
       // Max Visible Distance
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('MaxDistanceText'), Settings.MaxVisibleDistance, Alpha, True, ExpandButtonX, Settings.MaxVisibleDistanceSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].MaxDistanceText, Settings.MaxVisibleDistance, Alpha, True, ExpandButtonX, Settings.MaxVisibleDistanceSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
       
@@ -5627,25 +5602,25 @@ begin
       begin
         SectionHeight := Round(180 * Settings.MaxVisibleDistanceSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if SectionHeight > Round(40 * Win.Scale) then
         begin
           Settings.MaxVisibleDistanceSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((25 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.MaxVisibleDistanceSlider, GetText('DistanceText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.MaxVisibleDistanceSlider, LanguageTexts[CurrentLanguage].DistanceText, Alpha, Win.Scale);
 
           if SectionHeight > Round(70 * Win.Scale) then
           begin
-            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), GetText('WiresText'), Settings.ShowWires, Alpha,
+            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), LanguageTexts[CurrentLanguage].WiresText, Settings.ShowWires, Alpha,
               HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
-            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(90 * Win.Scale), GetText('DistantModelsText'), Settings.ShowDistantModels, Alpha,
+            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(90 * Win.Scale), LanguageTexts[CurrentLanguage].DistantModelsText, Settings.ShowDistantModels, Alpha,
               HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(90 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
           end;
           if SectionHeight > Round(120 * Win.Scale) then
-            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(120 * Win.Scale), GetText('TrafficLightsText'), Settings.ShowTrafficLights, Alpha,
+            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(120 * Win.Scale), LanguageTexts[CurrentLanguage].TrafficLightsText, Settings.ShowTrafficLights, Alpha,
               HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(120 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
         end;
 
@@ -5654,7 +5629,7 @@ begin
       
       // New Sky (expandable, with MegaRealism inside)
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('NewSkyText'), Settings.NewSky, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].NewSkyText, Settings.NewSky, Alpha,
         True, ExpandButtonX, Settings.NewSkySection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
@@ -5666,12 +5641,12 @@ begin
         if Settings.MegaRealism then
           SectionHeight := SectionHeight + Round(30 * Settings.NewSkySection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         // Мега реализм checkbox
         if SectionHeight > Round(10 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), GetText('MegaRealismText'), Settings.MegaRealism, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), LanguageTexts[CurrentLanguage].MegaRealismText, Settings.MegaRealism, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
         // City selector (только при включённом MegaRealism)
@@ -5680,7 +5655,7 @@ begin
           if HoverFor(ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(40 * Win.Scale),
                       Round(200 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)) > 0.5 then
             DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
-              '< ' + MegaRealismCityNames[Settings.MegaRealismCityIndex] + ' >', $FFFFFF, Alpha, 0.7)
+              '< ' + MegaRealismCityNames[Settings.MegaRealismCityIndex] + ' >', COLOR_ON_SURFACE, Alpha, 0.7)
           else
             DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
               '< ' + MegaRealismCityNames[Settings.MegaRealismCityIndex] + ' >', COLOR_SECONDARY_LABEL, Alpha, 0.7);
@@ -5692,7 +5667,7 @@ begin
       // System Time — подмена AbsoluteTime симулятора на Windows time.
       // SystemTime.pas читает InitSystemTimeEnable каждый кадр, так что
       // переключение сразу применяется без рестарта.
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('SystemTimeText'), Settings.SystemTimeEnable, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].SystemTimeText, Settings.SystemTimeEnable, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
@@ -5702,20 +5677,20 @@ begin
     2: // LOCOMOTIVE окно
     begin
       // 160 БЛОК
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('Block160Text'), Settings.Block160, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].Block160Text, Settings.Block160, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
       // Исправления КЛУБ
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('ClubFixesText'), Settings.NewClubPositions, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].ClubFixesText, Settings.NewClubPositions, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
       // Меню разработчика (toggle + expand)
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('DeveloperMenuText'), Settings.DeveloperMenu, Alpha, True, ExpandButtonX, Settings.DeveloperSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].DeveloperMenuText, Settings.DeveloperMenu, Alpha, True, ExpandButtonX, Settings.DeveloperSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
@@ -5724,7 +5699,7 @@ begin
         SectionHeight := Round(GetDeveloperContentHeight * Settings.DeveloperSection.AnimProgress * Win.Scale);
 
         // Фон секции
-        DrawStyledRect(ScaledX + Round((MARGIN + 12) * Win.Scale), ContentY, Round(240 * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True, COLOR_BORDER);
+        DrawSectionPanel(ScaledX + Round((MARGIN + 12) * Win.Scale), ContentY, Round(240 * Win.Scale), SectionHeight, Alpha);
 
         if Settings.DeveloperMenu and (SectionHeight > Round(30 * Win.Scale)) then
           DrawDeveloperValues(ScaledX + Round((MARGIN + 24) * Win.Scale), ContentY + Round(12 * Win.Scale), Alpha, Win.Scale, SectionHeight);
@@ -5732,7 +5707,7 @@ begin
       end;
 
       // RA3 подсветка
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('RA3HoverText'), Settings.RA3Hover, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].RA3HoverText, Settings.RA3Hover, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
     end;
@@ -5740,15 +5715,15 @@ begin
     3: // MENU окно
     begin
       // Заголовок языка
-      DrawModernText(ScaledX + Round((MARGIN + 24) * Win.Scale), ContentY + Round(15 * Win.Scale), GetText('LanguageText'), COLOR_ON_SURFACE, Alpha, 0.85);
+      DrawModernText(ScaledX + Round((MARGIN + 24) * Win.Scale), ContentY + Round(15 * Win.Scale), LanguageTexts[CurrentLanguage].LanguageText, COLOR_ON_SURFACE, Alpha, 0.85);
       Inc(ContentY, Round(50 * Win.Scale));
       
       // Кнопки языков в ряд (с hover-подсветкой)
-      DrawModernLanguageButton(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), GetText('RussianText'), Alpha, CurrentLanguage = langRussian,
+      DrawModernLanguageButton(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), LanguageTexts[CurrentLanguage].RussianText, Alpha, CurrentLanguage = langRussian,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale)));
-      DrawModernLanguageButton(ScaledX + Round((MARGIN + 100) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), GetText('UkrainianText'), Alpha, CurrentLanguage = langUkrainian,
+      DrawModernLanguageButton(ScaledX + Round((MARGIN + 100) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), LanguageTexts[CurrentLanguage].UkrainianText, Alpha, CurrentLanguage = langUkrainian,
         HoverFor(ScaledX + Round((MARGIN + 100) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale)));
-      DrawModernLanguageButton(ScaledX + Round((MARGIN + 200) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), GetText('EnglishText'), Alpha, CurrentLanguage = langEnglish,
+      DrawModernLanguageButton(ScaledX + Round((MARGIN + 200) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), LanguageTexts[CurrentLanguage].EnglishText, Alpha, CurrentLanguage = langEnglish,
         HoverFor(ScaledX + Round((MARGIN + 200) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale)));
     end;
   end;
@@ -5759,33 +5734,30 @@ begin
   glPopMatrix;
 end;
 
-// Apple-style floating info bar (pill-shaped, translucent)
+// Плавающая плашка с версией (pill + мягкая тень), появляется вместе с окнами.
 procedure DrawModernInfoBar;
 var
   Alpha, BarWidth, BarHeight, BarX, BarY: Integer;
   InfoText: string;
-  R: Integer;
 begin
-  Alpha := 255;
+  Alpha := Round(MaxF(RenderWindow.Alpha, MenuWindow.Alpha) * 255);
   if Alpha <= 0 then Exit;
 
-  InfoText := GetText('InfoText');
-  BarWidth := 380;
+  InfoText := LanguageTexts[CurrentLanguage].InfoText;
   BarHeight := 34;
+  BarWidth := GetTextWidth(0, InfoText, 0.75) + 48;
   BarX := 16;
   BarY := InitResY - BarHeight - 16;
-  R := BarHeight div 2;
 
-  // Pill-shaped background (frosted dark)
-  DrawCircle2D_Fill(BarX + R, BarY + R, R, COLOR_SURFACE_VARIANT, Alpha);
-  DrawCircle2D_Fill(BarX + BarWidth - R, BarY + R, R, COLOR_SURFACE_VARIANT, Alpha);
-  DrawRectangle2D(BarX + R, BarY, BarWidth - BarHeight, BarHeight, COLOR_SURFACE_VARIANT, Alpha, True);
+  DrawSoftShadow2D(BarX, BarY, BarWidth, BarHeight, BarHeight div 2, 10, 3, COLOR_SHADOW, Alpha div 3);
+  DrawPill2D(BarX, BarY, BarWidth, BarHeight, COLOR_SURFACE, Alpha);
+  DrawRoundRectOutline2D(BarX, BarY, BarWidth, BarHeight, BarHeight div 2, COLOR_BORDER_LIGHT, Alpha div 3);
 
-  // Accent dot
-  DrawCircle2D_Fill(BarX + 18, BarY + BarHeight div 2, 4, COLOR_PRIMARY, Alpha);
+  // Акцентная точка с ореолом
+  DrawCircle2D_Fill(BarX + 18, BarY + BarHeight div 2, 7, COLOR_PRIMARY, Alpha div 5);
+  DrawCircle2D_Fill(BarX + 18, BarY + BarHeight div 2, 4, COLOR_PRIMARY_HOVER, Alpha);
 
-  // Text
-  DrawModernText(BarX + 30, BarY + 8, InfoText, COLOR_ON_SURFACE, 255, 0.75);
+  DrawModernText(BarX + 32, BarY + 8, InfoText, COLOR_ON_SURFACE, Alpha, 0.75);
 end;
 
 procedure DrawCheatMenu; stdcall;
@@ -5799,6 +5771,8 @@ begin
   // больше не сбросится — texts исчезнут.
   // DrawCheatMenu вызывается раз в кадр в конце glDraw — отличное место.
   CustomTextsRenderedThisFrame := False;
+  Inc(HoverFrame);
+  if HoverFrame = 0 then HoverFrame := 1;
 
   // Проверяем смену локо/состава и подгружаем per-loco custom_texts.cfg.
   // Внутри throttle на 2 секунды — реально файл читается только при смене кабины.
@@ -6904,7 +6878,7 @@ begin
     DevEditorVisible := True;
     ShowCursor(True);
     LoadConfigForced;
-    LastFrameTime := GetTickCount;
+    LastFrameTime := MenuClockSeconds;
     // Сразу применяем меню-патч (та же логика что в ветке ниже когда
     // MenuVisible переключается в True). Без этого первый кадр после
     // открытия DevEditor через F12 крутит игровой hover-handler с
@@ -6927,7 +6901,7 @@ begin
     ShowCursor(True);
     LoadConfigForced;
     
-    LastFrameTime := GetTickCount;
+    LastFrameTime := MenuClockSeconds;
     
     CenterX := InitResX div 2;
     CenterY := InitResY div 2;
@@ -8005,10 +7979,10 @@ begin
 
     // === HEADER ===
     HeaderY := DE_PAD_Y;
-    DrawRectangle2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
-      COLOR_PRIMARY, 255, True);
-    DrawRectangle2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
-      COLOR_PRIMARY_VARIANT, 255, False);
+    DrawSoftShadow2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
+      PANEL_RADIUS, 12, 4, COLOR_SHADOW, 110);
+    DrawRoundRectGradient2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
+      PANEL_RADIUS, COLOR_PRIMARY_HOVER, COLOR_PRIMARY_VARIANT, 255, 255);
 
     // Кнопка Back СЛЕВА — рядом с краем, чтобы не уходить в правый угол.
     if DevEditorHoveredHotspot = DE_HOT_BACK then
@@ -8030,10 +8004,8 @@ begin
 
     // === TOOLBAR ===
     ToolbarY := HeaderY + DE_HEADER_H + 6;
-    DrawRectangle2D(DE_PAD_X, ToolbarY, ScrW - 2 * DE_PAD_X, DE_TOOLBAR_H,
-      COLOR_SURFACE, 240, True);
-    DrawRectangle2D(DE_PAD_X, ToolbarY, ScrW - 2 * DE_PAD_X, DE_TOOLBAR_H,
-      COLOR_BORDER, 240, False);
+    DrawPanel(DE_PAD_X, ToolbarY, ScrW - 2 * DE_PAD_X, DE_TOOLBAR_H,
+      COLOR_SURFACE, 240, COLOR_BORDER, 240);
 
     // [+ Add Text] / [+ Add Image] — зависит от EditMode. Visual position та же.
     if DevEditorHoveredHotspot = DE_HOT_ADD then
@@ -8184,10 +8156,8 @@ begin
     DevEditorViewportBottom := ListBottom;
 
     // Фон списка
-    DrawRectangle2D(DE_PAD_X, ListY, ScrW - 2 * DE_PAD_X, ListBottom - ListY,
-      COLOR_BACKGROUND, 200, True);
-    DrawRectangle2D(DE_PAD_X, ListY, ScrW - 2 * DE_PAD_X, ListBottom - ListY,
-      COLOR_BORDER, 200, False);
+    DrawPanel(DE_PAD_X, ListY, ScrW - 2 * DE_PAD_X, ListBottom - ListY,
+      COLOR_BACKGROUND, 200, COLOR_BORDER, 200);
 
     CardX := DE_PAD_X + 8;
     CardW := ScrW - 2 * DE_PAD_X - 16 - DE_SCROLLBAR_W - 4;
@@ -8238,11 +8208,11 @@ begin
           CardBg := COLOR_SURFACE;
           CardBorder := COLOR_BORDER;
         end;
-        DrawRectangle2D(CardX, CardY, CardInnerW, DE_CARD_H, CardBg, 240, True);
-        DrawRectangle2D(CardX, CardY, CardInnerW, DE_CARD_H, CardBorder, 240, False);
+        DrawPanel(CardX, CardY, CardInnerW, DE_CARD_H,
+          CardBg, 240, CardBorder, 240);
         // Яркая полоса-индикатор слева для выделенной карточки.
         if IsSel then
-          DrawRectangle2D(CardX, CardY + 2, 4, DE_CARD_H - 4, COLOR_PRIMARY, 255, True);
+          DrawRoundRect2D(CardX + 2, CardY + 6, 3, DE_CARD_H - 12, 1, COLOR_PRIMARY, 255);
 
         // Index label + name
         DrawText2D(0, CardX + 10, CardY + 30, '#' + IntToStr(i),
@@ -8372,10 +8342,10 @@ begin
         else
         begin CardBg := COLOR_SURFACE; CardBorder := COLOR_BORDER; end;
 
-        DrawRectangle2D(CardX, CardY, CardInnerW, DI.ItemH, CardBg, 240, True);
-        DrawRectangle2D(CardX, CardY, CardInnerW, DI.ItemH, CardBorder, 240, False);
+        DrawPanel(CardX, CardY, CardInnerW, DI.ItemH,
+          CardBg, 240, CardBorder, 240);
         if IsGrpSel then
-          DrawRectangle2D(CardX, CardY + 2, 4, DI.ItemH - 4, COLOR_PRIMARY, 255, True);
+          DrawRoundRect2D(CardX + 2, CardY + 6, 3, DI.ItemH - 12, 1, COLOR_PRIMARY, 255);
 
         // Expand/collapse triangle
         if CustomTextGroups[GrpIdx].Expanded then
@@ -8485,11 +8455,11 @@ begin
         CardBg := COLOR_SURFACE;
         CardBorder := COLOR_BORDER;
       end;
-      DrawRectangle2D(CardX + DI.Indent, CardY, CardInnerW - DI.Indent, DE_CARD_H, CardBg, 240, True);
-      DrawRectangle2D(CardX + DI.Indent, CardY, CardInnerW - DI.Indent, DE_CARD_H, CardBorder, 240, False);
+      DrawPanel(CardX + DI.Indent, CardY, CardInnerW - DI.Indent, DE_CARD_H,
+        CardBg, 240, CardBorder, 240);
       // Яркая полоса-индикатор слева для выделенной карточки.
       if IsSel then
-        DrawRectangle2D(CardX + DI.Indent, CardY + 2, 4, DE_CARD_H - 4, COLOR_PRIMARY, 255, True);
+        DrawRoundRect2D(CardX + DI.Indent + 2, CardY + 6, 3, DE_CARD_H - 12, 1, COLOR_PRIMARY, 255);
 
       // Все интерактивные элементы — на горизонтальной полосе CardY+30, h=22.
       // Над ними — column-labels (X/Y/Z/...) на высоте CardY+13 (на 3 px выше).
@@ -8635,10 +8605,8 @@ begin
           if (DEDisplayList[d].Kind = dekGroup) and (DEDisplayList[d].DataIdx = DEDragDropTarget) then
           begin
             CardY := DEDisplayList[d].YPos - DevEditorScrollY;
-            DrawRectangle2D(CardX, CardY, CardInnerW, DE_GROUP_H,
-              COLOR_ACCENT, 80, True);
-            DrawRectangle2D(CardX, CardY, CardInnerW, DE_GROUP_H,
-              COLOR_ACCENT, 200, False);
+            DrawPanel(CardX, CardY, CardInnerW, DE_GROUP_H,
+              COLOR_ACCENT, 80, COLOR_ACCENT, 200);
             Break;
           end;
       end
@@ -8651,8 +8619,8 @@ begin
       // Метка у курсора
       MX := Round(MoveXcoord);
       MY := Round(MoveYcoord);
-      DrawRectangle2D(MX + 12, MY - 10, 140, 20, COLOR_SURFACE, 220, True);
-      DrawRectangle2D(MX + 12, MY - 10, 140, 20, COLOR_ACCENT, 220, False);
+      DrawPanel(MX + 12, MY - 10, 140, 20,
+        COLOR_SURFACE, 220, COLOR_ACCENT, 220);
       if (DEDragDropTarget >= 0) and (DEDragDropTarget < Length(CustomTextGroups)) then
         DrawText2D(0, MX + 16, MY - 7, '-> ' + CustomTextGroups[DEDragDropTarget].Name,
           COLOR_ACCENT, 255, 0.55)
@@ -8677,8 +8645,8 @@ begin
       if CmbY + CmbH > ScrH - DE_PAD_Y then
         CmbY := CardY - CmbH - 2;
 
-      DrawRectangle2D(CmbX, CmbY, CmbW, CmbH, COLOR_SURFACE, 245, True);
-      DrawRectangle2D(CmbX, CmbY, CmbW, CmbH, COLOR_ACCENT, 255, False);
+      DrawPanel(CmbX, CmbY, CmbW, CmbH,
+        COLOR_SURFACE, 245, COLOR_ACCENT, 255);
       for k := 0 to KLUB_SOURCE_COUNT - 1 do
       begin
         DrawText2D(0, CmbX + 8, CmbY + 4 + k * DE_COMBO_DROP_H + 4,
@@ -8706,8 +8674,8 @@ begin
       PkrY := CardY + DE_CARD_H + 4;
       if PkrY + PkrH > ScrH - DE_PAD_Y then PkrY := CardY - PkrH - 4;
 
-      DrawRectangle2D(PkrX, PkrY, PkrW, PkrH, COLOR_SURFACE, 245, True);
-      DrawRectangle2D(PkrX, PkrY, PkrW, PkrH, COLOR_ACCENT, 255, False);
+      DrawPanel(PkrX, PkrY, PkrW, PkrH,
+        COLOR_SURFACE, 245, COLOR_ACCENT, 255);
       for Row := 0 to DE_PICKER_ROWS - 1 do
         for Col := 0 to DE_PICKER_COLS - 1 do
         begin
