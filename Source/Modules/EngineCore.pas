@@ -23,7 +23,8 @@ unit EngineCore;
 interface
 uses SysUtils, Windows, Messages, Variables, OpenGl, DrawFunc2D, Textures,
 EngineUtils, DrawFunc3D, Console, Sound, DPC_packages, Advanced3D, Net,
-IniFile, CheatMenu, DiscordRPC, FXAA, Bloom;
+IniFile, CheatMenu, DiscordRPC, FXAA, Bloom, PostFX, SystemTime, RA3Patches,
+CameraResetPatch, FreecamWorldAnchor;
 
 {$R DGLEngine.res}
 {$R Logo.res}
@@ -129,8 +130,13 @@ var
   NOPs: array[0..4] of Byte;
   j: Integer;
   OldProtect: DWORD;
+  EnginePatchAddr: Cardinal;
   
   // Переменные для CALL-инструкций
+  Call1Addr: Cardinal;
+  Call2Addr: Cardinal;
+  Call3Addr: Cardinal;
+  HookAddr: Cardinal;
   HookSkorostemerAddr: Cardinal;
   CallAddress: Cardinal;
   NewOffset: Integer;
@@ -257,17 +263,22 @@ begin
     for j := 0 to 4 do
       NOPs[j] := $90;
     
+    // Определяем адрес для версии
+    EnginePatchAddr := $0072ABA2;
+    if ZDSVersion = 54 then
+      EnginePatchAddr := $0070E4F7;
+
     // Патчим главную инструкцию: mov byte ptr [eax], 1 -> mov byte ptr [eax], 0
-    // По адресу .text:0072ABA2 меняем байт 01 на 00
-    AddToLogFile(EngineLog, 'Patching main instruction at $0072ABA2...');
+    // По адресу .text:EnginePatchAddr меняем байт 01 на 00
+    AddToLogFile(EngineLog, 'Patching main instruction at $' + IntToHex(EnginePatchAddr, 8));
     
-    if VirtualProtect(Pointer($0072ABA2), 4, PAGE_EXECUTE_READWRITE, OldProtect) then
+    if VirtualProtect(Pointer(EnginePatchAddr), 4, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
       // Ищем байт 01 в инструкции mov byte ptr [eax], 1 (обычно C6 00 01)
       // и заменяем на 00 для mov byte ptr [eax], 0 (станет C6 00 00)
-      if PByte($0072ABA2 + 2)^ = $01 then // Проверяем что это действительно mov [eax], 1
+      if PByte(EnginePatchAddr + 2)^ = $01 then // Проверяем что это действительно mov [eax], 1
       begin
-        PByte($0072ABA2 + 2)^ := $00; // Меняем 1 на 0
+        PByte(EnginePatchAddr + 2)^ := $00; // Меняем 1 на 0
         AddToLogFile(EngineLog, 'Successfully patched main instruction: mov byte ptr [eax], 1 -> mov byte ptr [eax], 0');
       end
       else
@@ -285,25 +296,38 @@ begin
         end;
       end;
       
-      VirtualProtect(Pointer($0072ABA2), 4, OldProtect, OldProtect);
+      VirtualProtect(Pointer(EnginePatchAddr), 4, OldProtect, OldProtect);
     end
     else
-      AddToLogFile(EngineLog, 'Failed to patch main instruction at $0072ABA2, error: ' + IntToStr(GetLastError()));
+      AddToLogFile(EngineLog, 'Failed to patch main instruction at $' + IntToHex(EnginePatchAddr, 8) + ', error: ' + IntToStr(GetLastError()));
     
     // Патчим call'ы
     AddToLogFile(EngineLog, 'Patching CALL addresses...');
     
-    // ПЕРВЫЙ CALL - заменяем на CALL к sub_488374
-    AddToLogFile(EngineLog, 'Creating CALL to sub_488374 at $006C4151...');
+    // Определяем адреса для версии
+    Call1Addr := $006C4151;
+    Call2Addr := $006C41FE;
+    Call3Addr := $006C2FBB;
+    HookAddr := $00488374;
+    if ZDSVersion = 54 then
+    begin
+      Call1Addr := $006BE3F1;
+      Call2Addr := $006BE49E;
+      Call3Addr := $006BD25B;
+      HookAddr := $00489830;
+    end;
+
+    // ПЕРВЫЙ CALL - заменяем на CALL к hook
+    AddToLogFile(EngineLog, 'Creating CALL to hook at $' + IntToHex(Call1Addr, 8));
     
     try
-      CallAddress := $006C4151;
-      HookSkorostemerAddr := $00488374; // Адрес sub_488374
+      CallAddress := Call1Addr;
+      HookSkorostemerAddr := HookAddr;
       
       // Вычисляем относительное смещение для CALL
       NewOffset := Integer(HookSkorostemerAddr) - Integer(CallAddress + 5);
       
-      AddToLogFile(EngineLog, 'sub_488374 address: $' + IntToHex(HookSkorostemerAddr, 8));
+      AddToLogFile(EngineLog, 'Hook address: $' + IntToHex(HookSkorostemerAddr, 8));
       AddToLogFile(EngineLog, 'Call address: $' + IntToHex(CallAddress, 8));
       AddToLogFile(EngineLog, 'Calculated offset: $' + IntToHex(Cardinal(NewOffset), 8));
       
@@ -311,46 +335,46 @@ begin
       CallBytes[0] := $E8; // CALL near
       PInteger(@CallBytes[1])^ := NewOffset; // 4 байта смещения
       
-      if VirtualProtect(Pointer($006C4151), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
+      if VirtualProtect(Pointer(Call1Addr), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
-        Move(CallBytes, Pointer($006C4151)^, 5);
-        VirtualProtect(Pointer($006C4151), 5, OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'Successfully created CALL to sub_488374 at $006C4151');
+        Move(CallBytes, Pointer(Call1Addr)^, 5);
+        VirtualProtect(Pointer(Call1Addr), 5, OldProtect, OldProtect);
+        AddToLogFile(EngineLog, 'Successfully created CALL to hook at $' + IntToHex(Call1Addr, 8));
       end
       else
-        AddToLogFile(EngineLog, 'Failed to patch call at $006C4151, error: ' + IntToStr(GetLastError()));
+        AddToLogFile(EngineLog, 'Failed to patch call at $' + IntToHex(Call1Addr, 8) + ', error: ' + IntToStr(GetLastError()));
         
     except
       on E: Exception do
       begin
-        AddToLogFile(EngineLog, 'Exception while creating CALL to sub_488374: ' + E.Message);
+        AddToLogFile(EngineLog, 'Exception while creating CALL to hook: ' + E.Message);
         // В случае ошибки - ставим NOPs как fallback
-        if VirtualProtect(Pointer($006C4151), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
+        if VirtualProtect(Pointer(Call1Addr), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
-          Move(NOPs, Pointer($006C4151)^, 5);
-          VirtualProtect(Pointer($006C4151), 5, OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'Fallback: patched $006C4151 with NOPs due to CALL creation error');
+          Move(NOPs, Pointer(Call1Addr)^, 5);
+          VirtualProtect(Pointer(Call1Addr), 5, OldProtect, OldProtect);
+          AddToLogFile(EngineLog, 'Fallback: patched $' + IntToHex(Call1Addr, 8) + ' with NOPs due to CALL creation error');
         end;
       end;
     end;
       
     // Второй CALL - оставляем как NOP
-    if VirtualProtect(Pointer($006C41FE), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
+    if VirtualProtect(Pointer(Call2Addr), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
-      Move(NOPs, Pointer($006C41FE)^, 5);
-      VirtualProtect(Pointer($006C41FE), 5, OldProtect, OldProtect);
-      AddToLogFile(EngineLog, 'Successfully patched call at $006C41FE');
+      Move(NOPs, Pointer(Call2Addr)^, 5);
+      VirtualProtect(Pointer(Call2Addr), 5, OldProtect, OldProtect);
+      AddToLogFile(EngineLog, 'Successfully patched call at $' + IntToHex(Call2Addr, 8));
     end
     else
-      AddToLogFile(EngineLog, 'Failed to patch call at $006C41FE, error: ' + IntToStr(GetLastError()));
+      AddToLogFile(EngineLog, 'Failed to patch call at $' + IntToHex(Call2Addr, 8) + ', error: ' + IntToStr(GetLastError()));
       
     // ТРЕТИЙ CALL - заменяем на CALL к HookSkorostemerViaKLUB
-    AddToLogFile(EngineLog, 'Creating CALL to HookSkorostemerViaKLUB at $006C2FBB...');
+    AddToLogFile(EngineLog, 'Creating CALL to HookSkorostemerViaKLUB at $' + IntToHex(Call3Addr, 8));
     
     try
       // Получаем адрес функции HookSkorostemerViaKLUB
       HookSkorostemerAddr := Cardinal(@HookSkorostemerViaKLUB);
-      CallAddress := $006C2FBB;
+      CallAddress := Call3Addr;
       
       // Вычисляем относительное смещение для CALL
       NewOffset := Integer(HookSkorostemerAddr) - Integer(CallAddress + 5);
@@ -363,25 +387,25 @@ begin
       CallBytes[0] := $E8; // CALL near
       PInteger(@CallBytes[1])^ := NewOffset; // 4 байта смещения
       
-      if VirtualProtect(Pointer($006C2FBB), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
+      if VirtualProtect(Pointer(Call3Addr), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
-        Move(CallBytes, Pointer($006C2FBB)^, 5);
-        VirtualProtect(Pointer($006C2FBB), 5, OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'Successfully created CALL to HookSkorostemerViaKLUB at $006C2FBB');
+        Move(CallBytes, Pointer(Call3Addr)^, 5);
+        VirtualProtect(Pointer(Call3Addr), 5, OldProtect, OldProtect);
+        AddToLogFile(EngineLog, 'Successfully created CALL to HookSkorostemerViaKLUB at $' + IntToHex(Call3Addr, 8));
       end
       else
-        AddToLogFile(EngineLog, 'Failed to patch call at $006C2FBB, error: ' + IntToStr(GetLastError()));
+        AddToLogFile(EngineLog, 'Failed to patch call at $' + IntToHex(Call3Addr, 8) + ', error: ' + IntToStr(GetLastError()));
         
     except
       on E: Exception do
       begin
         AddToLogFile(EngineLog, 'Exception while creating CALL to HookSkorostemerViaKLUB: ' + E.Message);
         // В случае ошибки - ставим NOPs как fallback
-        if VirtualProtect(Pointer($006C2FBB), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
+        if VirtualProtect(Pointer(Call3Addr), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
-          Move(NOPs, Pointer($006C2FBB)^, 5);
-          VirtualProtect(Pointer($006C2FBB), 5, OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'Fallback: patched $006C2FBB with NOPs due to CALL creation error');
+          Move(NOPs, Pointer(Call3Addr)^, 5);
+          VirtualProtect(Pointer(Call3Addr), 5, OldProtect, OldProtect);
+          AddToLogFile(EngineLog, 'Fallback: patched $' + IntToHex(Call3Addr, 8) + ' with NOPs due to CALL creation error');
         end;
       end;
     end;
@@ -421,12 +445,13 @@ end;
 
 procedure SetTextureLODBias(x : integer); stdcall;
 begin
-   x := 0;
+  InitLODBias := x;
 end;
 
 procedure SetTextureDefaultFilteringParameters(x: integer; y: integer); stdcall;
 begin
-   x := x + y;
+  DefaultTextureMinFilter := x;
+  DefaultTextureMagFilter := y;
 end;
 
 {Timer-------------------------------------------------------------------------}
@@ -547,7 +572,7 @@ end;
 procedure SetCutingPlanes(ZNear, ZFar : single); stdcall;
 begin
 initZNear:=ZNear;
-initZFar:=ZFar;
+initZFar:=6000;
 end;
 {------------------------------------------------------------------}
 procedure SetViewAngle(Angle : single); stdcall;
@@ -703,8 +728,8 @@ begin
 
 CurrentTime := GetTimer;
   
-  // Чтение конфига раз в 2 секунды (2000 мс)
-  if (CurrentTime - LastConfigReadTime) >= 100 then
+  // Обновление модулей раз в 500 мс
+  if (CurrentTime - LastConfigReadTime) >= 500 then
   begin
     ProcessAllModules;
     LastConfigReadTime := CurrentTime;
@@ -750,6 +775,7 @@ begin
 
   ResizeFXAA(Width, Height);
   ResizeBloom(Width, Height);
+  ResizePostFX(Width, Height);
 end;
 {------------------------------------------------------------------}
 procedure UpdateRenderRect(NewWidth,NewHeight : integer); stdcall;
@@ -762,7 +788,32 @@ var i : cardinal;
 begin
 
       //PSingle($8CC9A4)^ := -2.0;
+
+      // ZDS-Booster: tell PostFX a new frame is starting so the per-frame
+      // Pre2D snapshot flag can be reset. Done before anything else draws
+      // (and crucially before glClear) — only the first Begin2D in this
+      // frame will then trigger the snapshot.
+      if Assigned(PostFX_OnBeginFrame) then PostFX_OnBeginFrame();
+
+      // ZDS-Booster: пишет системное время Windows в AbsoluteTime
+      // симулятора (если включено в WORLD-вкладке). No-op при выключенной
+      // настройке или если адрес ещё не валиден (раннее меню запуска).
+      ApplySystemTimeOverride;
+
         ProcessFreecam;
+
+      // ZDS-Booster: одно- и покадровые патчи RA-3. Идёт ПОСЛЕ
+      // ProcessFreecam, чтобы наши значения camera-X/Y/Z перебивали
+      // то, что туда мог записать freecam — это соблюдение "якорной"
+      // позиции независимо от свободной камеры. Сам модуль no-op'ит
+      // пока память невалидна, безопасно вызывать каждый кадр.
+      ApplyRA3PerFrame;
+
+      // ZDS-Booster: world-anchor для freecam (Alt+Shift+X). Идёт ПОСЛЕ
+      // ProcessFreecam (тот пишет в FREECAM_X/Y/Z) и ПОСЛЕ ApplyRA3PerFrame
+      // (тот может писать якорь камеры в RA-3) — наша counter-translation
+      // финально корректирует freecam, чтобы остаться в мировой точке.
+      ApplyFreecamWorldAnchor;
 
 //        if not success then
 //          begin
@@ -785,7 +836,7 @@ begin
 
        _frustumcalculated:=false;
 
-       SetLength(Obj3DInfo,0);
+       Obj3DInfoCount := 0;
        MultyTexActive:=false;
 
        if length(Plugins)<>0 then
@@ -795,11 +846,30 @@ begin
 
        if @glDraw<>nil then glDraw;
 
-
+      // ZDS-Booster: подавление сброса камеры по ЛКМ-в-центре когда мышь
+      // наведена на контроллер/кран/РБ/РБС/гизмо. Идёт СРАЗУ ПОСЛЕ glDraw
+      // потому что DrawRA3.UpdateHover (источник HoveredController и
+      // HoveredBrake) и UpdateGizmoFrameRA3 (источник HoveredGizmoAxis)
+      // вызываются ВНУТРИ glDraw — нужно сначала прогнать их, потом
+      // обновлять флаг для следующего вызова PROCESSKEYS.
+      // Само инсталлирование патча в Launcher.exe — однократное при
+      // первом вызове, последующие вызовы только обновляют флаг.
+      UpdateCameraResetSuppress;
 
        if length(Plugins)<>0 then
          for i:=0 to length(Plugins)-1 do
           if(Plugins[i].Loaded) and (@Plugins[i].DrawPost<>nil) then Plugins[i].DrawPost;
+
+       // ZDS-Booster: unified PostFX render-graph (PostFX.pas).
+       // Замечание о порядке: пост-обработка идёт ДО отрисовки наших 2D-
+       // оверлеев (CheatMenu и Logo), чтобы bloom/tonemap/vignette/grain
+       // не размывали и не подкрашивали меню F12 и логотип. Игровой 2D-HUD
+       // (внутри glDraw) при этом всё ещё проходит через PostFX — отделить
+       // его без хуков в ZDSimulator.exe нельзя.
+       //
+       // ApplyPostFX сохраняет/восстанавливает GL-state через glPushAttrib,
+       // так что DrawCheatMenu / DrawTexture2D работают как раньше.
+       ApplyPostFX;
 
        DrawCheatMenu;
 
@@ -811,12 +881,10 @@ begin
         End2D;
        end;
 
-       ApplyBloom;
-       EndFXAAFrame;
-
-       glFlush();
-       glFinish();
-
+      // ZDS-Booster perf fix: glFinish() блокировал CPU до конца GPU-кадра,
+      // убивая pipelining и FPS на современных GPU. SwapBuffers сам делает
+      // implicit flush, поэтому отдельные glFlush/glFinish не нужны и при
+      // их отсутствии 165 Hz ощущается реально (а не урезается до 30-60).
       if paused then Sleep(1);
 
       SwapBuffers(h_DC);
@@ -1574,10 +1642,10 @@ begin
   // Получаем полный путь к исполняемому файлу текущего процесса
   if GetModuleFileName(0, ModuleName, MAX_PATH) > 0 then
   begin
-    ProcessName := ExtractFileName(string(ModuleName));
+    ProcessName := LowerCase(ExtractFileName(string(ModuleName)));
     
-    // Проверяем, является ли это процессом Launcher.exe (без учета регистра)
-    Result := LowerCase(ProcessName) = 'launcher.exe';
+    // Проверяем, является ли это процессом Launcher.exe или ZDSimulator.exe
+    Result := (ProcessName = 'launcher.exe') or (ProcessName = 'zdsimulator.exe');
   end;
 end;
 {--------------------------------------------------------------------}
@@ -2098,7 +2166,7 @@ end;
   end;
 
   if not DrawToPanel then
-   if Vsync then VBL2(vsmSync) else VBL2(vsmNoSync);
+    VBL2(vsmNoSync);
 
   SetTimer(h_Wnd, FPS_TIMER, FPS_INTERVAL, nil);
 
@@ -2210,8 +2278,11 @@ end;
   glEnable(GL_NORMALIZE);
   glEnable(GL_COLOR_MATERIAL);
 
+  // Legacy single-pass effects, kept for fallback even though ApplyPostFX
+  // is what actually runs at present time (see EngineMainDraw).
   InitFXAA(Width, Height);
   InitBloom(Width, Height);
+  InitPostFX(Width, Height);
 
   InitEng;
 
