@@ -22,6 +22,7 @@
 library DGLEngine;
 
 uses
+  Addresses in 'ZDS-Booster\Core\Addresses.pas',
   EngineUtils in 'Modules\EngineUtils.pas',
   OpenGL in 'Modules\Headers\OpenGL.pas',
   IniFile in 'Modules\IniFile.pas',
@@ -61,11 +62,13 @@ uses
   BoosterStationRuntime in 'ZDS-Booster\Systems\KLUB\BoosterStationRuntime.pas',
   KlubProcessor in 'ZDS-Booster\Systems\KLUB\KlubProcessor.pas',
   BoosterWorld in 'ZDS-Booster\World\BoosterWorld.pas',
+  BoosterMegaRealism in 'ZDS-Booster\World\BoosterMegaRealism.pas',
   BoosterCHS7 in 'ZDS-Booster\LocomotiveAdapters\CHS7\BoosterCHS7.pas',
   BoosterCHS8 in 'ZDS-Booster\LocomotiveAdapters\CHS8\BoosterCHS8.pas',
   BoosterED4M in 'ZDS-Booster\LocomotiveAdapters\ED4M\BoosterED4M.pas',
   BoosterVL85 in 'ZDS-Booster\LocomotiveAdapters\VL85\BoosterVL85.pas',
   BoosterMenu in 'ZDS-Booster\UI\BoosterMenu.pas',
+  BoosterDraw2D in 'ZDS-Booster\UI\BoosterDraw2D.pas',
   CheatMenu in 'ZDS-Booster\UI\CheatMenu.pas',
   KeyboardPanel in 'ZDS-Booster\UI\KeyboardPanel.pas',
   Menu in 'ZDS-Booster\UI\Menu.pas',

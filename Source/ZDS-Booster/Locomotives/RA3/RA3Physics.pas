@@ -269,8 +269,11 @@ var
 
 var
   // Логирование
-  LoggingEnabled: Boolean = True;  // по умолчанию включено
-  LogPath: string = 'C:\Users\8888\Desktop\zds-booster 2026\zds-booster\physics.log';
+  // Отладочный лог физики. По умолчанию ВЫКЛЮЧЕН: открытие/закрытие файла
+  // 10 раз в секунду на рендер-потоке давало заметные подтормаживания, а лог
+  // разрастался до сотен мегабайт. Включается через SetLoggingEnabled(True).
+  LoggingEnabled: Boolean = False;
+  LogPath: string = 'physics.log';
   LogStartTick: Cardinal = 0;
   LogCleared: Boolean = False;
   LastLogTickMs: Cardinal = 0;
@@ -983,7 +986,7 @@ begin
   try silat_after := PDouble(ADDR_SILATYAGI)^ except end;
 
   // Лог — не каждый кадр, а раз в LogIntervalMs.
-  if (GetTickCount - LastLogTickMs) >= LogIntervalMs then
+  if LoggingEnabled and ((GetTickCount - LastLogTickMs) >= LogIntervalMs) then
   begin
     LastLogTickMs := GetTickCount;
     try

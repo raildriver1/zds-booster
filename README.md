@@ -295,6 +295,25 @@ newsky: 1
 | **Function pointer hooks** | Регистрация Pascal-процедур через `RegProcedure` (game callback) |
 | **`FlushInstructionCache`** | Гарантия видимости новых байт CPU после patching |
 
+### Структура исходников
+
+| Папка | Что внутри |
+|---|---|
+| `Source/Modules/` | Исходный движок DGLE (2D/3D-примитивы, текстуры, звук, ядро) |
+| `Source/ZDS-Booster/Core/` | Общие утилиты бустера: адреса памяти (`Addresses.pas`), конфиг, KlubData |
+| `Source/ZDS-Booster/UI/` | Меню F12 (`CheatMenu.pas`), скруглённые 2D-примитивы UI (`BoosterDraw2D.pas`) |
+| `Source/ZDS-Booster/World/` | Небо, день/ночь, «Мега реализм» (`BoosterMegaRealism.pas`) |
+| `Source/ZDS-Booster/Systems/` | КЛУБ-У, БЛОК, КПД-3 |
+| `Source/ZDS-Booster/Locomotives/`, `LocomotiveAdapters/` | РА-3 и адаптеры ЧС7 / ЧС8 / ЭД4М / ВЛ85 |
+| `Source/ZDS-Booster/PostFX/`, `Patches/`, `Server/`, `Rendering/` | Постпроцесс, патчи Launcher.exe, БИЛ-В сервер, 3D-картинки |
+
+### Производительность
+
+- `DrawText2D` рисует строку одним батчем `GL_QUADS` (раньше — O(n²) и отдельный draw-call на каждую букву); ускоряет и меню, и игровой HUD.
+- Контуры и заливки кругов строятся по заранее посчитанной таблице sin/cos одним вызовом (раньше контур круга рисовался попиксельно).
+- `settings.ini` и `zdbooster.cfg` перечитываются только при изменении файла (проверка времени записи), а не каждый кадр / каждые 200 мс.
+- Отладочный лог физики РА-3 (`physics.log`) по умолчанию выключен.
+
 ### Что делает бустер с памятью игры
 
 - Расширяет дальность видимости (`gluPerspective(zFar)` и `fcomp` distance constants)
