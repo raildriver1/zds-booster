@@ -943,7 +943,7 @@ begin
        MeshCalls:=0;MeshSkipped:=0;
        QueryPerformanceCounter(DrawStart);
        
-       WeatherStart(paused,Round(MoveXcoord)); if @glDraw<>nil then glDraw; WeatherEnd;
+       WeatherStart(paused); if @glDraw<>nil then glDraw; WeatherEnd;
        QueryPerformanceCounter(DrawStop);
        Inc(DrawTicks,DrawStop-DrawStart);
 
@@ -1394,6 +1394,8 @@ begin
         try
           if RA3NumberSelected and ((lParam and $40000000)=0) and
              (keys[VK_SHIFT] or (GetKeyState(VK_SHIFT)<0)) then RA3ShiftKey(wParam);
+          if (wParam=VK_BACK) and ((lParam and $40000000)=0) and not RA3NumberSelected then
+            WeatherWiperKey(keys[VK_SHIFT] or (GetKeyState(VK_SHIFT)<0));
           keys[wParam] := True;
 
           if wParam = 123 then
@@ -1484,7 +1486,7 @@ WM_LBUTTONDOWN:
     try
       ReleaseCapture();
       SetCapture(h_Wnd);
-      if WeatherClick(LOWORD(lParam),HIWORD(lParam)) then begin Result:=0; Exit end; RA3MouseEdge(1,True); MouseButton := 1;
+      RA3MouseEdge(1,True); MouseButton := 1;
       MBLeft := true;
       Xcoord := LOWORD(lParam);
       Ycoord := HIWORD(lParam);
@@ -1557,7 +1559,7 @@ WM_LBUTTONDOWN:
       begin
         try
           ReleaseCapture();
-          WeatherRelease; MBLeft := false; RA3MouseEdge(1,False);
+          MBLeft := false; RA3MouseEdge(1,False);
           MouseButton := 0;
           XCoord := 0;
           YCoord := 0;

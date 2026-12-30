@@ -85,7 +85,7 @@ begin
  glUseProgram(captureProg);PU(captureProg,'outside',1);
  PU(captureProg,'night',Ord(IsBoosterRenderNight));
  for face:=0 to 5 do begin
-  if (pFrame>2) and (face<>(pFrame mod 6)) then Continue;
+  if (pFrame>2) and (face<>nextFace) then Continue;
   glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_CUBE_MAP_POSITIVE_X+face,worldCube,0);
   glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT);
   PU(captureProg,'face',face);
@@ -96,6 +96,5 @@ begin
    DrawModel(refs[ref].model,0,False)
   end
  end;
- PU(captureProg,'outside',0);
- glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_CUBE_MAP,worldCube);glGenerateMipmap(GL_TEXTURE_CUBE_MAP)
+ PU(captureProg,'outside',0)
 end;

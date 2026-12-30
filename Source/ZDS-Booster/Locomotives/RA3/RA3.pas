@@ -3,7 +3,7 @@ unit RA3;
 interface
 procedure SelectRA3EN(Table: Integer);
 function RA3ENLabel: string;
-procedure AnchorRearCab;
+procedure RA3BlockClick;
 procedure RA3ShiftKey(k:Integer);
 function RA3KeyForRoute(key:Integer;pressed:Boolean):Boolean;
 
@@ -172,7 +172,9 @@ var
   LastLButtonState: Boolean;
 
   DraggingController: Boolean;
-  DragStartX: Single;
+  DragStartX,DragStartY: Single;
+  DragAxis:Integer;
+  NeutralLatch,RightController,ControllerTap:Boolean;
   DragStartAngle: Single;
 
   InputCooldown: Cardinal = 0;
@@ -256,7 +258,7 @@ const
 // ============================================================================
 // NEWCAB — интерактивная кабина РА-3 с hover/click элементами
 // ============================================================================
-// Источник моделей: C:\ZDSimulator55.008new\ra3\newcab\
+// Источник моделей: ra3\newcab\
 //   objects_data.txt        — координаты каждого .dmd объекта (UTF-8, ASCII keys)
 //   material{0..7}\*.dmd    — отдельный .dmd на каждую кнопку/тумблер/индикатор
 // (старая cab\ — слитный main.dmd на материал, без интерактивности).
@@ -576,13 +578,11 @@ begin
   // Hold the original plunger even when it travels out from under the pointer.
   if lb and not LastButtonsLMB and (HoveredRB or HoveredRBS) and CabFocused then begin
     UpperRB:=HoveredRBS;AssistantRB:=HoveredRBP;
-    RBWindow:=GetForegroundWindow;
-    PostMessage(RBWindow,WM_KEYDOWN,VK_SPACE,$00390001)
+    RBWindow:=GetForegroundWindow
   end;
   RB_Target:=0;RBS_Target:=0;RBP_Target:=0;
   if RBWindow<>0 then begin
     if not lb then begin
-      PostMessage(RBWindow,WM_KEYUP,VK_SPACE,Integer($C0390001));
       RBWindow:=0
     end else if UpperRB then RBS_Target:=-0.010
     else if AssistantRB then RBP_Target:=-0.004
@@ -649,7 +649,7 @@ begin
   if RA3_DynamicInitialized then Exit;
   RA3_DynamicInitialized := True;
 
-  basePath := 'C:\ZDSimulator55.008new\ra3\dynamic\';
+  basePath := ExtractFilePath(ParamStr(0))+'ra3\dynamic\';
 
   // Controllers
   ControllerModelID         := Load('kontroller.dmd');
@@ -677,7 +677,7 @@ begin
   // dynamic/.  The newcab exports contain the same local pivot/orientation
   // as the gauge objects.  The old dynamic copies have a different baked
   // orientation, so they sink into the dial when rotated.
-  arrowPath := 'C:\ZDSimulator55.008new\ra3\newcab\Material #16.011\';
+  arrowPath := ExtractFilePath(ParamStr(0))+'ra3\newcab\Material #16.011\';
   if FileExists(arrowPath + 'arrow_PM.dmd') then
     ArrowPMModelID := LoadModel(arrowPath + 'arrow_PM.dmd', 0, False)
   else
@@ -709,7 +709,7 @@ begin
     ALSTextureID := PLoad(texPath, 0, -1);
 end;
 
-const GearRoot='C:\ZDSimulator55.008new\ra3\gear01801\';
+function GearRoot:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\gear01801\' end;
 var BodyTags:array of Integer;
     ShaftMesh:array[0..1] of Integer;
     ShaftTexture:Integer;
@@ -729,7 +729,7 @@ begin
 
   // Переход с loco/ на newmodel/ — обновлённая 3D-модель РА-3 (3 колесные пары
   // вместо 4, отдельных файлов телеги нет — она входит в main.dmd).
-  basePath := 'C:\ZDSimulator55.008new\ra3\newmodel\';
+  basePath := ExtractFilePath(ParamStr(0))+'ra3\newmodel\';
 
   for i:=0 to 3 do begin
     WheelModelIDs[i]:=LoadModel(GearRoot+'6_'+IntToStr(i+11)+'.dmd',0,False);
@@ -749,18 +749,18 @@ begin
   TelegaNemotorID := 0;
 
   // Текстура для wheelsets (берётся та же что у Material #15 main.dmd).
-  texPath := 'C:\ZDSimulator55.008new\ra3\newmodel\Material #15\ra3_6_RGBA.bmp';
+  texPath := ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #15\ra3_6_RGBA.bmp';
   if FileExists(texPath) then
     TelegaTextureID := PLoad(texPath, 0, -1);
 
   // -- KUZOVVNESH (внешний кузов, пивот Y=-1.198, Z=2.363) и пасс. двери --
   // Текстура у всех общая — Material #12.001\ra3_1_RGBA.bmp.
-  KuzovVneshModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\KUZOVVNESH.dmd', 0, False);
-  PassDoorLLModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\passdoor_ll.dmd', 0, False);
-  PassDoorLRModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\passdoor_lr.dmd', 0, False);
-  PassDoorRLModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\passdoor_rl.dmd', 0, False);
-  PassDoorRRModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\passdoor_rr.dmd', 0, False);
-  texPath := 'C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\ra3_1_RGBA.bmp';
+  KuzovVneshModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\KUZOVVNESH.dmd', 0, False);
+  PassDoorLLModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_ll.dmd', 0, False);
+  PassDoorLRModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_lr.dmd', 0, False);
+  PassDoorRLModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_rl.dmd', 0, False);
+  PassDoorRRModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_rr.dmd', 0, False);
+  texPath := ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\ra3_1_RGBA.bmp';
   if FileExists(texPath) then begin
     KuzovVneshTextureID := PLoad(texPath, 0, -1);
     PassDoorTextureID   := KuzovVneshTextureID;
@@ -907,7 +907,7 @@ LeftDoorOffset := 0;
 LeftForwardOffset := 0;
 LeftDoorsOpen := False;
 
-  basePath := 'C:\ZDSimulator55.008new\ra3\wagon\';
+  basePath := ExtractFilePath(ParamStr(0))+'ra3\wagon\';
 
   SetLength(WagonModelIDs, 0);
   SetLength(WagonTextureIDs, 0);
@@ -960,7 +960,7 @@ DoorPos[6].x := -1.54086; DoorPos[6].y := 9.72214;  DoorPos[6].z := 2.73019;
 DoorPos[7].x := -1.54027; DoorPos[7].y := 10.364;   DoorPos[7].z := 2.72325;
 
 DoorTextureID := PLoad(
-  'C:\ZDSimulator55.008new\ra3\wagon\Material #4.004\ra3_27_RGBA.bmp',
+  ExtractFilePath(ParamStr(0))+'ra3\wagon\Material #4.004\ra3_27_RGBA.bmp',
   0, -1
 );
 
@@ -1135,6 +1135,7 @@ procedure DrawLocoRA3; forward;
 procedure DrawTelega; forward;
 procedure DrawWheels; forward;
 
+procedure DrawParkedDesk; forward;
 procedure DrawTailCab;
 var dx,dy:Single;
 begin
@@ -1144,7 +1145,12 @@ begin
  WheelRotation:=-WheelRotation;
  try
    tailPass:=True;
-   glPushMatrix;try BodyPose;DrawLocoRA3 finally glPopMatrix end;DrawTelega;DrawWheels
+   glPushMatrix;
+   try
+     BodyPose;DrawLocoRA3;
+     if not InnerHead and (RenderCar<>Network.CabIndex) then DrawParkedDesk
+   finally glPopMatrix end;
+   DrawTelega;DrawWheels
  finally
    tailPass:=False;
    WheelRotation:=-WheelRotation;
@@ -1387,7 +1393,7 @@ begin
   if RA3_CabInitialized then Exit;
   RA3_CabInitialized := True;
 
-  basePath := 'C:\ZDSimulator55.008new\ra3\cab\material';
+  basePath := ExtractFilePath(ParamStr(0))+'ra3\cab\material';
 
   for i := 0 to 7 do
   begin
@@ -1754,8 +1760,7 @@ end;
 var Captured:Integer=-1;
 {$I RA3Pick.inc}
 procedure InitNewCabRA3;
-const
-  BasePath = 'C:\ZDSimulator55.008new\ra3\newcab\';
+function BasePath:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\newcab\' end;
 var
   i: Integer;
   modelPath, matPath: string;
@@ -2234,11 +2239,22 @@ var HWasDown:Boolean;
 // A click on the cab valve must also reach the route's key consumer.
 var RouteEPKAt,RouteDemandAt,RouteTripAt:Cardinal;
     RouteEPKOn:Boolean;
+procedure RA3BlockClick;
+begin
+  DeskSound(cBeep,0.085)
+end;
 function RA3KeyForRoute(key:Integer;pressed:Boolean):Boolean;
 begin
  if FreecamOwnsKey(key) then begin Result:=False;Exit end;
- // The stock vigilance input is Z. Space and the 3D RB handles also feed it.
- if key=90 then begin Result:=pressed or ((RBWindow<>0) and not UpperRB) or IsKeyDownEx(VK_SPACE);Exit end;
+ // These inputs belong to the railcar. Never operate the host 254/395,
+ // old projector, diesel controls or either stock sound in parallel.
+ if not InstructorOpen and (key in [VK_SPACE,Ord('B'),Ord('H'),Ord('A'),Ord('D'),
+    Ord('W'),Ord('S'),Ord('P'),$DB,$DD,$BA,$DE,$BF,VK_DIVIDE]) then begin
+   Result:=False;Exit
+ end;
+ if Config_MainCamera and not FreecamEnabled and (key in [VK_UP,VK_DOWN])
+    and IsKeyDownEx(VK_SHIFT) then begin Result:=False;Exit end;
+ if key=90 then begin Result:=pressed or ((RBWindow<>0) and not UpperRB);Exit end;
  if key=77 then begin Result:=pressed or ((RBWindow<>0) and UpperRB);Exit end;
  // The RA3 uses N for coasting. Send native N/Shift+N only when
  // the valve actually changes state, including mouse and keyboard toggles.
@@ -2251,7 +2267,9 @@ begin
 end;
 procedure RA3ShiftKey(k:Integer);
 begin
- if k in [78,76,86,74,71,220,72,75] then pendingShift[k]:=True
+ if k=Ord('B') then begin
+   if (GetKeyState(VK_CONTROL)<0) and CabFocused then pendingShift[k]:=True
+ end else if k in [78,76,86,74,71,220,72,75] then pendingShift[k]:=True
 end;
 var CtrlKDown:Boolean;
 function ShiftEdge(c:Char):Boolean;
@@ -2281,8 +2299,9 @@ var RightX,RightY,RightItem:Integer;
 
 procedure RA3CancelMouse;
 begin
+  pendingShift[Ord('B')]:=False;
   CabMouseOwned[1]:=False;CabMouseOwned[2]:=False;
-  RightTap:=False;BrakeTap:=False;Captured:=-1;
+  RightTap:=False;BrakeTap:=False;ControllerTap:=False;RightController:=False;Captured:=-1;
   DraggingController:=False;DraggingBrake:=False
 end;
 
@@ -2309,9 +2328,10 @@ begin
   if not RA3ControlUnderPointer or IsKeyDownEx(VK_LBUTTON) then Exit;
   RightX:=Round(MoveXcoord);RightY:=Round(MoveYcoord);
   RightItem:=HoveredNewCabIdx;
+  RightController:=(RightItem<0) and HoveredController;
   RightBrake:=(RightItem<0) and HoveredBrake;
   RightPanel:=(RightItem<0) and not RightBrake and PanelHovered;
-  CabMouseOwned[2]:=RightBrake or RightPanel;
+  CabMouseOwned[2]:=RightBrake or RightPanel or RightController;
   if (RightItem>=0) and (RightItem<Length(NewCabItems)) then
     with NewCabItems[RightItem] do
       CabMouseOwned[2]:=(ItemType in [nciToggle,nciAzv,nciKey]) or
@@ -2368,6 +2388,7 @@ begin
   // Only release over the original control commits an RMB action.
   rb:=RightTap and not lb and CabFocused and (RightItem=HoveredNewCabIdx)
     and ((RightItem>=0) or (RightPanel and PanelHovered));
+  ControllerTap:=RightTap and not lb and CabFocused and RightController and HoveredController;
   BrakeTap:=RightTap and not lb and CabFocused and RightBrake and HoveredBrake
     and (HoveredNewCabIdx<0);
   RightTap:=False;
@@ -2423,10 +2444,10 @@ begin
       end
     end;
     if Edge('M') and ((RouteDemandAt=0) or (Cardinal(GetTickCount-RouteDemandAt)>250)) and not Network.VigilancePending and not Network.OverspeedWarn then SetPage((PanelPage+1) mod 10);
-    if Edge('B') or ((PanelPage<>0) and Edge('C')) then SetPage(0);
+    if (PanelPage<>0) and Edge('C') then SetPage(0);
     if PanelPage in [7,9] then begin
-      if Edge(Char(VK_UP)) then PanelStep(-1);
-      if Edge(Char(VK_DOWN)) then PanelStep(1)
+      if not IsKeyDownEx(VK_SHIFT) and Edge(Char(VK_UP)) then PanelStep(-1);
+      if not IsKeyDownEx(VK_SHIFT) and Edge(Char(VK_DOWN)) then PanelStep(1)
     end;
     if (PanelPage=3) and not IsKeyDownEx(VK_SHIFT) and not IsKeyDownEx(VK_CONTROL) and Edge('K') then SelectPack((PackChoice+1) mod 3);
     if click and (Captured<0) and PanelHovered then begin
@@ -2489,6 +2510,12 @@ begin
   HWasDown:=LastKeys[Ord('H')];
   if ShiftEdge('N') then for i:=0 to High(NewCabItems) do
     if NewCabItems[i].Name='toggle_EPK' then NewCabItems[i].Toggled:=not NewCabItems[i].Toggled;
+  if pendingShift[Ord('B')] then begin
+    pendingShift[Ord('B')]:=False;
+    if CabFocused and (Abs(ReadSpeedKPH)<0.1) then
+      for i:=0 to High(NewCabItems) do if NewCabItems[i].Name='toggle_parking_brake' then
+        NewCabItems[i].Toggled:=not NewCabItems[i].Toggled;
+  end;
   if IsKeyDownEx(VK_CONTROL) and IsKeyDownEx(VK_SHIFT) then begin
     if Edge('6') then for i:=0 to High(NewCabItems) do
       if NewCabItems[i].Name='toggle_windscreen_wipers' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
@@ -3016,7 +3043,8 @@ begin
   begin
     DraggingController := True;
     MouseAccum := 0;
-    DragStartX := MoveXcoord;
+    DragStartX:=MoveXcoord;DragStartY:=MoveYcoord;
+    DragAxis:=0;NeutralLatch:=False;
   end;
 
   if DraggingController and not lbNow then
@@ -3038,7 +3066,7 @@ begin
   // -- Ctrl+D = моментальный сброс в выбег (RRS:71) ---------------------
   // Эта проверка ИДЁТ ПЕРВОЙ — и потому Ctrl+D не конфликтует с обычным
   // D. Когда зажат Ctrl, обычная ветка обработки D не выполняется.
-  if ctrlKey and dKey then
+  if (ctrlKey and dKey) or (ControllerTap and (RRS_mode_pos<>-2)) then
   begin
     RRS_mode_pos := 0;
     RRS_handle_motion_speed := 0;
@@ -3173,9 +3201,15 @@ begin
   // =========================
   if DraggingController then
   begin
-    deltaPx := MoveXcoord - DragStartX;
-    DragStartX := MoveXcoord;
-    MouseAccum := MouseAccum + deltaPx * DRAG_PX_PER_STEP / 2.0;
+    if DragAxis=0 then begin
+      if Max(Abs(MoveXcoord-DragStartX),Abs(MoveYcoord-DragStartY))>=3 then
+        DragAxis:=1+Ord(Abs(MoveYcoord-DragStartY)>Abs(MoveXcoord-DragStartX))
+    end;
+    if DragAxis<>0 then begin
+      if DragAxis=1 then deltaPx:=MoveXcoord-DragStartX else deltaPx:=DragStartY-MoveYcoord;
+      DragStartX:=MoveXcoord;DragStartY:=MoveYcoord;
+      if not NeutralLatch then MouseAccum:=MouseAccum+deltaPx*DRAG_PX_PER_STEP/2.0
+    end;
 
     // вправо (тяга)
     while MouseAccum >= DRAG_PX_PER_STEP do
@@ -3195,7 +3229,7 @@ begin
         if RRS_brake_level > 0 then
           RRS_brake_level := RRS_brake_level - 1
         else
-          RRS_mode_pos := 0;
+          begin RRS_mode_pos:=0;NeutralLatch:=True;MouseAccum:=0;Break end;
       end
       else if RRS_mode_pos = -2 then
       begin
@@ -3223,7 +3257,7 @@ begin
         if RRS_trac_level > 0 then
           RRS_trac_level := RRS_trac_level - 1
         else
-          RRS_mode_pos := 0;
+          begin RRS_mode_pos:=0;NeutralLatch:=True;MouseAccum:=0;Break end;
       end;
       MouseAccum := MouseAccum + DRAG_PX_PER_STEP;
     end;
@@ -3272,7 +3306,7 @@ begin
     if GetALS>0 then limit:=GetLimitSpeedValue
   end;
   pss:=pss or RoutePSS or ((RouteDemandAt<>0) and (Cardinal(GetTickCount-RouteDemandAt)<250));
-  ack:=IsKeyDownEx(VK_SPACE) or IsKeyDownEx(90) or IsKeyDownEx(77) or (RBWindow<>0);
+  ack:=IsKeyDownEx(90) or IsKeyDownEx(77) or (RBWindow<>0);
   Network.BlockPower:=BoardOn and Breakers[15];Network.BlockArmed:=EPKSelected;
   Network.BlockPSS:=pss;Network.BlockRB:=ack;Network.BlockLimit:=limit
 end;
@@ -3316,6 +3350,8 @@ begin
     if incKey and not LastBrakeIncKey then BrakeControllerPos:=BrakeDetent(BrakeControllerPos,1);
     if decKey and not LastBrakeDecKey then BrakeControllerPos:=BrakeDetent(BrakeControllerPos,-1);
   end;
+  if not DraggingBrake and (Edge(Char($BF)) or Edge(Char(VK_DIVIDE))) then
+    BrakeControllerPos:=0;
   LastBrakeIncKey:=incKey;
   LastBrakeDecKey:=decKey;
   LastBrakeLButtonState:=lb;
@@ -3654,12 +3690,15 @@ begin
   else if not Breakers[28] then Result:='Включите АЗВ 28 контроля дверей'
   else if not Breakers[4] then Result:='Включите АЗВ 4 гидропередачи'
   else if LeftDoorsOpen or RightDoorsOpen then Result:='Закройте двери [Shift+T / Shift+Y]'
-  else if Parked then Result:='Отпустите стояночный тормоз'
+  else if Air.WagonBrakeFault then Result:='Самоторможение вагонов [F9, №30]'
+  else if Parked then Result:='Отпустите стояночный тормоз [Ctrl+Shift+B]'
+  else if ParkingApplied then Result:='Отпуск стояночного тормоза'
   else if (CabDir=0) and (GetRRSHandlePos<>0) then Result:='Перед выбором направления поставьте КМ в ноль [Ctrl+D]'
   else if CabDir=0 then Result:='Выберите направление [W вперёд / S назад]'
-  else if NeedNeutral then Result:='Сбросьте КМ в ноль [Ctrl+D] перед набором тяги'
-  else if (Air.Handle<>0) and (CylinderMax>0.01) then Result:='Для отпуска переведите кран в положение 1'
+  else if NeedNeutral then Result:='Сбросьте КМ в ноль [Ctrl+D или ПКМ на КМ]'
+  else if (Air.Handle<>0) and (CylinderMax>0.01) then Result:='Отпуск [/] или кран в положение 1'
   else if HoldingBrake then Result:='Удержание. Для трогания задайте тягу [A]'
+  else if (CylinderMax>0.01) and (GetRRSHandlePos>0) then Result:=Format('Отпуск тормозов. ТЦ %.2f',[CylinderMax])
   else if GetPressureTCf>0.25 then Result:='Тормозные цилиндры под давлением'
   else if GetRRSHandlePos=0 then Result:='КМ в нуле. Тяга [A]  Тормоз [D]'
   else Result:=Format('КМ %d%%   Выбег [Ctrl+D]',[Round(GetRRSHandlePos*100)]);
@@ -3881,6 +3920,53 @@ begin
  finally FreeMem(buf) end
 end;
 
+// Inactive end: draw physical parts only. Do not tick controls, duplicate
+// the active instruments or replace the projection used by pointer picking.
+procedure DrawParkedDesk;
+var m:array[0..15] of Single; i:Integer; dx,dy,dz:Single;
+begin
+  glGetFloatv(GL_MODELVIEW_MATRIX,@m[0]);
+  dx:=m[12]+10.5*m[4]+2.65*m[8];
+  dy:=m[13]+10.5*m[5]+2.65*m[9];
+  dz:=m[14]+10.5*m[6]+2.65*m[10];
+  if dx*dx+dy*dy+dz*dz>32*32 then Exit;
+  cabPass:=True;
+  glPushAttrib(GL_CURRENT_BIT or GL_TEXTURE_BIT);
+  try
+    glColor4f(1,1,1,1);DrawCabRA3;
+    for i:=0 to High(NewCabItems) do with NewCabItems[i] do
+      if (ModelID<>0) and (Pos('indicator_',Name)<>1) then begin
+        BeginObj3D;
+        Position3D(X,Y,Z);OrientCabPart(Name);
+        SetTexture(TextureID);
+        if Name='display_MFDU' then glColor4f(0.04,0.04,0.04,1);
+        PDraw(ModelID,0,False);
+        glColor4f(1,1,1,1);
+        EndObj3D
+      end;
+    SetTexture(ControllerTextureID);
+    if ControllerModelID<>0 then begin
+      BeginObj3D;Position3D(CONTROLLER_POS_X,CONTROLLER_POS_Y,CONTROLLER_POS_Z);
+      PDraw(ControllerModelID,0,False);EndObj3D
+    end;
+    if ControllerBrakingModelID<>0 then begin
+      BeginObj3D;Position3D(BRAKE_POS_X,BRAKE_POS_Y,BRAKE_POS_Z);
+      PDraw(ControllerBrakingModelID,0,False);EndObj3D
+    end
+  finally glPopAttrib;cabPass:=False end
+end;
+
+procedure SecureParkedTrain;
+var i:Integer;
+begin
+  // Ignore the small velocity accumulated by ZDS while loading on a grade.
+  Parked:=Abs(ReadLineSpeed)<0.14;
+  Air.Parked:=Parked;
+  if Parked then for i:=0 to High(Nodes) do Nodes[i].ParkPipe:=0;
+  for i:=0 to High(NewCabItems) do
+    if NewCabItems[i].Name='toggle_parking_brake' then NewCabItems[i].Toggled:=Parked
+end;
+
 procedure DrawRA3;
 var
   tNow, yNow: Boolean;
@@ -3919,6 +4005,7 @@ begin
     LastPanelStatus := -1;
     FillChar(Breakers, SizeOf(Breakers), 1);
     ResetPanelControls;
+    SecureParkedTrain;
     FillChar(Exhaust,SizeOf(Exhaust),0);ExhaustStamp:=WeatherSeconds;
     FillChar(StoredSlide,SizeOf(StoredSlide),0);
     FillChar(StoredService,SizeOf(StoredService),0);
@@ -3934,6 +4021,7 @@ begin
     RRS_trac_level := 0;
     RRS_brake_level := 0;
   end;
+  UpdateRA3Seat;
   if (CabSign<0) and TailKnown then SetViewEnd(False);
   FillAnalogSignals;
   glPushMatrix;
@@ -4004,7 +4092,11 @@ begin
   RenderCar:=0;
   if RA3NumberSelected and BoardOn and Breakers[15] then DrawBLOCK(0,0,0,0);
   finally glPopMatrix end;
-  glPushMatrix;try BodyPose;DrawLocoRA3 finally glPopMatrix end;
+  glPushMatrix;
+  try
+    BodyPose;DrawLocoRA3;
+    if Network.CabIndex<>0 then DrawParkedDesk
+  finally glPopMatrix end;
   DrawTelega;
   DrawWheels;
   DrawWagonRA3;

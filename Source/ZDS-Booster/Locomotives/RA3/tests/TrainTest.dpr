@@ -72,5 +72,25 @@ begin
   for i:=1 to 100 do ApplyRailForce(0.01);
   Assert(CarState[0].V>0);
   writeln('PASS static holding and release on 6.41 permille');
+  ResetAir;Air.Active:=True;Air.Parked:=True;BrakeCarCount:=3;
+  Integrating:=False;host:=0.002;
+  for i:=0 to 2 do begin CarGrade[i]:=-9;Nodes[i].ParkPipe:=0 end;
+  for i:=1 to 200 do ApplyRailForce(0.01);
+  Assert((Abs(host)<0.00001) and (RailReport.Mass>140) and (RailReport.Mass<145));
+  Assert((RailReport.Profile>12) and (RailReport.Braking>9) and (Abs(RailReport.Resultant)<0.001));
+  Air.Parked:=False;
+  for i:=0 to 2 do Nodes[i].ParkPipe:=5.1;
+  for i:=1 to 1000 do ApplyRailForce(0.01);
+  Assert((host>0.5) and (RailReport.Acceleration>0));
+  Air.WagonBrakeFault:=True;
+  for i:=1 to 1200 do begin AdvanceAir(0.01,0,0,0,False,False);ApplyRailForce(0.01) end;
+  Assert((Nodes[0].TC[0]<0.1) and (Nodes[1].TC[0]>2) and (Nodes[2].TC[0]>2));
+  Assert(Abs(host)<0.01);
+  Air.WagonBrakeFault:=False;
+  for i:=1 to 2000 do begin AdvanceAir(0.01,0,0,0,False,False);ApplyRailForce(0.01) end;
+  Assert((Nodes[1].TC[0]<0.1) and (Nodes[2].TC[0]<0.1) and (host>0.1));
+  Integrating:=False;host:=12;ApplyRailForce(0.001);
+  Assert(Abs(host-12)<0.01);
+  writeln('PASS parked start, HUD, instructor 30, release, running start');
   writeln('PASS SA3, independent traction, braking, rear-only descent, axle slip, rupture, roll')
 end.

@@ -121,7 +121,7 @@ begin
   if Edge('C') then SkifKey(12);
   if Edge(Char(VK_LEFT)) then SkifKey(13);
   if Edge(Char(VK_RIGHT)) then SkifKey(14);
-  if Edge(Char(VK_UP)) or Edge(Char(VK_DOWN)) then SkifKey(15);
+  if not IsKeyDownEx(VK_SHIFT) and (Edge(Char(VK_UP)) or Edge(Char(VK_DOWN))) then SkifKey(15);
   for i:=0 to 9 do if Edge(Char(VK_NUMPAD0+i)) or Edge(Char(48+i)) then SkifKey(i);
   if Edge(Char(VK_RETURN)) then SkifKey(11);
   if not mouse then Exit;

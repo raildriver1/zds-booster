@@ -349,11 +349,15 @@ begin
       if i=0 then held:=Pos('button_whistle_',NewCabItems[Captured].Name)=1
       else held:=Pos('button_typhon_',NewCabItems[Captured].Name)=1
     end;
+    if not IsKeyDownEx(VK_CONTROL) and not IsKeyDownEx(VK_MENU) then begin
+      if i=0 then held:=held or IsKeyDownEx(VK_SPACE)
+      else held:=held or IsKeyDownEx(Ord('B'))
+    end;
     held:=held or ((SndShort[i]<>0) and (now-SndShort[i]<128));
     if held then begin
       if i=0 then n:=cWhistle else n:=cHorn;
       if not SndHeld[i] then WorldHit(cWhistleOn-i,0,11*side,2.7,0.46,1.088);
-      WorldLoop(6+i,n,0,11.06*side,2.7,0.745,1,0.045,0.09)
+      WorldLoop(6+i,n,0,11.06*side,2.7,0.46,1,0.045,0.09)
     end else if SndHeld[i] then WorldHit(cVent,0,11*side,2.7,0.114,1.38);
     SndHeld[i]:=held
   end;

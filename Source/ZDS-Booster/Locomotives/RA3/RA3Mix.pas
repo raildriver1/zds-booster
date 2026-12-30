@@ -208,7 +208,7 @@ begin
     block:=Min(count,256);
     FillChar(sum,block*2*SizeOf(Single),0);
     for i:=0 to LastSlot do if frame[i].Clip<>0 then AddVoice(sum,frame[i],i,block);
-    for i:=0 to 2*block-1 do PPCM(dst)^[i]:=Limit(sum[i]);
+    for i:=0 to 2*block-1 do PPCM(dst)^[i]:=Limit(sum[i]*1.86);
     dst:=Pointer(Cardinal(dst)+Cardinal(4*block));Dec(count,block)
   end
 end;

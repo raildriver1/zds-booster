@@ -221,29 +221,40 @@ end;
 
 // Project the two triangles of display_MFDU.dmd to the cab viewport.
 function PanelHit(var x,y:Integer):Boolean;
-var a,b,c,d:TPoint;
-  function Project(dx,dy,dz:Single):TPoint;
-  var v:TVertex;
+var m,p:array[0..15] of Double; vp:array[0..3] of GLint;
+    u,v,det,px,py,ax,ay,bx,by,cx,cy:Double;
+  // The display is a planar rectangle. Invert the two clip-space equations
+  // at the cursor, including w, without rounding four projected corners.
+  procedure Point(dx,dy,dz:Double;var sx,sy:Double);
+  var a,b,c,d,w:Double;
   begin
-    v.X:=0.104505+dx; v.Y:=10.702808+dy; v.Z:=2.722994+dz;
-    Result:=Get2DPos(v);
-  end;
-  function Inside(p,q,r:TPoint;flip:Boolean):Boolean;
-  var u,v,det:Double;
-  begin
-    Result:=False;
-    det:=(q.X-p.X)*1.0*(r.Y-p.Y)-(q.Y-p.Y)*1.0*(r.X-p.X);
-    if Abs(det)<10 then Exit;
-    u:=((MoveXcoord-p.X)*(r.Y-p.Y)-(MoveYcoord-p.Y)*(r.X-p.X))/det;
-    v:=((MoveYcoord-p.Y)*(q.X-p.X)-(MoveXcoord-p.X)*(q.Y-p.Y))/det;
-    if (u<0) or (v<0) or (u+v>1) then Exit;
-    if flip then begin u:=1-u;v:=1-v end;
-    x:=Trunc(799*u); y:=Trunc(587*v); Result:=True;
+    dx:=dx+0.104505;dy:=dy+10.702808;dz:=dz+2.722994;
+    a:=m[0]*dx+m[4]*dy+m[8]*dz+m[12];
+    b:=m[1]*dx+m[5]*dy+m[9]*dz+m[13];
+    c:=m[2]*dx+m[6]*dy+m[10]*dz+m[14];
+    d:=m[3]*dx+m[7]*dy+m[11]*dz+m[15];
+    w:=p[3]*a+p[7]*b+p[11]*c+p[15]*d;
+    sx:=p[0]*a+p[4]*b+p[8]*c+p[12]*d-w*px;
+    sy:=p[1]*a+p[5]*b+p[9]*c+p[13]*d-w*py
   end;
 begin
-  a:=Project(-0.119087,0.010376,0.066579);
-  b:=Project(0.095110,0.068587,0.070501);
-  c:=Project(-0.095110,-0.068588,-0.070501);
-  d:=Project(0.119087,-0.010378,-0.066579);
-  Result:=Inside(a,b,c,False) or Inside(d,c,b,True);
+  Result:=False;
+  glGetIntegerv(GL_VIEWPORT,@vp[0]);
+  if (vp[2]<=0) or (vp[3]<=0) then Exit;
+  glGetDoublev(GL_MODELVIEW_MATRIX,@m[0]);glGetDoublev(GL_PROJECTION_MATRIX,@p[0]);
+  px:=2*(MoveXcoord+0.5-vp[0])/vp[2]-1;
+  py:=1-2*(MoveYcoord+0.5-vp[1])/vp[3];
+  Point(-0.119087,0.010376,0.066579,ax,ay);
+  Point(0.095110,0.068587,0.070501,bx,by);
+  Point(-0.095110,-0.068588,-0.070501,cx,cy);
+  bx:=bx-ax;by:=by-ay;cx:=cx-ax;cy:=cy-ay;
+  det:=bx*cy-by*cx;
+  if Abs(det)<1E-9 then Exit;
+  u:=(cx*ay-cy*ax)/det;v:=(by*ax-bx*ay)/det;
+  if (u<0) or (u>=1) or (v<0) or (v>=1) then Exit;
+  if (m[2]*(0.104505-0.119087+0.214197*u+0.023977*v)+
+      m[6]*(10.702808+0.010376+0.058211*u-0.078964*v)+
+      m[10]*(2.722994+0.066579+0.003922*u-0.137080*v)+m[14])>=0 then Exit;
+  x:=Trunc(800*u); y:=Trunc(588*v);
+  Result:=True
 end;

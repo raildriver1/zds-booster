@@ -109,6 +109,8 @@ end;
 // ============================================================================
 // Загрузка текстур неба (лето + зима). Перенесено из LoadBoosterSkyTextures.
 // ============================================================================
+var BaseLayersOnly:Boolean;
+
 procedure LoadWorldSkyTextures;
 var
   routeName: string;
@@ -116,6 +118,11 @@ var
   sunriseDawnPath, sunsetTwilightPath: string;
   daySnowPath, sunsetSnowPath, sunsetTwilightSnowPath: string;
   nightSnowPath, sunriseDawnSnowPath, sunriseSnowPath: string;
+  function OptionalSky(const FileName:string):Cardinal;
+  begin
+    Result:=0;
+    if FileExists(FileName) then Result:=LoadTextureFromFile(FileName,0,-1)
+  end;
 begin
   if DrawFunc3D.BoosterTexturesLoaded then Exit;
 
@@ -142,94 +149,21 @@ begin
     AddToLogFile(EngineLog, '=== ЗАГРУЗКА ТЕКСТУР НЕБА (ЛЕТО + ЗИМА) ===');
     AddToLogFile(EngineLog, 'Route: ' + routeName);
 
-    if not (FileExists(sunriseDawnPath) and FileExists(sunsetTwilightPath)) then
-    begin
-      AddToLogFile(EngineLog, 'Summer additional sky files not found');
-      Exit;
+    // A missing seasonal or twilight layer falls back to the route's
+    // own base panorama. Never load textures from a different route.
+    DrawFunc3D.BoosterSunriseDawnTextureID := OptionalSky(sunriseDawnPath);
+    DrawFunc3D.BoosterSunsetTwilightTextureID := OptionalSky(sunsetTwilightPath);
+    // On four-layer routes ZDS has selected the season for all four slots.
+    if not BaseLayersOnly then begin
+      DrawFunc3D.BoosterDaySnowTextureID := OptionalSky(daySnowPath);
+      DrawFunc3D.BoosterSunsetSnowTextureID := OptionalSky(sunsetSnowPath);
+      DrawFunc3D.BoosterNightSnowTextureID := OptionalSky(nightSnowPath);
+      DrawFunc3D.BoosterSunriseSnowTextureID := OptionalSky(sunriseSnowPath);
     end;
-
-    if not (FileExists(daySnowPath) and FileExists(sunsetSnowPath) and
-            FileExists(sunsetTwilightSnowPath) and FileExists(nightSnowPath) and
-            FileExists(sunriseDawnSnowPath) and FileExists(sunriseSnowPath)) then
-    begin
-      AddToLogFile(EngineLog, 'Winter sky files not found');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterSunriseDawnTextureID := LoadTextureFromFile(sunriseDawnPath, 0, -1);
-    if DrawFunc3D.BoosterSunriseDawnTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded summer sky_sunriseDawn.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterSunriseDawnTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load summer sky_sunriseDawn.bmp');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterSunsetTwilightTextureID := LoadTextureFromFile(sunsetTwilightPath, 0, -1);
-    if DrawFunc3D.BoosterSunsetTwilightTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded summer sky_sunsetTwilight.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterSunsetTwilightTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load summer sky_sunsetTwilight.bmp');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterDaySnowTextureID := LoadTextureFromFile(daySnowPath, 0, -1);
-    if DrawFunc3D.BoosterDaySnowTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded winter sky_day_snow.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterDaySnowTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load winter sky_day_snow.bmp');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterSunsetSnowTextureID := LoadTextureFromFile(sunsetSnowPath, 0, -1);
-    if DrawFunc3D.BoosterSunsetSnowTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded winter sky_sunset_snow.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterSunsetSnowTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load winter sky_sunset_snow.bmp');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterSunsetTwilightSnowTextureID := LoadTextureFromFile(sunsetTwilightSnowPath, 0, -1);
-    if DrawFunc3D.BoosterSunsetTwilightSnowTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded winter sky_sunsetTwilight_snow.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterSunsetTwilightSnowTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load winter sky_sunsetTwilight_snow.bmp');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterNightSnowTextureID := LoadTextureFromFile(nightSnowPath, 0, -1);
-    if DrawFunc3D.BoosterNightSnowTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded winter sky_night_snow.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterNightSnowTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load winter sky_night_snow.bmp');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterSunriseDawnSnowTextureID := LoadTextureFromFile(sunriseDawnSnowPath, 0, -1);
-    if DrawFunc3D.BoosterSunriseDawnSnowTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded winter sky_sunriseDawn_snow.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterSunriseDawnSnowTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load winter sky_sunriseDawn_snow.bmp');
-      Exit;
-    end;
-
-    DrawFunc3D.BoosterSunriseSnowTextureID := LoadTextureFromFile(sunriseSnowPath, 0, -1);
-    if DrawFunc3D.BoosterSunriseSnowTextureID > 0 then
-      AddToLogFile(EngineLog, 'Loaded winter sky_sunrise_snow.bmp, ID: ' + IntToStr(DrawFunc3D.BoosterSunriseSnowTextureID))
-    else
-    begin
-      AddToLogFile(EngineLog, 'Failed to load winter sky_sunrise_snow.bmp');
-      Exit;
-    end;
-
+    DrawFunc3D.BoosterSunsetTwilightSnowTextureID := OptionalSky(sunsetTwilightSnowPath);
+    DrawFunc3D.BoosterSunriseDawnSnowTextureID := OptionalSky(sunriseDawnSnowPath);
     DrawFunc3D.BoosterTexturesLoaded := True;
-    AddToLogFile(EngineLog, 'Route sky textures (summer + winter) loaded successfully');
+    AddToLogFile(EngineLog, 'Available route sky textures loaded');
 
   except
     on E: Exception do
@@ -282,14 +216,100 @@ end;
 // ============================================================================
 // Отрисовка одного слоя неба. Перенесено из DrawSkyLayer.
 // ============================================================================
+// Sun and moon are composited in WeatherFX. Remove the photograph's
+// second light source in dome UVs, before the dawn/day layers cross-fade.
+var photoSky:GLuint;photoCenter:GLint;photoFailed:Boolean;
+function PhotoSkyReady:Boolean;
+const
+  Vert:AnsiString=
+    '#version 330 compatibility'#10+
+    'out vec2 uv;out vec4 tint;'#10+
+    'void main(){uv=gl_MultiTexCoord0.xy;tint=gl_Color;gl_Position=ftransform();}'#10;
+  Frag:AnsiString=
+    '#version 330 compatibility'#10+
+    'in vec2 uv;in vec4 tint;uniform sampler2D dome;uniform vec3 center;'#10+
+    // Both horizontal edges meet the opposite half of the panorama.
+    'vec2 unfold(vec2 p){float halfID=step(.5,p.y);return p+vec2(halfID,-.5*halfID);}'#10+
+    'vec3 cloud(vec2 p,vec2 dx,vec2 dy){'#10+
+    ' p.x=mod(p.x,2.);float halfID=step(1.,p.x);'#10+
+    ' return textureGrad(dome,p+vec2(-halfID,.5*halfID),dx,dy).rgb;'#10+
+    '}'#10+
+    'void main(){'#10+
+    ' vec4 c=texture(dome,uv);vec2 p=unfold(uv);'#10+
+    ' vec2 d=p-unfold(center.xy);d.x=mod(d.x+1.,2.)-1.;'#10+
+    ' vec2 dx=dFdx(uv),dy=dFdy(uv);'#10+
+    ' if(center.z>.5){'#10+
+    '   float r=length(d/vec2(.107,.10));'#10+
+    '   if(r<1.){'#10+
+    // A dimmed full moon is still visible at new moon. Reconstruct the
+    // local cloud colour on both sides of the seam, including the halo.
+    '     vec3 a=cloud(p-vec2(.119,0.),dx,dy);'#10+
+    '     vec3 b=cloud(p+vec2(.119,0.),dx,dy);'#10+
+    '     vec3 ref=mix(a,b,smoothstep(-.095,.095,d.x));'#10+
+    '     c.rgb=mix(ref,c.rgb,smoothstep(.36,1.,r));'#10+
+    '   }'#10+
+    ' }else{'#10+
+    ' float r=length(d/vec2(.123,.133));'#10+
+    ' if(r<1.){'#10+
+    '  vec3 a=cloud(p+vec2(.133,0.),dx,dy);'#10+
+    '  vec3 b=cloud(p-vec2(.133,0.),dx,dy);'#10+
+    '  vec3 ref=mix(a,b,smoothstep(-.10,.10,d.x));'#10+
+    // Smooth monotone roll-off preserves cloud gradients without dark
+    // rings around a saturated disk. Leave the horizon strip untouched.
+    '  float w=(1.-smoothstep(.54,1.,r))*(1.-smoothstep(.465,.482,p.y));'#10+
+    '  vec3 delta=max(c.rgb-ref,vec3(0.));'#10+
+    '  c.rgb-=w*(delta-delta/(1.+18.*delta));'#10+
+    ' }'#10+
+    ' }'#10+
+    ' gl_FragColor=c*tint;'#10+
+    '}'#10;
+var vs,fs:GLuint;linked:GLint;
+  function Compile(kind:GLenum;const data:AnsiString):GLuint;
+  var ptr:PAnsiChar;
+  begin
+    Result:=glCreateShader(kind);ptr:=PAnsiChar(data);
+    glShaderSource(Result,1,@ptr,nil);glCompileShader(Result)
+  end;
+begin
+  Result:=False;
+  if photoFailed or not Assigned(glCreateShader) then Exit;
+  if photoSky=0 then begin
+    vs:=Compile(GL_VERTEX_SHADER,Vert);fs:=Compile(GL_FRAGMENT_SHADER,Frag);
+    photoSky:=glCreateProgram();glAttachShader(photoSky,vs);glAttachShader(photoSky,fs);
+    glLinkProgram(photoSky);glDeleteShader(vs);glDeleteShader(fs);
+    glGetProgramiv(photoSky,GL_LINK_STATUS,@linked);
+    if linked=0 then begin
+      glDeleteProgram(photoSky);photoSky:=0;photoFailed:=True;
+      AddToLogFile(EngineLog,'Sky: photo shader unavailable');Exit
+    end;
+    photoCenter:=glGetUniformLocation(photoSky,'center')
+  end;
+  Result:=True
+end;
+
+
 procedure DrawWorldSkyLayer(TextureID: Cardinal; Alpha: Byte; ModelID: Word);
+var saved:GLint;u,v:Single;lunar:Boolean;
 begin
   try
     if (TextureID > 0) and (ModelID > 0) and (Alpha > 0) then
     begin
       DrawFunc3D.Color3D($FFFFFF, Alpha, False, 0.0);
       DrawFunc3D.SetTexture(TextureID);
-      DrawFunc3D.DrawModel(ModelID, 0, True);
+      if DrawFunc3D.Config_MegaRealism and DrawFunc3D.Config_NewSky and
+         DrawFunc3D.BoosterTexturesLoaded and ((AstroFlags and 9)<>0) and
+         SkyPhotoSource(TextureID,u,v,lunar) and
+         ((lunar and ((AstroFlags and 8)<>0)) or
+          (not lunar and ((AstroFlags and 1)<>0))) and PhotoSkyReady then begin
+        glGetIntegerv(GL_CURRENT_PROGRAM,@saved);
+        glUseProgram(photoSky);
+        try
+          glUniform3f(photoCenter,u,v,Ord(lunar));
+          DrawFunc3D.DrawModel(ModelID,0,True)
+        finally
+          glUseProgram(saved)
+        end
+      end else DrawFunc3D.DrawModel(ModelID,0,True);
     end;
   except
     // Безопасный fallback - пропускаем проблемную текстуру
@@ -348,7 +368,7 @@ var
   mrHandled: Boolean;
   FogWasEnabled: BYTEBOOL;
   FogStateCaptured: Boolean;
-  SkyProjection:array[0..15] of Single;
+  SkyProjection, SkyView:array[0..15] of Single;
   SkyPushed:Boolean;
 
 begin
@@ -395,11 +415,18 @@ begin
 
     DrawFunc3D.DeactiveLight(-1);
 
+    // Keep the dome at the eye in the active view, including external and
+    // free cameras. Only orientation belongs in the sky transform. The
+    // enclosing BeginObj3D/EndObj3D restores the full route view.
+    glGetFloatv(GL_MODELVIEW_MATRIX,@SkyView[0]);
     if DrawFunc3D.Config_MegaRealism and DrawFunc3D.Config_NewSky and not AstroReady then begin
-      glGetFloatv(GL_MODELVIEW_MATRIX,@AstroView[0]);
+      Move(SkyView[0], AstroView[0], SizeOf(SkyView));
       AstroReady:=True
     end;
-    DrawFunc3D.Position3D(Z, Y, X);
+    SkyView[12]:=0;
+    SkyView[13]:=0;
+    SkyView[14]:=0;
+    glLoadMatrixf(@SkyView[0]);
 
     SkyTime:=Seconds;
     try
@@ -548,6 +575,8 @@ end;
 // ============================================================================
 // Патч вызова DrawSky в игре. Перенесено из PatchDrawSkyCall.
 // ============================================================================
+
+
 procedure ApplyWorldSkyHook;
 var
   CallAddress: Cardinal;
@@ -566,6 +595,11 @@ begin
     Exit;
   end;
 
+  if DrawFunc3D.SkyPatchApplied and BaseLayersOnly and not DrawFunc3D.Config_MegaRealism then
+  begin
+    RestoreWorldSkyHook;
+    Exit
+  end;
   if DrawFunc3D.SkyPatchApplied then
   begin
     AddToLogFile(EngineLog, 'Sky patch already applied');
@@ -592,13 +626,22 @@ begin
     sunriseDawnSnowPath := skyTexturesPath + 'sky_sunriseDawn_snow.bmp';
     sunriseSnowPath := skyTexturesPath + 'sky_sunrise_snow.bmp';
 
-    if not (FileExists(sunriseDawnPath) and FileExists(sunsetTwilightPath) and
+    BaseLayersOnly:=not (FileExists(sunriseDawnPath) and FileExists(sunsetTwilightPath) and
             FileExists(daySnowPath) and FileExists(sunsetSnowPath) and
             FileExists(sunsetTwilightSnowPath) and FileExists(nightSnowPath) and
-            FileExists(sunriseDawnSnowPath) and FileExists(sunriseSnowPath)) then
+            FileExists(sunriseDawnSnowPath) and FileExists(sunriseSnowPath));
+    if BaseLayersOnly then
     begin
-      AddToLogFile(EngineLog, 'Sky textures (summer/winter) not found in route, skipping patch');
-      Exit;
+      if not (DrawFunc3D.Config_MegaRealism and
+              FileExists(skyTexturesPath+'sky_night.bmp') and
+              FileExists(skyTexturesPath+'sky_sunrise.bmp') and
+              FileExists(skyTexturesPath+'sky_day.bmp') and
+              FileExists(skyTexturesPath+'sky_sunset.bmp')) then
+      begin
+        AddToLogFile(EngineLog, 'Keeping original route sky');
+        Exit
+      end;
+      AddToLogFile(EngineLog, 'Using base route sky with optional layers');
     end;
 
     CallAddress := $00400000 + $335FFF;
@@ -610,7 +653,7 @@ begin
       PInteger(CallAddress + 1)^ := NewOffset;
       VirtualProtect(Pointer(CallAddress + 1), 4, OldProtect, OldProtect);
       DrawFunc3D.SkyPatchApplied := True;
-      AddToLogFile(EngineLog, 'DrawSky call patched successfully for route: ' + routeName + ' (full summer + winter support)');
+      AddToLogFile(EngineLog, 'DrawSky call patched successfully for route: ' + routeName);
     end;
 
   except
@@ -660,18 +703,23 @@ end;
 // Проверка смены состояния NewSky и применение/откат патча.
 // Перенесено из ProcessNewSkyPatch.
 // ============================================================================
+var
+  SkyModeKnown,LastSkyEnabled,LastSkyMega:Boolean;
+
 procedure ProcessWorldSkyPatch;
 var
   StateChanged: Boolean;
 begin
-  StateChanged := not DrawFunc3D.NewSkyInitialized or (newsky <> DrawFunc3D.LastNewSkyState);
+  // Cabin day/night processing tracks its own changes independently.
+  StateChanged := not SkyModeKnown or (LastSkyEnabled<>DrawFunc3D.Config_NewSky)
+    or (LastSkyMega<>DrawFunc3D.Config_MegaRealism);
 
   if StateChanged then
   begin
     AddToLogFile(EngineLog, Format('Изменение состояния NewSky: %s -> %s',
       [BoolToStr(DrawFunc3D.LastNewSkyState, True), BoolToStr(DrawFunc3D.Config_NewSky, True)]));
 
-    if newsky then
+    if DrawFunc3D.Config_NewSky then
     begin
       AddToLogFile(EngineLog, 'Применяем патч неба (newsky: 1)');
       ApplyWorldSkyHook;
@@ -682,8 +730,9 @@ begin
       RestoreWorldSkyHook;
     end;
 
-    DrawFunc3D.LastNewSkyState := DrawFunc3D.Config_NewSky;
-    DrawFunc3D.NewSkyInitialized := True;
+    LastSkyEnabled:=DrawFunc3D.Config_NewSky;
+    LastSkyMega:=DrawFunc3D.Config_MegaRealism;
+    SkyModeKnown:=True;
   end;
 end;
 

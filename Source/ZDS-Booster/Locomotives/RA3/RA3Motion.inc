@@ -1,4 +1,4 @@
-const MotionDir='C:\ZDSimulator55.008new\ra3\motion018\';
+function MotionDir:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\motion018\' end;
 type TDoorMotion=record
   l,r,sl,sr,outL,outR,sideL,sideR:Double
 end;
@@ -63,6 +63,24 @@ begin
   glTranslatef(0,anchor,0);glMultMatrixf(@matrix[0]);glTranslatef(0,-anchor,0)
 end;
 
+// Both pins on the blade carrier make the same translation. Interpolate
+// along the linkage from the two fixed pivots to the two moving pins.
+procedure WiperLink(x:Double;carrier:Boolean);
+const cy=0.857492926; cz=0.514495755;
+var a,c,s,q,d,dx,dy,dz,nx,nz:Double; m:array[0..15] of Single;
+begin
+  a:=BladeAngle*Pi/180;c:=Cos(a);s:=Sin(a);
+  q:=cy*0.501+cz*0.264;
+  dx:=0.47*(1-c)+q*s;
+  d:=0.47*s+q*(c-1);dy:=-cz*d;dz:=cy*d;
+  if carrier then begin glTranslatef(dx,dy,dz);Exit end;
+  nz:=1/(0.4995+0.45*0.477);nx:=-0.45*nz;
+  FillChar(m,SizeOf(m),0);
+  m[0]:=1+nx*dx;m[1]:=nx*dy;m[2]:=nx*dz;m[5]:=1;
+  m[8]:=nz*dx;m[9]:=nz*dy;m[10]:=1+nz*dz;m[15]:=1;
+  glTranslatef(x-0.009,0,2.565);glMultMatrixf(@m[0]);glTranslatef(0.009-x,0,-2.565)
+end;
+
 procedure DrawMotion(tag,original:Integer);
 var i,b,k,side,j:Integer;dy,amount,shift,x:Double;
 begin
@@ -82,8 +100,7 @@ begin
       end;
       2:if (i>0) and (RenderCar=Network.CabIndex) then begin
         x:=-0.4+0.8317*Ord(i>2);
-        PivotAt(x,11.358,2.565,BladeAngle,0,1,0.60);
-        if Odd(i) then PivotAt(x-0.47,11.094,3.066,-BladeAngle,0,1,0.60)
+        WiperLink(x,Odd(i))
       end;
       3:if i=1 then PivotAt(-0.343,-11.18,0,PassageAngle,0,0,1);
       4:if i=1 then FlexJoint(1-2*Ord(tailPass),-11.33,True);

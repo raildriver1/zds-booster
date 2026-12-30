@@ -96,9 +96,9 @@ dcc32 -B -Q "-E..\build" "-N0..\build\units" "-UModules;Modules\Headers;ZDS-Boos
 & "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" /target:winexe /platform:x86 /out:..\build\RA3Launcher.exe .\ZDS-Booster\RA3Launcher\RA3Launcher.cs
 ```
 
-Сохраните резервную копию штатной `DGLEngine.dll`. Скопируйте `DGLEngine.dll` и `RA3Launcher.exe` из `build` в корень симулятора вместе с каталогами `ra3`, `data/ra3`, `booster` и файлами `logo_ra3.jpg`, `bil_bg.jpg` из репозитория. Сохраните структуру каталогов. Для выбора РА‑3 № 01801 запускайте `RA3Launcher.exe`.
+Сохраните резервную копию штатной `DGLEngine.dll`. Скопируйте `DGLEngine.dll` и `RA3Launcher.exe` из `build` в корень симулятора вместе с каталогами `ra3`, `data/ra3`, `data/pass_wags/RA3_018`, `booster` и файлами `logo_ra3.jpg`, `bil_bg.jpg` из репозитория. Сохраните структуру каталогов. Для выбора РА‑3 № 01801 запускайте `RA3Launcher.exe`.
 
-Часть путей к моделям и шейдерам РА‑3 задана в исходниках для установки в `C:\ZDSimulator55.008new`. При другом расположении замените этот путь в исходниках перед сборкой.
+Пути к моделям и шейдерам РА‑3 определяются относительно папки симулятора. Если в `locos.ini` ещё нет строки `RA-3`, добавьте её в конец списка.
 
 Текстуры сумерек и модель неба из `booster` устанавливаются в каталог нужного маршрута по схеме ниже. Для интеграции RailDriver+ отдельно нужны `booster\RailDriverPlus.exe` и `booster\RDSim.dll`. Для БИЛ‑В Pro требуется `BilVServerPro.dll` в корне симулятора.
 

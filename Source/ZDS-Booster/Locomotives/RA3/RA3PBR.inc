@@ -1,4 +1,4 @@
-const PRoot='C:\ZDSimulator55.008new\ra3\pbr\';
+function PRoot:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\pbr\' end;
 type TPBRMaterial=record
   base,normal,orm:GLuint;
 end;
@@ -81,6 +81,8 @@ begin
  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
 end;
+var nextFace:Integer;
+    reflectionTick,shadowTick:Cardinal;
 {$I RouteCube.inc}
 procedure LightingInit;
 var i,oldRB,oldBind,oldC:GLint;
@@ -142,8 +144,16 @@ begin
  sunX:=Cos(az)*tilt;sunY:=Sin(az)*tilt
 end;
 procedure RenderParts;
-var face,i,mode:Integer;
+var face,i,mode:Integer; tick:Cardinal; refreshCube,refreshShadow:Boolean;
 begin
+ // Reflections and cab shadows can be reused between frames. Advance faces
+ // independently of frame number to avoid starving some at steady FPS.
+ tick:=GetTickCount;
+ refreshCube:=(pFrame<=2) or (Cardinal(tick-reflectionTick)>=24);
+ refreshShadow:=(pFrame<=2) or (Cardinal(tick-shadowTick)>=33);
+ if refreshCube then reflectionTick:=tick;
+ if refreshShadow then shadowTick:=tick;
+ if refreshCube or refreshShadow then begin
  glGetIntegerv(GL_MATRIX_MODE,@mode);glMatrixMode(GL_MODELVIEW);glPushMatrix;
  try
   glUseProgram(captureProg);glUniform2f(glGetUniformLocation(captureProg,'slope'),sunX,sunY);glUniformMatrix4fv(glGetUniformLocation(captureProg,'previous'),1,False,@previousView[0]);
@@ -151,7 +161,8 @@ begin
   glClearColor(0,0,0,0);
   glActiveTexture(GL_TEXTURE0);
   for face:=0 to 6 do begin
-   if (face<6) and (pFrame>2) and ((pFrame mod 6)<>face) then Continue;
+   if (face<6) and (not refreshCube or ((pFrame>2) and (nextFace<>face))) then Continue;
+   if (face=6) and not refreshShadow then Continue;
    if face=6 then begin
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,shadowFB);
     glViewport(0,0,1024,1024);glClear(GL_DEPTH_BUFFER_BIT);
@@ -167,12 +178,18 @@ begin
     DrawModel(parts[i].id,0,False)
    end
   end;
-  RouteFaces;
+  if refreshCube then begin RouteFaces;nextFace:=(nextFace+1) mod 6 end;
   if (pFrame=90) or (pFrame=450) then PLog(Format('cab cube + shadow parts=%d beam=%.1f light=%.1f',[partCount,lighting[0],lighting[1]]));
  finally glPopMatrix;glMatrixMode(mode) end;
+ end;
  partCount:=0;
+ // PEnd restores the host bindings after every frame. Reuse the two maps
+ // between captures, but always bind both for the train shader.
+ glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_CUBE_MAP,worldCube);
+ if refreshCube then glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
  glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_CUBE_MAP,cubeMap);
- glGenerateMipmap(GL_TEXTURE_CUBE_MAP);PBind(5,shadowMap)
+ if refreshCube then glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+ PBind(5,shadowMap)
 end;
 procedure ProjectBeam;
 begin
@@ -229,6 +246,21 @@ begin
  end
 end;
 
+function NormalDetail(index:Integer):Byte;
+const DedicatedVideoMemoryNV= $9047; // GL_GPU_MEMORY_INFO_DEDICATED_VIDMEM_NVX, KiB
+var mem:GLint; ext:PAnsiChar;
+begin
+ Result:=0;
+ if not (index in [1,9,13]) then Exit;
+ ext:=PAnsiChar(glGetString(GL_EXTENSIONS));
+ if (ext=nil) or (Pos('GL_NVX_gpu_memory_info',string(ext))=0) then Exit;
+ mem:=0;
+ glGetIntegerv(DedicatedVideoMemoryNV,@mem);
+ if (mem>0) and (mem<=4*1024*1024) then begin
+   Result:=1;
+   PLog(Format('normal %d half resolution (%d MiB)',[index,mem div 1024]))
+ end
+end;
 function PLoad(const path:string;detail:Byte;key:Integer):GLuint;
 var fname,prefix,ext:string;i:Integer;
 begin
@@ -245,7 +277,7 @@ begin
    if mats[i].base=0 then begin
     prefix:=PRoot+IntToStr(i);
     if i=9 then ext:='.bmp' else ext:='.jpg';
-    if i in [12,14] then mats[i].normal:=LoadTextureFromFile(PRoot+'flat.bmp',0,-1) else mats[i].normal:=LoadTextureFromFile(prefix+'_Normal.jpg',0,-1);
+    if i in [12,14] then mats[i].normal:=LoadTextureFromFile(PRoot+'flat.bmp',0,-1) else mats[i].normal:=LoadTextureFromFile(prefix+'_Normal.jpg',NormalDetail(i),-1);
     mats[i].orm:=LoadTextureFromFile(prefix+'_ORM.jpg',0,-1);
     if (mats[i].normal<>0) and (mats[i].orm<>0) then
       mats[i].base:=LoadTextureFromFile(prefix+ext,0,-1);

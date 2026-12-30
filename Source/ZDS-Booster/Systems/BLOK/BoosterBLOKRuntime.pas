@@ -1707,7 +1707,8 @@ begin
         AddToLogFile(EngineLog, '[КЛИК] ? Попадание в кнопку ' + IntToStr(i));
         
         // Проигрываем звук нажатия кнопки
-        if BlockKeyboardSoundID > 0 then
+        if RA3NumberSelected then RA3BlockClick
+        else if BlockKeyboardSoundID > 0 then
         begin
           try
             AddToLogFile(EngineLog, '[ЗВУК] Проигрываем звук через PlaySound');

@@ -410,7 +410,8 @@ uses RA3Session, Advanced3D, DrawFunc2D, RA3, CheatMenu, BoosterKPD3Runtime, Boo
      BoosterStationRuntime, BoosterCHS7, BoosterCHS8, BoosterED4M, BoosterVL85, WeatherFX, FreecamWorldAnchor;
 
 type TAMesh = record
-NativeCabPart,NativeWheel,WeatherBoundary:Boolean;
+NativeCabPart,NativeWheel,WeatherBoundary,WeatherPane,WeatherBlade:Boolean;
+WeatherLayout:TGlassLayout;
 Ident : cardinal;
 Mesh : TGLMultyMesh;
 end;
@@ -2737,7 +2738,7 @@ begin
     // Читаем тип локомотива из памяти вместо переменной
     CurrentLocType := GetLocomotiveTypeFromMemory;
     // No stock camera reset routine exists for this type. The RA3
-    // anchor yields control to ProcessFreecam while FreecamEnabled.
+    // seat controls yield to ProcessFreecam while FreecamEnabled.
     if IsRA3Session then begin
       Result:=FreecamInitialized;
       Exit
@@ -4245,6 +4246,42 @@ begin
  end;
 end;
 
+function IsVehicleGlass(const path:string):Boolean;
+var name,folder:string;
+begin
+  name:=LowerCase(ExtractFileName(path));
+  Result:=(name='okna.dmd') or (name='okna_a.dmd') or (name='okna_b.dmd') or
+          (name='windows.dmd') or (name='window_left.dmd') or (name='window_right.dmd');
+  if not Result then Exit;
+  folder:=LowerCase(StringReplace(ExtractFilePath(path),'/','\',[rfReplaceAll]));
+  Result:=(Pos('data\',folder)>0) and (Pos('routes\',folder)=0) and
+          (Pos('data\traffic\',folder)=0) and (Pos('data\pass_wags\',folder)=0)
+end;
+
+// Some ZDS cabs carry the transparent glazing in the same DMD as the
+// interior. Never opt in a generic cab, a panel, or a second copy of okna.
+function GlassLayoutFor(const path:string;separate:Boolean):TGlassLayout;
+var folder,n:string;
+begin
+  Result:=glSeparate;
+  n:=LowerCase(ExtractFileName(path));
+  if (n<>'cab.dmd') and (n<>'kab.dmd') and (n<>'okna.dmd') and
+     (n<>'cab_chs4_stenki.dmd') then Exit;
+  folder:=LowerCase(StringReplace(ExtractFilePath(path),'/','\',[rfReplaceAll]));
+  if Pos('routes\',folder)>0 then Exit;
+  if separate then begin
+    if (n='okna.dmd') and (Pos('data\tem18dm\325\',folder)>0) then Result:=glTEM18;
+    Exit
+  end;
+  if (n='cab_chs4_stenki.dmd') and (Pos('data\chs4\',folder)>0) then begin
+    Result:=glChS4;Exit
+  end;
+  if ((n='kab.dmd') and (Pos('data\vl80t\',folder)>0)) or
+     ((n='cab.dmd') and ((Pos('data\vl82\',folder)>0) or (Pos('data\2es5k\',folder)>0) or
+       (Pos('data\ed4m\',folder)>0) or (Pos('data\ed9m\',folder)>0))) then
+    if not FileExists(folder+'okna.dmd') and not FileExists(folder+'windows.dmd') then Result:=glCab
+end;
+
 function IsWeatherBoundary(const path:string):Boolean;
 var n,folder:string;
 begin
@@ -4280,7 +4317,13 @@ begin
  // Composite the exterior once before drawing any cab geometry.
  if Pos('\chs4t\544\usavpp.dmd',LowerCase(StringReplace(Filename,'/','\',[rfReplaceAll])))>0 then
    CHS544Display:=Result;
- Meshs[MeshsCount-1].WeatherBoundary:=IsWeatherBoundary(Filename);
+ Meshs[MeshsCount-1].WeatherBlade:=SameText(ExtractFileName(Filename),'dvornik.dmd');
+ Meshs[MeshsCount-1].WeatherPane:=IsVehicleGlass(Filename);
+ with Meshs[MeshsCount-1] do begin
+   WeatherLayout:=GlassLayoutFor(Filename,WeatherPane);
+   WeatherPane:=WeatherPane or (WeatherLayout<>glSeparate)
+ end;
+ Meshs[MeshsCount-1].WeatherBoundary:=Meshs[MeshsCount-1].WeatherPane or IsWeatherBoundary(Filename);
  Meshs[MeshsCount-1].NativeWheel:=SameText(StringReplace(Filename,'/','\',[rfReplaceAll]),'data\loc\kolpara_tepl.dmd') or
    SameText(StringReplace(Filename,'/','\',[rfReplaceAll]),'data\loc\kolodka.dmd');
  Meshs[MeshsCount-1].NativeCabPart:=(Pos('data\loc\ls',LowerCase(Filename))=1) or
@@ -4322,6 +4365,8 @@ begin
   if (Frame>0) and (Frame<mesh.Meshes.Count) then mesh.CurrentFrame:=Frame
   else mesh.CurrentFrame:=0;
   mesh.Draw;
+  if Meshs[i].WeatherBlade and not RA3NumberSelected then WeatherBlade(mesh);
+  if Meshs[i].WeatherPane and not RA3NumberSelected then WeatherGlass(mesh,Meshs[i].WeatherLayout);
   // The CHS4T-544 cab does not enter the standard BLOK/KLUB drawing pass.
   if (ModelIdent=CHS544Display) and (CHS544Display<>0) then begin
     glPushAttrib(GL_ALL_ATTRIB_BITS);
@@ -5288,6 +5333,28 @@ begin
   end;
 end;
 
+var FreecamLastTick,FreecamFrequency:Int64;
+
+function FreecamStep(Speed:Single;Seconds:Double):Single;
+begin
+  // Keep existing presets at their 60 Hz rate. Give the lower tenth of
+  // the slider finer control for cab close-ups (0.01 = 6 cm/s).
+  if Speed<=0 then Speed:=0.01;
+  if Speed<0.1 then Speed:=Speed*Speed*10;
+  Result:=Speed*60*Seconds
+end;
+
+function FreecamDelta:Double;
+var tick:Int64;
+begin
+  Result:=0;
+  if FreecamFrequency=0 then QueryPerformanceFrequency(FreecamFrequency);
+  if (FreecamFrequency<=0) or not QueryPerformanceCounter(tick) then Exit;
+  if (FreecamLastTick<>0) and (tick>FreecamLastTick) then
+    Result:=Min(0.1,(tick-FreecamLastTick)/FreecamFrequency);
+  FreecamLastTick:=tick
+end;
+
 procedure ProcessFreecam;
 var
   CurrentTime: Cardinal;
@@ -5462,11 +5529,11 @@ begin
   end;
 
   // ===== ЕСЛИ ФРИКАМ НЕ ВКЛЮЧЕН, ВЫХОДИМ =====
-  if not FreecamEnabled then Exit;
+  if not FreecamEnabled then begin FreecamLastTick:=0;Exit end;
 
   // Игнорируем клавиши движения, если окно игры не в фокусе
   // (иначе, печатая в другом окне, Space/WASD поднимают/двигают камеру)
-  if GetForegroundWindow <> h_Wnd then Exit;
+  if GetForegroundWindow <> h_Wnd then begin FreecamLastTick:=0;Exit end;
 
   // ===== ОБРАБОТКА ДВИЖЕНИЯ ФРИКАМА (остается без изменений) =====
   CurrentYaw := ReadMemorySingle(ADDR_LOOKYAW);
@@ -5494,7 +5561,7 @@ begin
   else
     Speed := MenuFreecamBaseSpeed;
   
-  if Speed <= 0.0 then Speed := 0.01;
+  Speed:=FreecamStep(Speed,FreecamDelta);
 
   // === ОПРЕДЕЛЕНИЕ КЛАВИШ ДВИЖЕНИЯ (WASD или Стрелочки) ===
   if FreecamControlMode = 1 then
@@ -5881,6 +5948,7 @@ end;
 
 procedure DrawKLUB(x, y, z, AngZ: Single); stdcall;
 begin
+  if RA3NumberSelected then Exit;
   DrawKLUBRuntime(x, y, z, AngZ);
 end;
 
@@ -6075,6 +6143,7 @@ procedure DrawKlubBilVData(
   AngZ, Z, Y, X: Single
 ); stdcall;
 begin
+  if RA3NumberSelected then Exit;
   DrawKlubBilVDataRuntime(ModelParam2, ModelParam1, AngZ, Z, Y, X);
 end;
 
@@ -6918,8 +6987,7 @@ begin
     modelID := MyModelID; // fallback
   end;
 
-  if IsRA3Active then DrawBLOCK(x,y,z,angZ)
-  else   if not blokhookklub then
+  if not blokhookklub then
      begin
   BeginObj3D;
   //Position3D(1.17, 7.1799998, 3.4319999);

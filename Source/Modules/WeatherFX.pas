@@ -1,20 +1,32 @@
 ﻿unit WeatherFX;
 interface
-uses Windows,SysUtils,Classes,OpenGL,Variables,Math;
+uses Windows,SysUtils,Classes,OpenGL,Variables,DMD_MultyMesh,EngineUtils,Math;
+type TWeatherChannel=(wcRain,wcSnow,wcFog,wcTemp);
+const WeatherMinC=-45; WeatherMaxC=50;
 var RainAmount,SnowAmount,WeatherSeconds:Single;
-procedure WeatherStart(paused:Boolean;mouseX:Integer);
+function WeatherValue(Channel:TWeatherChannel):Integer;
+procedure SetWeatherValue(Channel:TWeatherChannel;Value:Integer);
+function WeatherAutomatic(Channel:TWeatherChannel):Boolean;
+procedure ToggleWeatherAuto(Channel:TWeatherChannel);
+procedure ClearWeather;
+function LiquidFraction(GlassC:Single):Single;
+procedure WeatherStart(paused:Boolean);
 procedure WeatherWorld;
+type TGlassLayout=(glSeparate,glCab,glChS4,glTEM18);
+procedure WeatherWiperKey(pressed:Boolean);
+procedure WeatherBlade(Mesh:TGLMultyMesh);
+procedure WeatherGlass(Mesh:TGLMultyMesh;layout:TGlassLayout);
 procedure WeatherOutside(speed:Single);
 procedure WeatherLabel(font:Cardinal;x,y:Integer;const s:string);
 procedure WeatherEnd;
-function WeatherClick(x,y:Integer):Boolean;
 function InstructorOpen:Boolean;
-procedure WeatherRelease;
 implementation
 uses DrawFunc2D, DrawFunc3D, RA3Physics, BoosterMegaRealism;
-var cursorX:Integer;snap,drawn,showPanel,inPanel:Boolean;lines:TStringList;tick,last,visible:Cardinal;folder:string;
-    face:Cardinal;left,top,drag,oldNative:Integer;rain,snow:Integer;
-    travel,dt,FogAmount:Single;
+var snap,drawn:Boolean;lines:TStringList;tick,last,visible:Cardinal;folder:string;
+    oldNative,rain,snow,seasonAir,glassAir:Integer;
+    nativeSeen,menuRain,manualTemp,climateReady:Boolean;
+    travel,dt,FogAmount,glassWater:Single;
+    wetCopied:Boolean;
     manualFog:Boolean;
     fogLevel:Integer;
     seed:Cardinal=31377;
@@ -27,29 +39,103 @@ var cursorX:Integer;snap,drawn,showPanel,inPanel:Boolean;lines:TStringList;tick,
     dusk:Single;
     extras:Integer;
 
+// Session controls are shared by F12 and the renderer. The native F9
+// instructor can still report a changed rain intensity, but opening the
+// instructor must not replace the weather selected in F12.
+function WeatherAutomatic(Channel:TWeatherChannel):Boolean;
+begin
+  Result:=((Channel=wcFog) and not manualFog) or
+          ((Channel=wcTemp) and not manualTemp)
+end;
+
+function WeatherValue(Channel:TWeatherChannel):Integer;
+begin
+  case Channel of
+    wcRain: Result:=rain;
+    wcSnow: Result:=snow;
+    wcFog: if manualFog then Result:=fogLevel
+           else Result:=Min(100,Round(0.65*rain+0.78*snow));
+    wcTemp: begin
+      if manualTemp then Result:=glassAir
+      else begin
+        if not climateReady then begin
+          seasonAir:=OutsideTemperature;
+          climateReady:=True
+        end;
+        Result:=seasonAir;
+        if (snow>0) and (rain=0) then Result:=Min(-2,Result)
+      end
+    end
+  else Result:=0
+  end
+end;
+
+procedure SetWeatherValue(Channel:TWeatherChannel;Value:Integer);
+begin
+  if Channel<>wcTemp then Value:=EnsureRange(Value,0,100);
+  case Channel of
+    wcRain: begin rain:=Value;menuRain:=True end;
+    wcSnow: snow:=Value;
+    wcFog: begin manualFog:=True;fogLevel:=Value end;
+    wcTemp: begin manualTemp:=True;glassAir:=EnsureRange(Value,WeatherMinC,WeatherMaxC) end
+  end
+end;
+
+procedure ToggleWeatherAuto(Channel:TWeatherChannel);
+begin
+  if WeatherAutomatic(Channel) then SetWeatherValue(Channel,WeatherValue(Channel))
+  else if Channel=wcTemp then manualTemp:=False
+  else if Channel=wcFog then manualFog:=False
+end;
+
+procedure ClearWeather;
+begin
+  SetWeatherValue(wcRain,0);
+  SetWeatherValue(wcSnow,0);
+  manualFog:=False
+end;
+
+// Liquid coverage follows the temperature of the glass, not merely the
+// season. A heated windscreen can still melt snow during a cold spell.
+function LiquidFraction(GlassC:Single):Single;
+begin
+  Result:=EnsureRange((GlassC+1.5)/3.0,0.0,1.0);
+  Result:=Result*Result*(3.0-2.0*Result)
+end;
+
 function Noise:Single;
 begin
  seed:=seed xor (seed shl 13);seed:=seed xor (seed shr 17);seed:=seed xor (seed shl 5);
  Result:=(seed and $ffffff)/16777216.0
 end;
 
-procedure WeatherStart(paused:Boolean;mouseX:Integer);
-var now:Cardinal;
+{$I WindowWipers.inc}
+
+procedure WeatherStart(paused:Boolean);
+var now:Cardinal;liquid,target:Single;
 begin
- frameOpen:=False;
+ Inc(wipeFrame);bladeCount:=0;paneCount:=0;
+ frameOpen:=False;wetCopied:=False;
  dusk:=0; extras:=0; AstroReady:=False;
  if Config_MegaRealism and Config_NewSky and BoosterTexturesLoaded then extras:=AstroFlags;
  if Config_MegaRealism and Config_NewSky and BoosterTexturesLoaded then
    dusk:=EnsureRange((3-CurrentSolarState.Elevation)/9,0.0,1.0);
- cursorX:=mouseX;drawn:=False;showPanel:=False;now:=GetTickCount;
+ drawn:=False;now:=GetTickCount;
  dt:=Min(0.08,Cardinal(now-last)*0.001);last:=now;
  if paused then dt:=0;
  WeatherSeconds:=WeatherSeconds+dt;
+ AdvanceShunterWiper;
  RainAmount:=RainAmount+(rain*0.01-RainAmount)*Min(1.0,dt*2);
  SnowAmount:=SnowAmount+(snow*0.01-SnowAmount)*Min(1.0,dt*2);
- if not manualFog then fogLevel:=Min(100,Round(0.65*rain+0.78*snow));
- FogAmount:=FogAmount+(fogLevel*0.01-FogAmount)*(1-Exp(-dt*2.7));
- if (RainAmount>=0.001) or (SnowAmount>=0.001) or ((FogAmount>=0.001) or ((dusk>=0.001) or (extras<>0))) then begin
+ FogAmount:=FogAmount+(WeatherValue(wcFog)*0.01-FogAmount)*(1-Exp(-dt*2.7));
+ if not RA3NumberSelected then begin
+   liquid:=LiquidFraction(WeatherValue(wcTemp));
+   target:=Sqrt(Min(1.0,RainAmount+0.18*SnowAmount))*liquid;
+   if target>glassWater then glassWater:=glassWater+(target-glassWater)*Min(1.0,dt*1.35)
+   else glassWater:=Max(target,glassWater-dt*0.15);
+   glassWater:=Min(glassWater,liquid)
+ end else glassWater:=0;
+ if shuntSeen or (glassWater>=0.006) or (RainAmount>=0.001) or (SnowAmount>=0.001) or ((FogAmount>=0.001) or ((dusk>=0.001) or (extras<>0))) then begin
    frameOpen:=True;
    glGetIntegerv(GL_VIEWPORT,@frameViewport[0]);
    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@frameTarget);
@@ -67,63 +153,20 @@ procedure WeatherLabel(font:Cardinal;x,y:Integer;const s:string);
 var i,j,n:Integer;
 begin
  if snap then lines.Add(Format('%d %d %d %s',[font,x,y,s]));
- if inPanel or (Length(s)<12) then Exit;
+ if Length(s)<12 then Exit;
  if (Pos('Интенсивность=',s)=0) or (Pos('дожд',s)=0) then Exit;
- showPanel:=True;face:=font;
+ visible:=GetTickCount;
  i:=Pos('/',s);j:=Pos('%',s);
  if (i>0) and (j>i) then begin
    n:=StrToIntDef(Copy(s,i+1,j-i-1),-1);
-   if (n>=0) and (n<=100) and (n<>oldNative) then begin rain:=n;oldNative:=n end
- end
-end;
-procedure Adjust(x:Integer);
-var n:Integer;
-begin
- n:=EnsureRange(Round((x-left-18)/3),0,100);
- if drag=1 then rain:=n else if drag=2 then snow:=n else if drag=3 then begin manualFog:=True;fogLevel:=n end
-end;
-function WeatherClick(x,y:Integer):Boolean;
-begin
- Result:=(visible<>0) and (GetTickCount-visible<150) and (x>=left) and (x<=left+336) and (y>=top) and (y<=top+217);
- if not Result then Exit;
- drag:=0;
- if (y>=top+150) and (y<top+182) and (x>=left+104) and (x<=left+222) then begin manualFog:=False;Exit end;
- if y>=top+32 then begin
-   drag:=1+Ord(y>=top+94)+Ord(y>=top+153);Adjust(x)
+    if (n>=0) and (n<=100) then begin
+      if (not nativeSeen and not menuRain) or (nativeSeen and (n<>oldNative)) then rain:=n;
+      oldNative:=n;nativeSeen:=True
+    end
  end
 end;
 function InstructorOpen:Boolean;
 begin Result:=(visible<>0) and (GetTickCount-visible<250) end;
-procedure WeatherRelease;
-begin drag:=0 end;
-
-procedure Panel;
-var j,n,y:Integer;title:string;col:Cardinal;
-begin
- visible:=GetTickCount;left:=Max(4,InitResX-360);top:=Max(4,Min(180,InitResY-247));
- if (GetAsyncKeyState(VK_LBUTTON) and $8000)=0 then drag:=0;
- if drag<>0 then Adjust(cursorX);
- inPanel:=True;Begin2D;
- try
-   DrawRectangle2D(left,top,336,217,$201B17,247,True);
-   DrawText2D(face,left+16,top+9,'ОСАДКИ     /     ZDS-Booster',$DFDAD4);
-   for j:=0 to 2 do begin
-     y:=top+40+59*j;
-     if j=0 then begin title:='Дождь';col:=$FFC572;n:=rain end
-     else if j=1 then begin title:='Снег';col:=$FFF6EC;n:=snow end
-     else begin
-       title:='Туман';col:=$DDD4CC;n:=fogLevel;
-       if manualFog then DrawText2D(face,left+122,y,'[ Авто ]',$B7AAA3)
-       else DrawText2D(face,left+122,y,'[ Авто ]',$B8EA91)
-     end;
-     DrawText2D(face,left+16,y,title,col);
-     DrawText2D(face,left+270,y,IntToStr(n)+' %',col);
-     DrawRectangle2D(left+18,y+28,300,5,$564D44,255,True);
-     if n>0 then DrawRectangle2D(left+18,y+28,3*n,5,col,255,True);
-     DrawRectangle2D(left+14+3*n,y+22,8,17,col,255,True)
-   end
- finally End2D;inPanel:=False end
-end;
 
 function Wrap(v:Single):Single;
 begin Result:=v-Int(v);if Result<0 then Result:=Result+1 end;
@@ -361,7 +404,7 @@ var m,p:array[0..15] of Single;pr,active,i,j,n,target,mode:Integer;
     mask:array[0..3] of GLboolean;
     a,b,c,x,y,z,f,intensity,u,v,w,l,dx,dy,dz,r,t,day,haze:Single;
 begin
- if drawn or inPanel or not frameOpen then Exit;
+ if drawn or not frameOpen then Exit;
  if (RainAmount<0.001) and (SnowAmount<0.001) and (FogAmount<0.001) and (extras=0) and (dusk<0.001) then Exit;
  // A mirror, instrument or shadow pass must never consume the main view.
  glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@target);
@@ -446,10 +489,12 @@ begin
 end;
 procedure WeatherWorld;
 begin
- if frameOpen and not drawn and not inPanel and not RA3NumberSelected then Precipitation(0,False)
+ if frameOpen and not drawn and not RA3NumberSelected then Precipitation(0,False)
 end;
 procedure WeatherOutside(speed:Single);
 begin Precipitation(speed,True) end;
+
+{$I WetWindows.inc}
 
 procedure FinishWeather;
 var oldMode,oldTarget:GLint;
@@ -479,8 +524,8 @@ begin
  // Some exterior cameras omit Begin2D, others only use it for offscreen work.
  if not drawn and ((RainAmount>=0.001) or (SnowAmount>=0.001) or ((FogAmount>=0.001) or ((dusk>=0.001) or (extras<>0)))) then
    FinishWeather;
+ FinishWipers;
  frameOpen:=False;
- if showPanel then Panel else begin visible:=0;drag:=0 end;
  if not snap then Exit;
  snap:=False;
  try

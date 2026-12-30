@@ -1,6 +1,9 @@
-﻿var ChangingEnds,TransferStopped,TakeHeld,GlassHeat,BackupMode,PrevKey:Boolean;
+﻿var LastSeatMove:Cardinal;
+    ChangingEnds,TransferStopped,TakeHeld,GlassHeat,BackupMode,PrevKey:Boolean;
     TransferTime,TakeTime,WasherUntil:Cardinal;
     FollowX,FollowY,FollowZ,FollowYaw:Single;
+    SeatOffsetX,SeatOffsetY,SeatOffsetZ:Single;
+    WasDetached:Boolean;
 
 procedure SkifReject(const why:string);forward;
 
@@ -37,23 +40,40 @@ begin
    yaw:=180+TailHeading
  end;
  if reset then begin
+   SeatOffsetX:=0;SeatOffsetY:=0;SeatOffsetZ:=0;WasDetached:=False;
    PSingle(ADDR_CAM_X)^:=x;PSingle(ADDR_CAM_Y)^:=y;PSingle(ADDR_CAM_Z)^:=z;
    PSingle($9004398)^:=yaw;PSingle($900439C)^:=-15;
    NewCabLog(Format('transfer view %.3f %.3f %.3f yaw %.2f',[x,y,z,yaw]))
  end else if not FreecamEnabled then begin
-   PSingle(ADDR_CAM_X)^:=x;
-   PSingle(ADDR_CAM_Y)^:=y;
-   PSingle(ADDR_CAM_Z)^:=z;
+   if not WasDetached then begin
+     SeatOffsetX:=PSingle(ADDR_CAM_X)^-FollowX;
+     SeatOffsetY:=PSingle(ADDR_CAM_Y)^-FollowY;
+     SeatOffsetZ:=PSingle(ADDR_CAM_Z)^-FollowZ
+   end;
+   PSingle(ADDR_CAM_X)^:=x+SeatOffsetX;
+   PSingle(ADDR_CAM_Y)^:=y+SeatOffsetY;
+   PSingle(ADDR_CAM_Z)^:=z+SeatOffsetZ;
    PSingle($9004398)^:=PSingle($9004398)^+(yaw-FollowYaw)
  end;
+ WasDetached:=FreecamEnabled;
  FollowX:=x;FollowY:=y;FollowZ:=z;FollowYaw:=yaw
 end;
 
-procedure AnchorRearCab;
+procedure UpdateRA3Seat;
+var t:Cardinal;dt,dy,origin,dir:Single;
 begin
- if TailKnown then begin
-   PSingle(ADDR_CAM_X)^:=FollowX;PSingle(ADDR_CAM_Y)^:=FollowY;PSingle(ADDR_CAM_Z)^:=FollowZ
- end
+  t:=GetTickCount;
+  dt:=Min(0.05,Cardinal(t-LastSeatMove)*0.001);
+  LastSeatMove:=t;
+  if not Config_MainCamera or FreecamEnabled or not CabFocused or
+     not IsKeyDownEx(VK_SHIFT) or (ZDSVersion=54) then Exit;
+  dy:=Ord(IsKeyDownEx(VK_UP))-Ord(IsKeyDownEx(VK_DOWN));
+  if dy=0 then Exit;
+  dir:=CabSign;
+  origin:=CAM_INIT_Y;
+  if dir<0 then origin:=FollowY;
+  dy:=(PSingle(ADDR_CAM_Y)^-origin)*dir+dy*dt*EnsureRange(stepforward*6,0.15,2.0);
+  PSingle(ADDR_CAM_Y)^:=origin+dir*EnsureRange(dy,-1.2,0.49)
 end;
 
 procedure CabPose;

@@ -36,6 +36,7 @@ uses
 
 
 procedure FreeTexture(Texture : TGLuint); stdcall;
+function SkyPhotoSource(Texture:Cardinal;out U,V:Single;out Lunar:Boolean):Boolean;
 function  GetTextureInfo(Texture : Cardinal) : TTextureInfo; stdcall;
 function  CreateTexture(Width, Height, Format : Word; pData : Pointer) : Cardinal; stdcall;
 function  CreateRenderTex(Width, Height : integer) : GluInt;
@@ -250,9 +251,85 @@ begin
  TexturesInfo[length(TexturesInfo)-1].FileType:=Typ;
 end;
 {------------------------------------------------------------------}
+// Store the location of the photographic sun or moon, not a modified
+// copy of the image. Classic skies always retain the original texture.
+var SkyPhotos:array[0..31] of record id:Cardinal;u,v:Single;lunar:Boolean end;
+    SkyPhotoSlot:Integer;
+
+function SkyPhotoSource(Texture:Cardinal;out U,V:Single;out Lunar:Boolean):Boolean;
+var i:Integer;
+begin
+  Result:=False;
+  if Texture=0 then Exit;
+  for i:=0 to High(SkyPhotos) do
+    if SkyPhotos[i].id=Texture then begin
+      U:=SkyPhotos[i].u;V:=SkyPhotos[i].v;Lunar:=SkyPhotos[i].lunar;Result:=True;Exit
+    end
+end;
+
+procedure InspectSkyPhoto(id:Cardinal;const path:string;bmp:TBitmap);
+const Grid=512; Band=Grid div 2; Span=2*Grid;
+var n:string;bits:PByteArray;x,y,k,peak,score,px,py,w,h,minLight,minPeak:Integer;
+    light:array of Word;
+    lunar:Boolean;
+  function Sample(dx,dy:Integer):Integer;
+  var v:Integer;
+  begin
+    v:=y+dy;
+    if v<0 then v:=0 else if v>=Band then v:=Band-1;
+    Result:=light[v*Span+((x+dx) and (Span-1))]
+  end;
+  function Ring(r,d:Integer):Integer;
+  begin
+    Result:=Sample(r,0)+Sample(-r,0)+Sample(0,r)+Sample(0,-r)
+      +Sample(d,d)+Sample(-d,d)+Sample(d,-d)+Sample(-d,-d)
+  end;
+begin
+  if (id=0) or (bmp.PixelFormat<>pf24bit) then Exit;
+  n:=LowerCase(ExtractFileName(path));
+  lunar:=Pos('sky_night',n)=1;
+  if not lunar and (Pos('sky_day',n)<>1) and (Pos('sky_sunrise',n)<>1) and
+     (Pos('sky_sunset',n)<>1) then Exit;
+  w:=bmp.Width;h:=bmp.Height;
+  if (w<>h) or Odd(h) or (w<128) or (w>16384) then Exit;
+  // Unroll the two stacked halves into one circular panorama. Bound the
+  // work even on 4K routes. Do not mistake a star or cloud edge for a disk.
+  SetLength(light,Span*Band);
+  for y:=0 to Grid-1 do begin
+    bits:=bmp.ScanLine[y*h div Grid];
+    for x:=0 to Grid-1 do begin
+      k:=3*(x*w div Grid);
+      light[(y mod Band)*Span+(y div Band)*Grid+x]:=
+        2*bits[k+2]+5*bits[k+1]+bits[k]
+    end
+  end;
+  if lunar then begin minLight:=145;minPeak:=155 end
+  else begin minLight:=233;minPeak:=214 end;
+  peak:=0;px:=0;py:=0;
+  for y:=0 to (Grid*475 div 1000) do
+    for x:=0 to Span-1 do begin
+      score:=light[y*Span+x];
+      if score<8*minLight then Continue;
+      // Score a compact moon and a wider sun with equal total weight.
+      if lunar then score:=8*score+2*Ring(2,1)+Ring(4,3)
+      else score:=4*score+2*Ring(3,2)+Ring(8,6)+Ring(16,11) div 2;
+      if score>peak then begin peak:=score;px:=x;py:=y end
+    end;
+  if peak<256*minPeak then Exit;
+  py:=py+(px div Grid)*Band;
+  px:=px mod Grid;
+  SkyPhotos[SkyPhotoSlot].lunar:=lunar;
+  SkyPhotos[SkyPhotoSlot].id:=id;
+  SkyPhotos[SkyPhotoSlot].u:=(px*w div Grid+0.5)/w;
+  SkyPhotos[SkyPhotoSlot].v:=(py*h div Grid+0.5)/h;
+  SkyPhotoSlot:=(SkyPhotoSlot+1) mod Length(SkyPhotos)
+end;
+
 procedure FreeTexture(Texture : TGLuint); stdcall;
 var i : integer;
 begin
+ for i:=0 to High(SkyPhotos) do
+   if SkyPhotos[i].id=Texture then SkyPhotos[i].id:=0;
 
 if length(TexturesInfo)<>0 then
   for i:=0 to length(TexturesInfo)-1 do
@@ -1154,6 +1231,7 @@ begin
   result:=LoadTexture(BMP,Quality,TransparentColor,ColorTolerance) else
   result:=LoadTexture(nil,Quality,TransparentColor,ColorTolerance,BMP);
 
+  if not OnlyAlpha then InspectSkyPhoto(result,Filename,BMP);
   BMP.Free;
 end;
 {------------------------------------------------------------------}

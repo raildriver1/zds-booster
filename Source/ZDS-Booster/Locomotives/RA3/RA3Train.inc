@@ -44,7 +44,9 @@ begin
   last:=RA3Cars;
   if (last<1) or (last>64) then last:=2;
   if not Integrating or (TrainLast<>last) then begin
-    if not Integrating then RailV:=p^;
+    if not Integrating then begin
+      if Air.Active and Air.Parked then RailV:=0 else RailV:=p^
+    end;
     ResetTrain(last,RailV);
     Integrating:=True
   end;
@@ -52,8 +54,11 @@ begin
   n:=Max(1,Ceil(dt/0.001));
   h:=dt/n;
   for s:=1 to n do begin
+    FillChar(RailReport,SizeOf(RailReport),0);
     for j:=0 to last do with CarState[j] do begin
+      RailReport.Mass:=RailReport.Mass+Mass;
       Force:=-Mass*GRAVITY*CarGrade[j]/1000;
+      RailReport.Profile:=RailReport.Profile+Force;
 
 
     end;
@@ -68,11 +73,21 @@ begin
       end;
       if CarState[j].Broken then f:=Min(f,0.0);
       CarState[j].Joint:=f;
+      if Abs(f)>Abs(RailReport.Tension) then RailReport.Tension:=f;
       CarState[j].Force:=CarState[j].Force-f;
       CarState[j+1].Force:=CarState[j+1].Force+f
     end;
     NetContact:=0;
-    for j:=0 to last do AdvanceVehicle(j,h)
+    for j:=0 to last do begin
+      AdvanceVehicle(j,h);
+      RailReport.Resultant:=RailReport.Resultant+CarState[j].Mass*CarState[j].Accel
+    end;
+    RailReport.Acceleration:=RailReport.Resultant/Max(1.0,RailReport.Mass);
+    // At rest rolling resistance balances any contact/profile remainder.
+    if (Abs(RailReport.Acceleration)<0.0001) and (Abs(CarState[0].V)<0.001) then begin
+      RailReport.Rolling:=RailReport.Profile+NetContact;
+      RailReport.Resultant:=0
+    end;
   end;
   RailV:=CarState[0].V;
   ProfileTravel:=CarState[0].Travel;

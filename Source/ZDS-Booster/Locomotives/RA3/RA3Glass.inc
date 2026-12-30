@@ -14,8 +14,7 @@ begin
  if (dt<0.018) and (wetMap<>0) then Exit;
  filmTime:=WeatherSeconds;
  GlassTravel:=GlassTravel+0.006*dt*ReadSpeedKPH/3.6;
- ambient:=Packs[1].AmbientC;
- if SnowAmount>0.01 then ambient:=Min(-2.0,ambient);
+ ambient:=WeatherValue(wcTemp);
  v:=Min(1.0,Abs(ReadSpeedKPH)/100);
  amount:=Min(1.0,RainAmount*(0.78+v*0.9)+0.18*SnowAmount);
  if (WasherUntil<>0) and (Integer(WasherUntil-GetTickCount)>0) then amount:=1;
@@ -40,6 +39,8 @@ begin
  end;
  if amount>0.001 then water:=water+(Sqrt(amount)-water)*Min(1.0,dt*(0.42+amount))
  else water:=Max(0.0,water-dt*(0.026+0.05*AnalogSignal[64]*Ord(BoardOn)));
+ // Only liquid water runs down the active glass. Heating may thaw it.
+ water:=Min(water,LiquidFraction(GlassTemp[Ord(Network.CabIndex<>0)]));
  amountByte:=Round(water*255);
  if (amountByte>0) or (amount>0) then begin
    k:=Max(1,Round(dt*amount*104));

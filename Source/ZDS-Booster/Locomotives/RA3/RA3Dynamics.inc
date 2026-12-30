@@ -45,6 +45,7 @@ begin
     psi:=(0.118+5/(27.5+speed))*AdhesionScale;
     drag:=Mass*GRAVITY*(1.9+0.008*speed+0.00025*Sqr(speed))/1000;
     V:=V+Force*h/Mass;
+    RailReport.Rolling:=RailReport.Rolling+EnsureRange(V*Mass/h,-drag,drag);
     V:=V-EnsureRange(V,-drag*h/Mass,drag*h/Mass);
     holding:=0;canHold:=Abs(oldV)<0.001;
     transfer:=EnsureRange(15*Pitch.X,-0.12,0.12);
@@ -74,7 +75,7 @@ begin
       V:=0;Accel:=0;
       for i:=0 to 3 do with Axle[i] do begin
         Contact:=(EnsureRange(Force,-drag,drag)-Force)*Min(brakes[i],limits[i])/(h*holding);
-        NetContact:=NetContact+Contact;
+        NetContact:=NetContact+Contact;RailReport.Braking:=RailReport.Braking+Abs(Contact);
         Rim:=0;Slip:=0
       end;
       Suspension(j,h);
@@ -94,6 +95,10 @@ begin
     for i:=0 to 3 do with Axle[i] do begin
       Contact:=Contact/h;
       NetContact:=NetContact+Contact;
+      if (Contact*oldV<0) and ((Abs(used[i])>1E-8) or ((id>0) and (b=MotorBogie(id)) and (DriveKN[id]*oldV<0))) then
+        RailReport.Braking:=RailReport.Braking+Abs(Contact)
+      else if (id>0) and (b=MotorBogie(id)) and (Abs(DriveKN[id])>0.001) then
+        RailReport.Traction:=RailReport.Traction+Abs(Contact);
       if (V=0) and (Abs(Rim)<1E-8) then Rim:=0;
       Slip:=Rim-V;
       if Abs(V)>1.0 then Nodes[j].SlideRatio[i div 2]:=Max(Nodes[j].SlideRatio[i div 2],

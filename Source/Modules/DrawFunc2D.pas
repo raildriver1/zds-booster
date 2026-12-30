@@ -76,7 +76,9 @@ function CircleStride(Radius : integer) : integer;
 
 implementation
 
-uses RA3, WeatherFX;
+uses RA3, WeatherFX, RA3Physics, RA3Air, SysUtils;
+
+{$I RA3Instruments.inc}
 
 function CircleStride(Radius : integer) : integer;
 begin
@@ -479,6 +481,7 @@ end;
 {------------------------------------------------------------------}
 procedure DrawLine2D(X1, Y1, X2, Y2, Color : integer; Alpha : integer = 255; LineWidth : real = 1.0; Smooth : boolean = true); stdcall;
 begin
+ if RA3NumberSelected and (Y1=Y2) and (Y1<=140) then AdjustRA3Line(X1,X2,Y1);
  RenderLine2D(X1,Y1,X2,Y2,Color,Color,Alpha,LineWidth,Smooth);
 end;
 {------------------------------------------------------------------}
@@ -707,6 +710,7 @@ if (Text='') or (Font>=Cardinal(Length(DGLFonts))) or (not DGLFonts[Font].Load) 
 // Use the very same substitution for layout and glyphs. The simulator
 // draws exactly one background, already sized to the RA3 string.
 if IsRA3NativeHint(Text) then Text:=RA3Prompt;
+if RA3NumberSelected and (Font=0) and (Y<=135) then RA3RouteLabel(X,Y,Text);
 WeatherLabel(Font,X,Y,Text); Started:=false;
 SumW:=0;
 fw:=DGLFonts[Font].Width;

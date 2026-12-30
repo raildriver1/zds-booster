@@ -1,0 +1,26 @@
+New object
+TriMesh()
+numverts numfaces
+          3          1
+Mesh vertices:
+  0.000000 0.000000 0.000000
+  0.000000 0.000000 0.000000
+  0.000000 0.000000 0.000000
+end vertices
+Mesh faces:
+  1 2 3
+end faces
+end mesh
+New Texture:
+numtverts numtvfaces
+          3          1
+Texture vertices:
+  0.000000 0.000000 0.000000
+  0.000000 0.000000 0.000000
+  0.000000 0.000000 0.000000
+end texture vertices
+Texture faces:
+  1 2 3
+end texture faces
+end of texture
+end of file

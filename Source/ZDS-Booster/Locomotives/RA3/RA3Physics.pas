@@ -56,6 +56,7 @@ var IndependentDMU:Boolean;
 function ReadLineSpeed:Double;
 function ReadSpeedKPH: Single;
 procedure RequestDiesel(Start: Boolean);
+function OutsideTemperature:Integer;
 procedure InitRA3Physics;
 procedure StepRA3Physics;        // вызывать каждый кадр из ApplyRA3PerFrame
 procedure ShutdownRA3Physics;
@@ -903,7 +904,7 @@ begin
     (targetGB>0) and (Packs[1].DieselState=dsRunning) and (Packs[1].M_gb_cur>0.01),
     (targetGB>0) and (Packs[2].DieselState=dsRunning) and (Packs[2].M_gb_cur>0.01));
   cutTraction:=not Nodes[Network.CabIndex].Control or CabTractionLock or (DieselState<>dsRunning) or (revers_raw=0)
-    or Air.Emergency or ParkingApplied or (Air.Handle=2) or (CylinderMax>0.001) or (brake>0);
+    or Air.Emergency or Air.WagonBrakeFault or ParkingApplied or (Air.Handle=2) or (CylinderMax>0.001) or (brake>0);
   if cutTraction then traction:=0;
   M_out_cur:=0;
   F_rail_cur:=0;

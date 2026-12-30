@@ -136,7 +136,7 @@ type
     FreecamCollisionEnabled: Boolean;
     FreecamWalkEnabled: Boolean;
     FreeWalkSection: TExpandableSection;
-    NewSkySection: TExpandableSection;
+    NewSkySection, WeatherSection: TExpandableSection;
     // 0 = WASD, 1 = Стрелочки
     FreecamControlMode: Integer;
     // Кнопка временного отключения коллизии: 0 = Откл, 1 = Shift, 2 = Ctrl
@@ -221,7 +221,7 @@ implementation
 
 uses
   EngineCore, CameraUnlock, FreecamWorldAnchor, CustomImages3D, // EngineCore только в implementation — иначе circular reference
-  BoosterConfigText, BoosterDraw2D, BoosterMegaRealism, RA3PA;
+  BoosterConfigText, BoosterDraw2D, BoosterMegaRealism, RA3PA, WeatherFX;
 
 const
   FREECAM_CONTROL_COUNT = 2;
@@ -4267,6 +4267,7 @@ begin
   AnimateSection(Settings.DeveloperSection, DeltaTime);
   AnimateSection(Settings.FreeWalkSection, DeltaTime);
   AnimateSection(Settings.NewSkySection, DeltaTime);
+  AnimateSection(Settings.WeatherSection, DeltaTime);
 end;
 
 procedure InitCheatMenu; stdcall;
@@ -4757,7 +4758,9 @@ begin
     TextColor := LerpColor(COLOR_SECONDARY_LABEL, COLOR_ON_SURFACE, 0.6 + 0.4 * HoverProgress);
   end;
 
-  DrawModernText(X + SZ + 10, Y - 1, Text, TextColor, Alpha, 0.75);
+  if GetTextWidth(0,Text,0.75)>222 then
+    DrawModernText(X+SZ+10,Y,Text,TextColor,Alpha,0.65)
+  else DrawModernText(X+SZ+10,Y-1,Text,TextColor,Alpha,0.75);
 end;
 
 // Slider: тонкий скруглённый трек, активная часть systemBlue, белый thumb
@@ -5439,6 +5442,8 @@ begin
  if Result then SaveConfig
 end;
 
+{$I WeatherMenu.inc}
+
 procedure DrawTransformWindow(var Win: TWindow; WindowType: Integer);
 var
   Alpha: Integer;
@@ -5517,6 +5522,8 @@ begin
         TotalHeight := TotalHeight + MARGIN;
       end;
       TotalHeight := TotalHeight + ITEM_HEIGHT + MARGIN;  // SystemTime
+      Inc(TotalHeight,ITEM_HEIGHT+MARGIN);
+      if WeatherHeight>0 then Inc(TotalHeight,WeatherHeight+MARGIN);
     end;
     
     2: // LOCOMOTIVE окно
@@ -5642,7 +5649,7 @@ begin
 
         if SectionHeight>=Round(192*Win.Scale) then
           DrawModernCheckbox(ScaledX+Round((MARGIN+16)*Win.Scale),ContentY+Round(169*Win.Scale),
-            'Бездвижный режим',WorldAnchorEnabled,Alpha,
+            DetachedCaption[CurrentLanguage],WorldAnchorEnabled,Alpha,
             HoverFor(ScaledX+Round((MARGIN+16)*Win.Scale),ContentY+Round(166*Win.Scale),
               Round(244*Win.Scale),Round(27*Win.Scale)));
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
@@ -5841,9 +5848,10 @@ begin
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
+      DrawWeatherSection(ScaledX,ContentY,Alpha,Win.Scale);
 
     end;
-    
+
     2: // LOCOMOTIVE окно
     begin
       // 160 БЛОК
@@ -6099,6 +6107,11 @@ end;
 procedure HandleMenuHover(X, Y: Integer); stdcall;
 begin
   if not MenuVisible then Exit;
+  if WeatherDragging then begin
+    if (GetAsyncKeyState(VK_LBUTTON)<0) and not RDTab then WeatherDragAt(X)
+    else WeatherDragging:=False;
+    Exit
+  end;
   
   if RDTab then Exit;
   // Обработка драггинга окон с анимацией "подхвата":
@@ -6714,6 +6727,7 @@ begin
     // Max Visible Distance expand button
     if InRect(X, Y, WorldWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
     begin
+      Settings.WeatherSection.Expanded:=False;
       Settings.MaxVisibleDistanceSection.Expanded := not Settings.MaxVisibleDistanceSection.Expanded;
       Exit;
     end;
@@ -6721,6 +6735,7 @@ begin
     // Max Visible Distance toggle
     if InRect(X, Y, WorldWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
+      Settings.WeatherSection.Expanded:=False;
       Settings.MaxVisibleDistance := not Settings.MaxVisibleDistance;
       if Settings.MaxVisibleDistance then 
       begin
@@ -6786,6 +6801,7 @@ begin
     // NewSky expand button
     if InRect(X, Y, WorldWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
     begin
+      Settings.WeatherSection.Expanded:=False;
       Settings.NewSkySection.Expanded := not Settings.NewSkySection.Expanded;
       Exit;
     end;
@@ -6794,6 +6810,7 @@ begin
     if InRect(X, Y, WorldWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
       Settings.NewSky := not Settings.NewSky;
+      Settings.WeatherSection.Expanded:=False;
       if Settings.NewSky then Settings.NewSkySection.Expanded := True;
       SaveConfig;
       SyncConfigFromMenu(Settings.Freecam, Settings.MainCamera, Settings.MaxVisibleDistance, Settings.NewSky);
@@ -6829,6 +6846,11 @@ begin
       InitSystemTimeEnable := Settings.SystemTimeEnable;
       SaveConfig;
       Exit;
+    end;
+    Inc(ContentY,ITEM_HEIGHT+MARGIN);
+    if InRect(X,Y,WorldWindow.X,ContentY,WorldWindow.Width,ITEM_HEIGHT+MARGIN+WeatherHeight) then begin
+      WeatherMouseDown(X,Y,ContentY);
+      Exit
     end;
   end;
 
@@ -6956,6 +6978,7 @@ begin
   MenuWindow.TargetScale := 1.0;
   
   // Останавливаем драггинг слайдеров
+  WeatherDragging:=False;
   Settings.BrightnessSlider.IsDragging := False;
   Settings.BasespeedSlider.IsDragging := False;
   Settings.FastspeedSlider.IsDragging := False;
@@ -7000,6 +7023,7 @@ var
   CenterX, CenterY: Integer;
 begin
   MicOpen:=False;MicShown:=False;CityOpen:=False; CityVisible:=False; AstroShown:=False;
+  WeatherDragging:=False;
   // === F12-toggle ===
   // Closing with F12 should always return to the standard menu next time.
   DevEditorIsLastMode:=False;

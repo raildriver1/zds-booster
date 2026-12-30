@@ -18,4 +18,7 @@ var CarState:array[0..64] of TCarState;
     SandScale:Double=1;
     PeakSlip:Double=0;
     NetContact:Double=0;
+    RailReport:record
+      Mass,Acceleration,Profile,Rolling,Traction,Braking,Resultant,Tension:Double
+    end;
 

@@ -1,10 +1,3 @@
-name: arrow_PM.001
-original_name: arrow_PM.001
-material_folder: __no_material__
-x: 1.164639949798584
-y: 10.638299942016602
-z: 2.7522099018096924
-
 name: indicator_active cabin
 original_name: indicator_active cabin
 material_folder: Material #21.006

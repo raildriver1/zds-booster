@@ -3,7 +3,7 @@ interface
 function CylinderKN(speed,tc:Double):Double;
 type
   TAirCircuit = record
-    Active, Pump, Powered, Emergency, Parked: Boolean;
+    Active, Pump, Powered, Emergency, Parked, WagonBrakeFault: Boolean;
     Handle: Integer;
     Main, Equalizer, Pipe, Tail, FrontTC, RearTC, MiddleTC, MotorFrontTC, MotorRearTC: Double; // kgf/cm2
   end;
@@ -400,6 +400,9 @@ begin
         cmd:=0;
         if BP<5.0 then target:=q
       end else target:=Max(target,q*EnsureRange(cmd,0.0,1.0));
+      // Instructor 30 acts through the individual car distributors, even
+      // without electrical control. Leave the driver's car under local control.
+      if Air.WagonBrakeFault and (j<>Network.CabIndex) then target:=q;
       // Per-bogie wheel slide valve. Hysteresis prevents rapid cycling.
       if (SlideRatio[b]>0.14) and (TC[b]>0.12) then DumpTime[b]:=0.12;
       DumpTime[b]:=Max(0.0,DumpTime[b]-h);

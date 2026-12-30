@@ -48,11 +48,11 @@ var
 
 procedure ReadMovingMeshes;
 const
-  dir='C:\ZDSimulator55.008new\ra3\dynamic\';
+  dir='ra3\dynamic\';
   procedure Load(id:Integer;const name:string);
   var path:string;
   begin
-    path:=dir+name+'.dmd';
+    path:=ExtractFilePath(ParamStr(0))+dir+name+'.dmd';
     if FileExists(path) then ReadPickMesh(MovingMeshes[id],name,path)
   end;
 begin
