@@ -43,7 +43,7 @@
     <Borland.Personality>Delphi.Personality</Borland.Personality>
     <Borland.ProjectType>VCLApplication</Borland.ProjectType>
     <BorlandProject>
-<BorlandProject><Delphi.Personality><Parameters><Parameters Name="HostApplication">F:\Мои документы\Мои программы\DRON's GL Engine\Samples\ModelLoading and Animating\Launcher.exe</Parameters><Parameters Name="UseLauncher">False</Parameters><Parameters Name="LoadAllSymbols">True</Parameters><Parameters Name="LoadUnspecifiedSymbols">False</Parameters></Parameters><VersionInfo><VersionInfo Name="IncludeVerInfo">False</VersionInfo><VersionInfo Name="AutoIncBuild">False</VersionInfo><VersionInfo Name="MajorVer">1</VersionInfo><VersionInfo Name="MinorVer">0</VersionInfo><VersionInfo Name="Release">0</VersionInfo><VersionInfo Name="Build">0</VersionInfo><VersionInfo Name="Debug">False</VersionInfo><VersionInfo Name="PreRelease">False</VersionInfo><VersionInfo Name="Special">False</VersionInfo><VersionInfo Name="Private">False</VersionInfo><VersionInfo Name="DLL">True</VersionInfo><VersionInfo Name="Locale">2057</VersionInfo><VersionInfo Name="CodePage">1252</VersionInfo></VersionInfo><VersionInfoKeys><VersionInfoKeys Name="CompanyName">DRON</VersionInfoKeys><VersionInfoKeys Name="FileDescription">http://dronprogs.mirgames.ru</VersionInfoKeys><VersionInfoKeys Name="FileVersion">1.0.0.0</VersionInfoKeys><VersionInfoKeys Name="InternalName">DGLE</VersionInfoKeys><VersionInfoKeys Name="LegalCopyright"></VersionInfoKeys><VersionInfoKeys Name="LegalTrademarks"></VersionInfoKeys><VersionInfoKeys Name="OriginalFilename">DGLEngine.dll</VersionInfoKeys><VersionInfoKeys Name="ProductName">DRON's OpenGL Engine</VersionInfoKeys><VersionInfoKeys Name="ProductVersion">1.0.0</VersionInfoKeys></VersionInfoKeys><Source><Source Name="MainSource">DGLEngine.dpr</Source></Source></Delphi.Personality></BorlandProject></BorlandProject>
+<BorlandProject><Delphi.Personality><Parameters><Parameters Name="HostApplication"></Parameters><Parameters Name="UseLauncher">False</Parameters><Parameters Name="LoadAllSymbols">True</Parameters><Parameters Name="LoadUnspecifiedSymbols">False</Parameters></Parameters><VersionInfo><VersionInfo Name="IncludeVerInfo">False</VersionInfo><VersionInfo Name="AutoIncBuild">False</VersionInfo><VersionInfo Name="MajorVer">1</VersionInfo><VersionInfo Name="MinorVer">0</VersionInfo><VersionInfo Name="Release">0</VersionInfo><VersionInfo Name="Build">0</VersionInfo><VersionInfo Name="Debug">False</VersionInfo><VersionInfo Name="PreRelease">False</VersionInfo><VersionInfo Name="Special">False</VersionInfo><VersionInfo Name="Private">False</VersionInfo><VersionInfo Name="DLL">True</VersionInfo><VersionInfo Name="Locale">2057</VersionInfo><VersionInfo Name="CodePage">1252</VersionInfo></VersionInfo><VersionInfoKeys><VersionInfoKeys Name="CompanyName">DRON</VersionInfoKeys><VersionInfoKeys Name="FileDescription">http://dronprogs.mirgames.ru</VersionInfoKeys><VersionInfoKeys Name="FileVersion">1.0.0.0</VersionInfoKeys><VersionInfoKeys Name="InternalName">DGLE</VersionInfoKeys><VersionInfoKeys Name="LegalCopyright"></VersionInfoKeys><VersionInfoKeys Name="LegalTrademarks"></VersionInfoKeys><VersionInfoKeys Name="OriginalFilename">DGLEngine.dll</VersionInfoKeys><VersionInfoKeys Name="ProductName">DRON's OpenGL Engine</VersionInfoKeys><VersionInfoKeys Name="ProductVersion">1.0.0</VersionInfoKeys></VersionInfoKeys><Source><Source Name="MainSource">DGLEngine.dpr</Source></Source></Delphi.Personality></BorlandProject></BorlandProject>
   </ProjectExtensions>
   <Import Project="$(MSBuildBinPath)\Borland.Delphi.Targets" />
   <ItemGroup>
@@ -51,7 +51,6 @@
       <MainSource>MainSource</MainSource>
     </DelphiCompile>
     <DCCReference Include="Modules\Advanced3D.pas" />
-    <DCCReference Include="Modules\Bloom.pas" />
     <DCCReference Include="Modules\Console.pas" />
     <DCCReference Include="Modules\DMD_MultyMesh.pas" />
     <DCCReference Include="Modules\DPC_Packages.pas" />
@@ -59,18 +58,60 @@
     <DCCReference Include="Modules\DrawFunc3D.pas" />
     <DCCReference Include="Modules\EngineCore.pas" />
     <DCCReference Include="Modules\EngineUtils.pas" />
-    <DCCReference Include="Modules\FXAA.pas" />
     <DCCReference Include="Modules\Headers\DirectX.pas" />
     <DCCReference Include="Modules\Headers\OpenGL.pas" />
     <DCCReference Include="Modules\Headers\Vfw.pas" />
     <DCCReference Include="Modules\IniFile.pas" />
-    <DCCReference Include="Modules\KlubData.pas" />
     <DCCReference Include="Modules\Net.pas" />
-    <DCCReference Include="Modules\RA3.pas" />
-    <DCCReference Include="Modules\RA3Physics.pas" />
     <DCCReference Include="Modules\Sound.pas" />
     <DCCReference Include="Modules\Textures.pas" />
     <DCCReference Include="Modules\TFrustumClass.pas" />
     <DCCReference Include="Modules\Variables.pas" />
+    <DCCReference Include="ZDS-Booster\Core\Addresses.pas" />
+    <DCCReference Include="ZDS-Booster\Core\BoosterConfigText.pas" />
+    <DCCReference Include="ZDS-Booster\Core\BoosterExtended.pas" />
+    <DCCReference Include="ZDS-Booster\Core\BoosterMemory.pas" />
+    <DCCReference Include="ZDS-Booster\Core\BoosterPrimitives.pas" />
+    <DCCReference Include="ZDS-Booster\Core\DiscordRPC.pas" />
+    <DCCReference Include="ZDS-Booster\Core\KlubData.pas" />
+    <DCCReference Include="ZDS-Booster\LocomotiveAdapters\BoosterLocomotiveIdentity.pas" />
+    <DCCReference Include="ZDS-Booster\LocomotiveAdapters\BoosterLocomotiveRegistry.pas" />
+    <DCCReference Include="ZDS-Booster\LocomotiveAdapters\CHS7\BoosterCHS7.pas" />
+    <DCCReference Include="ZDS-Booster\LocomotiveAdapters\CHS8\BoosterCHS8.pas" />
+    <DCCReference Include="ZDS-Booster\LocomotiveAdapters\ED4M\BoosterED4M.pas" />
+    <DCCReference Include="ZDS-Booster\LocomotiveAdapters\LocomotiveHookRegistry.pas" />
+    <DCCReference Include="ZDS-Booster\LocomotiveAdapters\VL85\BoosterVL85.pas" />
+    <DCCReference Include="ZDS-Booster\Locomotives\RA3\RA3.pas" />
+    <DCCReference Include="ZDS-Booster\Locomotives\RA3\RA3Animation.pas" />
+    <DCCReference Include="ZDS-Booster\Locomotives\RA3\RA3Physics.pas" />
+    <DCCReference Include="ZDS-Booster\Patches\CameraResetPatch.pas" />
+    <DCCReference Include="ZDS-Booster\Patches\CameraUnlock.pas" />
+    <DCCReference Include="ZDS-Booster\Patches\FreecamWorldAnchor.pas" />
+    <DCCReference Include="ZDS-Booster\Patches\RA3Patches.pas" />
+    <DCCReference Include="ZDS-Booster\Patches\SystemTime.pas" />
+    <DCCReference Include="ZDS-Booster\PostFX\Bloom.pas" />
+    <DCCReference Include="ZDS-Booster\PostFX\FXAA.pas" />
+    <DCCReference Include="ZDS-Booster\PostFX\PostFX.pas" />
+    <DCCReference Include="ZDS-Booster\Rendering\CustomImages3D.pas" />
+    <DCCReference Include="ZDS-Booster\Server\BilServer.pas" />
+    <DCCReference Include="ZDS-Booster\Server\BilServerPro.pas" />
+    <DCCReference Include="ZDS-Booster\Server\BilVServerProApi.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\BLOK\BoosterBLOK.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\BLOK\BoosterBLOKRuntime.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\BoosterSystemRegistry.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\KLUB\BoosterKLUB.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\KLUB\BoosterStationRuntime.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\KLUB\BoosterTrafficRuntime.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\KLUB\KlubProcessor.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\KPD3\BoosterKPD3.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\KPD3\BoosterKPD3Display.pas" />
+    <DCCReference Include="ZDS-Booster\Systems\KPD3\BoosterKPD3Runtime.pas" />
+    <DCCReference Include="ZDS-Booster\UI\BoosterDraw2D.pas" />
+    <DCCReference Include="ZDS-Booster\UI\BoosterMenu.pas" />
+    <DCCReference Include="ZDS-Booster\UI\CheatMenu.pas" />
+    <DCCReference Include="ZDS-Booster\UI\KeyboardPanel.pas" />
+    <DCCReference Include="ZDS-Booster\UI\Menu.pas" />
+    <DCCReference Include="ZDS-Booster\World\BoosterMegaRealism.pas" />
+    <DCCReference Include="ZDS-Booster\World\BoosterWorld.pas" />
   </ItemGroup>
 </Project>

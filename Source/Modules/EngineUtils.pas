@@ -241,12 +241,15 @@ Begin
   {$I-}
     AssignFile(f,FileName);
     Rewrite(f);
+    if IOResult<>0 then Exit;
     CloseFile(f);
+    if IOResult<>0 then Exit;
   {$I+}
   End;
   {$I-}
   AssignFile(f,FileName);
   Append(f);
+  if IOResult<>0 then Exit;
   Dt:=DateToStr(Now);
   Tm:=TimeToStr(Now);
   if (IsDate) then
@@ -262,7 +265,9 @@ Begin
   if ((not IsDate) and (not IsTime)) then
     DTm:='';
   WriteLn(f,DTm+LogStr);
+  IOResult;
   CloseFile(f);
+  IOResult;
   {$I+}
 End;
 

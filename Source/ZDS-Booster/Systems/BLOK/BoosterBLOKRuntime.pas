@@ -53,7 +53,7 @@ function HandleBlockKeyboardClickRuntime(mouseX, mouseY: Integer): Boolean;
 
 implementation
 
-uses DrawFunc3D, DrawFunc2D, RA3, CheatMenu, OpenGL, MMSystem, Variables, Textures, KlubData, BoosterMemory, EngineUtils, LocomotiveHookRegistry, SysUtils;
+uses DrawFunc3D, DrawFunc2D, RA3Air, RA3, CheatMenu, OpenGL, MMSystem, Variables, Textures, KlubData, BoosterMemory, EngineUtils, LocomotiveHookRegistry, SysUtils;
 
 function ApplyBLOKPatchRuntime: Boolean;
 var
@@ -70,7 +70,7 @@ begin
       (CurrentLocType = 812) or (CurrentLocType = 3154)) then Exit;
     if not CheckBLOKFilesExist(CurrentLocType, LocNum) then
     begin
-      AddToLogFile(EngineLog, 'BLOK С„Р°Р№Р»С‹ РЅРµ РЅР°Р№РґРµРЅС‹, РїР°С‚С‡ РЅРµ РїСЂРёРјРµРЅСЏРµС‚СЃСЏ');
+      AddToLogFile(EngineLog, 'BLOK файлы не найдены, патч не применяется');
       Exit;
     end;
     DrawBLOKAddress := Cardinal(@DrawBLOCK);
@@ -80,11 +80,11 @@ begin
       PInteger(PatchAddress + 1)^ := NewOffset;
       VirtualProtect(Pointer(PatchAddress + 1), 4, OldProtect, OldProtect);
       Result := True;
-      AddToLogFile(EngineLog, 'BLOK РїР°С‚С‡ РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+      AddToLogFile(EngineLog, 'BLOK патч применен успешно');
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё РїСЂРёРјРµРЅРµРЅРёРё BLOK РїР°С‚С‡Р°: ' + E.Message);
+      AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при применении BLOK патча: ' + E.Message);
   end;
 end;
 
@@ -94,7 +94,8 @@ var
 begin
   Result := False;
   try
-    LocoPath := 'data\' + GetLocomotiveFolder(LocType) + '\' + LocNumber + '\blok\';
+    if RA3NumberSelected then LocoPath:='data\ra3\01801\blok\'
+    else LocoPath := 'data\' + GetLocomotiveFolder(LocType) + '\' + LocNumber + '\blok\';
     Result := FileExists(LocoPath + 'BI-BLOK.dmd') and
       FileExists(LocoPath + 'blok.bmp') and
       FileExists(LocoPath + 'BI-blok-displ.dmd');
@@ -187,394 +188,398 @@ var
   currentState: Byte;
   NumberValue: LongWord;
 begin
-  // ActionType: 0 = РЅР°Р¶Р°С‚РёРµ РєРЅРѕРїРєРё Рљ, 1 = РІРІРѕРґ С†РёС„СЂС‹, 2 = РЅР°Р¶Р°С‚РёРµ Р’Р’РћР”
+  // ActionType: 0 = нажатие кнопки К, 1 = ввод цифры, 2 = нажатие ВВОД
   
-  // Р§РёС‚Р°РµРј С‚РµРєСѓС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ РёР· РїР°РјСЏС‚Рё
+  // Читаем текущее состояние из памяти
   currentState := PByte($0074988C)^;
   
   case ActionType of
-    0: begin // РќР°Р¶Р°С‚РёРµ РєРЅРѕРїРєРё "Рљ"
-         AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ] РћР±СЂР°Р±РѕС‚РєР° РЅР°Р¶Р°С‚РёСЏ РєРЅРѕРїРєРё Рљ');
+    0: begin // Нажатие кнопки "К"
+         AddToLogFile(EngineLog, '[КНОПКА К] Обработка нажатия кнопки К');
          try
-           // Р—Р°РїРёСЃС‹РІР°РµРј СЃРїРµС†РёР°Р»СЊРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ 30 = РѕР¶РёРґР°РЅРёРµ РєРѕРґР°
+           // Записываем специальное состояние 30 = ожидание кода
            WriteByteToMemory(Pointer($0074988C), 30);
            InputBuffer := '';
-           AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ] вњ“ РЈСЃС‚Р°РЅРѕРІР»РµРЅРѕ СЃРѕСЃС‚РѕСЏРЅРёРµ 30 (РѕР¶РёРґР°РЅРёРµ РєРѕРґР°), Р±СѓС„РµСЂ СЃР±СЂРѕС€РµРЅ');
+           AddToLogFile(EngineLog, '[КНОПКА К] ? Установлено состояние 30 (ожидание кода), буфер сброшен');
          except
            on E: Exception do
-             AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ] вњ— РћРЁРР‘РљРђ: ' + E.Message);
+             AddToLogFile(EngineLog, '[КНОПКА К] ? ОШИБКА: ' + E.Message);
          end;
        end;
        
-    1: begin // Р’РІРѕРґ С†РёС„СЂС‹
-         AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р§РРЎР›Рћ] РћР±СЂР°Р±РѕС‚РєР° РІРІРѕРґР° С‡РёСЃР»Р°, РёРЅРґРµРєСЃ РєРЅРѕРїРєРё: ' + IntToStr(ButtonIndex) + ', СЃРѕСЃС‚РѕСЏРЅРёРµ РїР°РјСЏС‚Рё: ' + IntToStr(currentState));
+    1: begin // Ввод цифры
+         AddToLogFile(EngineLog, '[КНОПКА К - ЧИСЛО] Обработка ввода числа, индекс кнопки: ' + IntToStr(ButtonIndex) + ', состояние памяти: ' + IntToStr(currentState));
          
-         // РџСЂРѕРІРµСЂСЏРµРј С‡С‚Рѕ РЅР°С…РѕРґРёРјСЃСЏ РІ РїРѕРґС…РѕРґСЏС‰РµРј СЃРѕСЃС‚РѕСЏРЅРёРё
+         // Проверяем что находимся в подходящем состоянии
          if not ((currentState = 30) or ((currentState >= 10) and (currentState <= 19)) or (currentState = 31) or (currentState = 52) or (currentState = 70) or (currentState = 71)) then
          begin
-           AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р§РРЎР›Рћ] РРіРЅРѕСЂРёСЂСѓРµРј - РЅРµРїРѕРґС…РѕРґСЏС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ: ' + IntToStr(currentState));
+           AddToLogFile(EngineLog, '[КНОПКА К - ЧИСЛО] Игнорируем - неподходящее состояние: ' + IntToStr(currentState));
            Exit;
          end;
          
-         // РћРїСЂРµРґРµР»СЏРµРј РєР°РєР°СЏ С†РёС„СЂР° РЅР°Р¶Р°С‚Р°
+         // Определяем какая цифра нажата
          case ButtonIndex of
-           1: NumberStr := '1';   // РљРЅРѕРїРєР° 1
-           2: NumberStr := '2';   // РљРЅРѕРїРєР° 2  
-           3: NumberStr := '3';   // РљРЅРѕРїРєР° 3
-           7: NumberStr := '4';   // РљРЅРѕРїРєР° 4
-           8: NumberStr := '5';   // РљРЅРѕРїРєР° 5
-           9: NumberStr := '6';   // РљРЅРѕРїРєР° 6
-           13: NumberStr := '7';  // РљРЅРѕРїРєР° 7
-           14: NumberStr := '8';  // РљРЅРѕРїРєР° 8
-           15: NumberStr := '9';  // РљРЅРѕРїРєР° 9
-           20: NumberStr := '0';  // РљРЅРѕРїРєР° 0
+           1: NumberStr := '1';   // Кнопка 1
+           2: NumberStr := '2';   // Кнопка 2  
+           3: NumberStr := '3';   // Кнопка 3
+           7: NumberStr := '4';   // Кнопка 4
+           8: NumberStr := '5';   // Кнопка 5
+           9: NumberStr := '6';   // Кнопка 6
+           13: NumberStr := '7';  // Кнопка 7
+           14: NumberStr := '8';  // Кнопка 8
+           15: NumberStr := '9';  // Кнопка 9
+           20: NumberStr := '0';  // Кнопка 0
            else
            begin
-             AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р§РРЎР›Рћ] РќРµРёР·РІРµСЃС‚РЅР°СЏ РєРЅРѕРїРєР°: ' + IntToStr(ButtonIndex));
+             AddToLogFile(EngineLog, '[КНОПКА К - ЧИСЛО] Неизвестная кнопка: ' + IntToStr(ButtonIndex));
              Exit;
            end;
          end;
          
-         // РћРіСЂР°РЅРёС‡РёРІР°РµРј РґР»РёРЅСѓ Р±СѓС„РµСЂР° РґРѕ 6 С†РёС„СЂ
+         // Ограничиваем длину буфера до 6 цифр
          if Length(InputBuffer) >= 6 then
          begin
-           AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р§РРЎР›Рћ] Р‘СѓС„РµСЂ РїРѕР»РЅС‹Р№ (6 СЃРёРјРІРѕР»РѕРІ), РёРіРЅРѕСЂРёСЂСѓРµРј РІРІРѕРґ');
+           AddToLogFile(EngineLog, '[КНОПКА К - ЧИСЛО] Буфер полный (6 символов), игнорируем ввод');
            Exit;
          end;
          
-         // Р”РѕР±Р°РІР»СЏРµРј С†РёС„СЂСѓ Рє Р±СѓС„РµСЂСѓ
+         // Добавляем цифру к буферу
          InputBuffer := InputBuffer + NumberStr;
-         AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р§РРЎР›Рћ] Р’РІРµРґРµРЅР° С†РёС„СЂР°: ' + NumberStr + ', Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+         AddToLogFile(EngineLog, '[КНОПКА К - ЧИСЛО] Введена цифра: ' + NumberStr + ', буфер: "' + InputBuffer + '"');
        end;
        
-    2: begin // РќР°Р¶Р°С‚РёРµ Р’Р’РћР”
-         AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° РєРЅРѕРїРєРё Р’Р’РћР”, СЃРѕСЃС‚РѕСЏРЅРёРµ РїР°РјСЏС‚Рё: ' + IntToStr(currentState) + ', Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+    2: begin // Нажатие ВВОД
+         AddToLogFile(EngineLog, '[КНОПКА К - ВВОД] Обработка кнопки ВВОД, состояние памяти: ' + IntToStr(currentState) + ', буфер: "' + InputBuffer + '"');
          
-         // РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 30 (РѕР¶РёРґР°РЅРёРµ РєРѕРґР°)
+         // Обработка состояния 30 (ожидание кода)
          if currentState = 30 then
          begin
-           AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° РєРѕРјР°РЅРґС‹ Рљ, Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+           AddToLogFile(EngineLog, '[К-ВВОД] Обработка команды К, буфер: "' + InputBuffer + '"');
            
            if InputBuffer = '7' then
            begin
-             // РљРѕРјР°РЅРґР° Рљ7 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 10 (РќРћРњР•Р  РњРђРЁРРќРРЎРўРђ)
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ7 - РќРћРњР•Р  РњРђРЁРРќРРЎРўРђ');
+             // Команда К7 - переход в состояние 10 (НОМЕР МАШИНИСТА)
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К7 - НОМЕР МАШИНИСТА');
              WriteByteToMemory(Pointer($0074988C), 10);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 10');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 10');
            end
            else if InputBuffer = '70' then
            begin
-             // РљРѕРјР°РЅРґР° Рљ70 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 70 + Р·Р°РїРёСЃСЊ РІ РїР°РјСЏС‚СЊ
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ70');
+             // Команда К70 - переход в состояние 70 + запись в память
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К70');
              WriteByteToMemory(Pointer($0074988C), 70);
              WriteByteToMemory(Pointer($0538D95A), 0);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 70, Р·Р°РїРёСЃР°РЅ 0 РІ 0x0538D95A');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 70, записан 0 в 0x0538D95A');
            end
            else if InputBuffer = '71' then
            begin
-             // РљРћРњРђРќР”Рђ Рљ71 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 71
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ71');
+             // КОМАНДА К71 - переход в состояние 71
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К71');
              WriteByteToMemory(Pointer($0074988C), 71);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 71');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 71');
            end
            else if InputBuffer = '122' then
            begin
-             // РљРћРњРђРќР”Рђ Рљ122 - СѓСЃС‚Р°РЅР°РІР»РёРІР°РµС‚ 0538D95F РІ 1
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ122 - СѓСЃС‚Р°РЅРѕРІРєР° 0538D95F РІ 1');
-             WriteByteToMemory(Pointer($0538D95F), 1);   // Р·Р°РїРёСЃС‹РІР°РµРј 1 Р±Р°Р№С‚ СЃРѕ Р·РЅР°С‡РµРЅРёРµРј 1
-             WriteByteToMemory(Pointer($0074988C), 0);   // СЃСЂР°Р·Сѓ РІРѕР·РІСЂР°С‰Р°РµРјСЃСЏ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0
+             // КОМАНДА К122 - устанавливает 0538D95F в 1
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К122 - установка 0538D95F в 1');
+             WriteByteToMemory(Pointer($0538D95F), 1);   // записываем 1 байт со значением 1
+             WriteByteToMemory(Pointer($0074988C), 0);   // сразу возвращаемся в состояние 0
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ Рљ122 РІС‹РїРѕР»РЅРµРЅР°: Р·Р°РїРёСЃР°РЅР° 1 РІ 0x0538D95F, РІРѕР·РІСЂР°С‚ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? К122 выполнена: записана 1 в 0x0538D95F, возврат в состояние 0');
            end
            else if InputBuffer = '123' then
            begin
-             // РљРћРњРђРќР”Рђ Рљ123 - СЃР±СЂР°СЃС‹РІР°РµС‚ 0538D95F РІ 0
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ123 - СЃР±СЂРѕСЃ 0538D95F РІ 0');
-             WriteByteToMemory(Pointer($0538D95F), 0);   // Р·Р°РїРёСЃС‹РІР°РµРј 1 Р±Р°Р№С‚ СЃРѕ Р·РЅР°С‡РµРЅРёРµРј 0
-             WriteByteToMemory(Pointer($0074988C), 0);   // СЃСЂР°Р·Сѓ РІРѕР·РІСЂР°С‰Р°РµРјСЃСЏ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0
+             // КОМАНДА К123 - сбрасывает 0538D95F в 0
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К123 - сброс 0538D95F в 0');
+             WriteByteToMemory(Pointer($0538D95F), 0);   // записываем 1 байт со значением 0
+             WriteByteToMemory(Pointer($0074988C), 0);   // сразу возвращаемся в состояние 0
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ Рљ123 РІС‹РїРѕР»РЅРµРЅР°: Р·Р°РїРёСЃР°РЅ 0 РІ 0x0538D95F, РІРѕР·РІСЂР°С‚ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? К123 выполнена: записан 0 в 0x0538D95F, возврат в состояние 0');
            end
            else if InputBuffer = '137' then
            begin
-             // РќРћР’РђРЇ РљРћРњРђРќР”Рђ Рљ137 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 52
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ137 - СѓРїСЂР°РІР»РµРЅРёРµ РђР›РЎ');
+             // НОВАЯ КОМАНДА К137 - переход в состояние 52
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К137 - управление АЛС');
              WriteByteToMemory(Pointer($0074988C), 52);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 52 (Рљ137)');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 52 (К137)');
            end
            else if InputBuffer = '799' then
            begin
-             // РљРћРњРђРќР”Рђ Рљ799 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 31
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ799');
+             // КОМАНДА К799 - переход в состояние 31
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К799');
              WriteByteToMemory(Pointer($0074988C), 31);
-             WriteDWordToMemory(Pointer($0538D960), 1);  // Р·Р°РїРёСЃС‹РІР°РµРј 4 Р±Р°Р№С‚Р° СЃРѕ Р·РЅР°С‡РµРЅРёРµРј 1
+             WriteDWordToMemory(Pointer($0538D960), 1);  // записываем 4 байта со значением 1
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 31, Р·Р°РїРёСЃР°РЅР° 1 РІ 0x0538D960');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 31, записана 1 в 0x0538D960');
            end
            else if InputBuffer = '800' then
            begin
-             // РљРћРњРђРќР”Рђ Рљ800 - СЃР±СЂРѕСЃ 0538D960 РІ 0
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ800 - СЃР±СЂРѕСЃ 0538D960');
-             WriteDWordToMemory(Pointer($0538D960), 0);  // Р·Р°РїРёСЃС‹РІР°РµРј 4 Р±Р°Р№С‚Р° СЃРѕ Р·РЅР°С‡РµРЅРёРµРј 0
-             WriteByteToMemory(Pointer($0074988C), 0);   // СЃСЂР°Р·Сѓ РІРѕР·РІСЂР°С‰Р°РµРјСЃСЏ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0
+             // КОМАНДА К800 - сброс 0538D960 в 0
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К800 - сброс 0538D960');
+             WriteDWordToMemory(Pointer($0538D960), 0);  // записываем 4 байта со значением 0
+             WriteByteToMemory(Pointer($0074988C), 0);   // сразу возвращаемся в состояние 0
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ Рљ800 РІС‹РїРѕР»РЅРµРЅР°: Р·Р°РїРёСЃР°РЅ 0 РІ 0x0538D960, РІРѕР·РІСЂР°С‚ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? К800 выполнена: записан 0 в 0x0538D960, возврат в состояние 0');
            end
            else
            begin
-             // РќРµРёР·РІРµСЃС‚РЅР°СЏ РєРѕРјР°РЅРґР° - СЃР±СЂР°СЃС‹РІР°РµРј РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ— РќРµРёР·РІРµСЃС‚РЅР°СЏ РєРѕРјР°РЅРґР°: "' + InputBuffer + '", СЃР±СЂРѕСЃ');
+             // Неизвестная команда - сбрасываем в состояние 0
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Неизвестная команда: "' + InputBuffer + '", сброс');
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РЎР±СЂРѕСЃ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Сброс в состояние 0');
            end;
            Exit;
          end;
          
-         // РћР‘Р РђР‘РћРўРљРђ СЃРѕСЃС‚РѕСЏРЅРёСЏ 31 (РѕР¶РёРґР°РЅРёРµ С‡РёСЃР»Р° РґР»СЏ Р·Р°РїРёСЃРё РІ 00749894) - Рљ799
+         // ОБРАБОТКА состояния 31 (ожидание числа для записи в 00749894) - К799
          if currentState = 31 then
          begin
-           AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 31 (Рљ799), Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+           AddToLogFile(EngineLog, '[К-ВВОД] Обработка состояния 31 (К799), буфер: "' + InputBuffer + '"');
            
            if InputBuffer <> '' then
            begin
              NumberValue := StrToIntDef(InputBuffer, 0);
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] Р—Р°РїРёСЃС‹РІР°РµРј С‡РёСЃР»Рѕ ' + IntToStr(NumberValue) + ' РІ 0x00749894');
+             AddToLogFile(EngineLog, '[К-ВВОД] Записываем число ' + IntToStr(NumberValue) + ' в 0x00749894');
              
-             // Р—Р°РїРёСЃС‹РІР°РµРј РІРІРµРґРµРЅРЅРѕРµ С‡РёСЃР»Рѕ РєР°Рє 4 Р±Р°Р№С‚Р° РІ Р°РґСЂРµСЃ 00749894
+             // Записываем введенное число как 4 байта в адрес 00749894
              WriteDWordToMemory(Pointer($00749894), NumberValue);
              
-             // РЎР±СЂР°СЃС‹РІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ Рё Р±СѓС„РµСЂ
+             // Сбрасываем состояние и буфер
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РЎРѕСЃС‚РѕСЏРЅРёРµ 31 Р·Р°РІРµСЂС€РµРЅРѕ, СЃР±СЂРѕСЃ РІ 0');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Состояние 31 завершено, сброс в 0');
            end
            else
            begin
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ— Р‘СѓС„РµСЂ РїСѓСЃС‚РѕР№ РґР»СЏ СЃРѕСЃС‚РѕСЏРЅРёСЏ 31');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Буфер пустой для состояния 31');
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
            end;
            Exit;
          end;
          
-         // РќРћР’РђРЇ РћР‘Р РђР‘РћРўРљРђ СЃРѕСЃС‚РѕСЏРЅРёСЏ 52 (Рљ137 - СѓРїСЂР°РІР»РµРЅРёРµ РђР›РЎ)
+         // НОВАЯ ОБРАБОТКА состояния 52 (К137 - управление АЛС)
          if currentState = 52 then
          begin
-           AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 52 (Рљ137), Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+           AddToLogFile(EngineLog, '[К-ВВОД] Обработка состояния 52 (К137), буфер: "' + InputBuffer + '"');
            
            if InputBuffer <> '' then
            begin
              NumberValue := StrToIntDef(InputBuffer, 0);
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] Рљ137 - РІРІРµРґРµРЅРЅРѕРµ С‡РёСЃР»Рѕ: ' + IntToStr(NumberValue));
+             AddToLogFile(EngineLog, '[К-ВВОД] К137 - введенное число: ' + IntToStr(NumberValue));
              
-             if NumberValue = 0 then
+             if RA3NumberSelected then begin
+               if (Length(InputBuffer)=1) and (NumberValue<=3) then
+                 SelectRA3EN(NumberValue)
+             end
+             else if NumberValue = 0 then
              begin
-               // Р’РІРµР»Рё 0 - РѕС‚РєР»СЋС‡Р°РµРј РђР›РЎ
+               // Ввели 0 - отключаем АЛС
                statek137 := False;
                als_en_state := False;
-               AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ Рљ137(0): statek137=False, als_en_state=False');
+               AddToLogFile(EngineLog, '[К-ВВОД] ? К137(0): statek137=False, als_en_state=False');
              end
              else if (NumberValue >= 1) and (NumberValue <= 3) then
              begin
-               // Р’РІРµР»Рё 1, 2 РёР»Рё 3 - РІРєР»СЋС‡Р°РµРј РђР›РЎ
+               // Ввели 1, 2 или 3 - включаем АЛС
                statek137 := True;
                als_en_state := True;
-               AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ Рљ137(' + IntToStr(NumberValue) + '): statek137=True, als_en_state=True');
+               AddToLogFile(EngineLog, '[К-ВВОД] ? К137(' + IntToStr(NumberValue) + '): statek137=True, als_en_state=True');
              end
              else
              begin
-               AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ— Рљ137: РЅРµРІРµСЂРЅРѕРµ С‡РёСЃР»Рѕ ' + IntToStr(NumberValue) + ', РѕР¶РёРґР°РµС‚СЃСЏ 0-3');
+               AddToLogFile(EngineLog, '[К-ВВОД] ? К137: неверное число ' + IntToStr(NumberValue) + ', ожидается 0-3');
              end;
              
-             // РЎР±СЂР°СЃС‹РІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ Рё Р±СѓС„РµСЂ РІ Р»СЋР±РѕРј СЃР»СѓС‡Р°Рµ
+             // Сбрасываем состояние и буфер в любом случае
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РЎРѕСЃС‚РѕСЏРЅРёРµ 52 Р·Р°РІРµСЂС€РµРЅРѕ, СЃР±СЂРѕСЃ РІ 0');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Состояние 52 завершено, сброс в 0');
            end
            else
            begin
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ— Р‘СѓС„РµСЂ РїСѓСЃС‚РѕР№ РґР»СЏ СЃРѕСЃС‚РѕСЏРЅРёСЏ 52');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Буфер пустой для состояния 52');
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
            end;
            Exit;
          end;
          
-         // РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёР№ 10-19 (РїСЂРѕРґРѕР»Р¶РµРЅРёРµ С†РёРєР»Р°)
+         // Обработка состояний 10-19 (продолжение цикла)
          if (currentState >= 10) and (currentState <= 19) then
          begin
-           AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р’Р’РћР”] РџСЂРѕРґРѕР»Р¶РµРЅРёРµ С†РёРєР»Р°, С‚РµРєСѓС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ: ' + IntToStr(currentState));
+           AddToLogFile(EngineLog, '[КНОПКА К - ВВОД] Продолжение цикла, текущее состояние: ' + IntToStr(currentState));
            
-           // РЎРџР•Р¦РРђР›Р¬РќРђРЇ РћР‘Р РђР‘РћРўРљРђ Р”Р›РЇ РЎРћРЎРўРћРЇРќРРЇ 13 (Р”Р›РРќРђ Р’ Р’РђР“РћРќРђРҐ)
+           // СПЕЦИАЛЬНАЯ ОБРАБОТКА ДЛЯ СОСТОЯНИЯ 13 (ДЛИНА В ВАГОНАХ)
            if currentState = 13 then
            begin
              if InputBuffer <> '' then
              begin
                NumberValue := StrToIntDef(InputBuffer, 0);
-               // РЈРјРЅРѕР¶Р°РµРј РЅР° 4 Рё Р·Р°РїРёСЃС‹РІР°РµРј РїРѕ Р°РґСЂРµСЃСѓ 0x538D95C
+               // Умножаем на 4 и записываем по адресу 0x538D95C
                NumberValue := NumberValue * 4;
-               AddToLogFile(EngineLog, '[РЎРћРЎРўРћРЇРќРР• 13] Р—Р°РїРёСЃС‹РІР°РµРј (С‡РёСЃР»Рѕ * 4): ' + IntToStr(NumberValue) + ' РІ 0x538D95C');
+               AddToLogFile(EngineLog, '[СОСТОЯНИЕ 13] Записываем (число * 4): ' + IntToStr(NumberValue) + ' в 0x538D95C');
                WriteDWordToMemory(Pointer($538D95C), NumberValue);
              end
              else
              begin
-               AddToLogFile(EngineLog, '[РЎРћРЎРўРћРЇРќРР• 13] Р‘СѓС„РµСЂ РїСѓСЃС‚РѕР№, Р·Р°РїРёСЃС‹РІР°РµРј 0');
+               AddToLogFile(EngineLog, '[СОСТОЯНИЕ 13] Буфер пустой, записываем 0');
                WriteDWordToMemory(Pointer($538D95C), 0);
              end;
            end;
            
-           // РћС‡РёС‰Р°РµРј Р±СѓС„РµСЂ Рё РїРµСЂРµС…РѕРґРёРј Рє СЃР»РµРґСѓСЋС‰РµРјСѓ СЃРѕСЃС‚РѕСЏРЅРёСЋ
+           // Очищаем буфер и переходим к следующему состоянию
            InputBuffer := '';
            
            if currentState = 19 then
            begin
-             // РџРѕСЃР»Рµ 19 РїРµСЂРµС…РѕРґРёРј Рє 0
+             // После 19 переходим к 0
              WriteByteToMemory(Pointer($0074988C), 0);
-             AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ СЃ 19 РЅР° 0');
+             AddToLogFile(EngineLog, '[КНОПКА К - ВВОД] ? Переход с 19 на 0');
            end
            else
            begin
-             // РЈРІРµР»РёС‡РёРІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ РЅР° 1
+             // Увеличиваем состояние на 1
              WriteByteToMemory(Pointer($0074988C), currentState + 1);
-             AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ СЃ ' + IntToStr(currentState) + ' РЅР° ' + IntToStr(currentState + 1));
+             AddToLogFile(EngineLog, '[КНОПКА К - ВВОД] ? Переход с ' + IntToStr(currentState) + ' на ' + IntToStr(currentState + 1));
            end;
            Exit;
          end;
          
-         // РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 70 - Рљ70
+         // Обработка состояния 70 - К70
          if currentState = 70 then
          begin
-           AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 70 (Рљ70), Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+           AddToLogFile(EngineLog, '[К-ВВОД] Обработка состояния 70 (К70), буфер: "' + InputBuffer + '"');
            InputBuffer := '';
            WriteByteToMemory(Pointer($0538D95A), 0);
-           AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ Р—Р°РїРёСЃР°РЅ 0 РІ 0x0538D95A РґР»СЏ СЃРѕСЃС‚РѕСЏРЅРёСЏ 70');
+           AddToLogFile(EngineLog, '[К-ВВОД] ? Записан 0 в 0x0538D95A для состояния 70');
            Exit;
          end;
          
-         // РћР‘Р РђР‘РћРўРљРђ СЃРѕСЃС‚РѕСЏРЅРёСЏ 71 - Рљ71
+         // ОБРАБОТКА состояния 71 - К71
          if currentState = 71 then
          begin
-           AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 71 (Рљ71), Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+           AddToLogFile(EngineLog, '[К-ВВОД] Обработка состояния 71 (К71), буфер: "' + InputBuffer + '"');
            
            if InputBuffer <> '' then
            begin
              NumberValue := StrToIntDef(InputBuffer, 0);
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] Рљ71 - РІРІРµРґРµРЅРЅРѕРµ С‡РёСЃР»Рѕ: ' + IntToStr(NumberValue));
+             AddToLogFile(EngineLog, '[К-ВВОД] К71 - введенное число: ' + IntToStr(NumberValue));
              
-             // Р—РґРµСЃСЊ РјРѕР¶РЅРѕ РґРѕР±Р°РІРёС‚СЊ СЃРїРµС†РёР°Р»СЊРЅСѓСЋ Р»РѕРіРёРєСѓ РґР»СЏ Рљ71 РµСЃР»Рё РЅСѓР¶РЅРѕ
-             // РќР°РїСЂРёРјРµСЂ, Р·Р°РїРёСЃР°С‚СЊ С‡РёСЃР»Рѕ РІ РѕРїСЂРµРґРµР»РµРЅРЅС‹Р№ Р°РґСЂРµСЃ РїР°РјСЏС‚Рё
-             // WriteDWordToMemory(Pointer($РђР”Р Р•РЎ_Р”Р›РЇ_Рљ71), NumberValue);
+             // Здесь можно добавить специальную логику для К71 если нужно
+             // Например, записать число в определенный адрес памяти
+             // WriteDWordToMemory(Pointer($АДРЕС_ДЛЯ_К71), NumberValue);
              
-             // РЎР±СЂР°СЃС‹РІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ Рё Р±СѓС„РµСЂ
+             // Сбрасываем состояние и буфер
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РЎРѕСЃС‚РѕСЏРЅРёРµ 71 Р·Р°РІРµСЂС€РµРЅРѕ, СЃР±СЂРѕСЃ РІ 0');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Состояние 71 завершено, сброс в 0');
            end
            else
            begin
-             AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ— Р‘СѓС„РµСЂ РїСѓСЃС‚РѕР№ РґР»СЏ СЃРѕСЃС‚РѕСЏРЅРёСЏ 71');
+             AddToLogFile(EngineLog, '[К-ВВОД] ? Буфер пустой для состояния 71');
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
            end;
            Exit;
          end;
          
-         AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ - Р’Р’РћР”] РРіРЅРѕСЂРёСЂСѓРµРј - РЅРµРїРѕРґС…РѕРґСЏС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ: ' + IntToStr(currentState));
+         AddToLogFile(EngineLog, '[КНОПКА К - ВВОД] Игнорируем - неподходящее состояние: ' + IntToStr(currentState));
        end;
        
     else
-      AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Рљ] РќРµРёР·РІРµСЃС‚РЅС‹Р№ С‚РёРї РґРµР№СЃС‚РІРёСЏ: ' + IntToStr(ActionType));
+      AddToLogFile(EngineLog, '[КНОПКА К] Неизвестный тип действия: ' + IntToStr(ActionType));
   end;
 end;
 
-// РћР±СЂР°Р±РѕС‚РєР° РІРІРѕРґР° С†РёС„СЂ РґР»СЏ РєРѕРјР°РЅРґ Рљ
+// Обработка ввода цифр для команд К
 procedure ProcessKNumberInput(ButtonIndex: Integer);
 var
   NumberStr: string;
   currentState: Byte;
 begin
   currentState := GetStateBLOCKRuntime;
-  AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] РћР±СЂР°Р±РѕС‚РєР° РІРІРѕРґР° С‡РёСЃР»Р°, РёРЅРґРµРєСЃ РєРЅРѕРїРєРё: ' + IntToStr(ButtonIndex) + ', СЃРѕСЃС‚РѕСЏРЅРёРµ: ' + IntToStr(currentState));
+  AddToLogFile(EngineLog, '[К-ЧИСЛО] Обработка ввода числа, индекс кнопки: ' + IntToStr(ButtonIndex) + ', состояние: ' + IntToStr(currentState));
 
-  // РџСЂРѕРІРµСЂСЏРµРј СЂРµР¶РёРј Рљ123
+  // Проверяем режим К123
   if K123State = 1 then
   begin
-    // РћРїСЂРµРґРµР»СЏРµРј РєР°РєР°СЏ С†РёС„СЂР° РЅР°Р¶Р°С‚Р°
+    // Определяем какая цифра нажата
     case ButtonIndex of
-      1: NumberStr := '1';   // РљРЅРѕРїРєР° 1
-      2: NumberStr := '2';   // РљРЅРѕРїРєР° 2  
-      3: NumberStr := '3';   // РљРЅРѕРїРєР° 3
-      7: NumberStr := '4';   // РљРЅРѕРїРєР° 4
-      8: NumberStr := '5';   // РљРЅРѕРїРєР° 5
-      9: NumberStr := '6';   // РљРЅРѕРїРєР° 6
-      13: NumberStr := '7';  // РљРЅРѕРїРєР° 7
-      14: NumberStr := '8';  // РљРЅРѕРїРєР° 8
-      15: NumberStr := '9';  // РљРЅРѕРїРєР° 9
-      20: NumberStr := '0';  // РљРЅРѕРїРєР° 0
+      1: NumberStr := '1';   // Кнопка 1
+      2: NumberStr := '2';   // Кнопка 2  
+      3: NumberStr := '3';   // Кнопка 3
+      7: NumberStr := '4';   // Кнопка 4
+      8: NumberStr := '5';   // Кнопка 5
+      9: NumberStr := '6';   // Кнопка 6
+      13: NumberStr := '7';  // Кнопка 7
+      14: NumberStr := '8';  // Кнопка 8
+      15: NumberStr := '9';  // Кнопка 9
+      20: NumberStr := '0';  // Кнопка 0
       else
       begin
-        AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] РќРµРёР·РІРµСЃС‚РЅР°СЏ РєРЅРѕРїРєР°: ' + IntToStr(ButtonIndex));
+        AddToLogFile(EngineLog, '[К-ЧИСЛО] Неизвестная кнопка: ' + IntToStr(ButtonIndex));
         Exit;
       end;
     end;
     
-    // РћРіСЂР°РЅРёС‡РёРІР°РµРј РґР»РёРЅСѓ Р±СѓС„РµСЂР° РґРѕ 3 С†РёС„СЂ РґР»СЏ Рљ123
+    // Ограничиваем длину буфера до 3 цифр для К123
     if Length(InputBuffer) >= 3 then
     begin
-      AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] Р‘СѓС„РµСЂ Рљ123 РїРѕР»РЅС‹Р№, РёРіРЅРѕСЂРёСЂСѓРµРј РІРІРѕРґ');
+      AddToLogFile(EngineLog, '[К-ЧИСЛО] Буфер К123 полный, игнорируем ввод');
       Exit;
     end;
     
-    // Р”РѕР±Р°РІР»СЏРµРј С†РёС„СЂСѓ Рє Р±СѓС„РµСЂСѓ
+    // Добавляем цифру к буферу
     InputBuffer := InputBuffer + NumberStr;
-    AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] Рљ123 - РІРІРµРґРµРЅР° С†РёС„СЂР°: ' + NumberStr + ', Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+    AddToLogFile(EngineLog, '[К-ЧИСЛО] К123 - введена цифра: ' + NumberStr + ', буфер: "' + InputBuffer + '"');
     Exit;
   end;
   
-  // РџСЂРёРЅРёРјР°РµРј РІРІРѕРґ С‚РѕР»СЊРєРѕ РІ СЃРѕСЃС‚РѕСЏРЅРёСЏС… 30, 10-19 Рё 31
+  // Принимаем ввод только в состояниях 30, 10-19 и 31
   if not ((currentState = 30) or ((currentState >= 10) and (currentState <= 19)) or (currentState = 31)) then
   begin
-    AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] РРіРЅРѕСЂРёСЂСѓРµРј - РЅРµРїРѕРґС…РѕРґСЏС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ: ' + IntToStr(currentState));
+    AddToLogFile(EngineLog, '[К-ЧИСЛО] Игнорируем - неподходящее состояние: ' + IntToStr(currentState));
     Exit;
   end;
   
-  // РћРїСЂРµРґРµР»СЏРµРј РєР°РєР°СЏ С†РёС„СЂР° РЅР°Р¶Р°С‚Р°
+  // Определяем какая цифра нажата
   case ButtonIndex of
-    1: NumberStr := '1';   // РљРЅРѕРїРєР° 1
-    2: NumberStr := '2';   // РљРЅРѕРїРєР° 2  
-    3: NumberStr := '3';   // РљРЅРѕРїРєР° 3
-    7: NumberStr := '4';   // РљРЅРѕРїРєР° 4
-    8: NumberStr := '5';   // РљРЅРѕРїРєР° 5
-    9: NumberStr := '6';   // РљРЅРѕРїРєР° 6
-    13: NumberStr := '7';  // РљРЅРѕРїРєР° 7
-    14: NumberStr := '8';  // РљРЅРѕРїРєР° 8
-    15: NumberStr := '9';  // РљРЅРѕРїРєР° 9
-    20: NumberStr := '0';  // РљРЅРѕРїРєР° 0
+    1: NumberStr := '1';   // Кнопка 1
+    2: NumberStr := '2';   // Кнопка 2  
+    3: NumberStr := '3';   // Кнопка 3
+    7: NumberStr := '4';   // Кнопка 4
+    8: NumberStr := '5';   // Кнопка 5
+    9: NumberStr := '6';   // Кнопка 6
+    13: NumberStr := '7';  // Кнопка 7
+    14: NumberStr := '8';  // Кнопка 8
+    15: NumberStr := '9';  // Кнопка 9
+    20: NumberStr := '0';  // Кнопка 0
     else
     begin
-      AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] РќРµРёР·РІРµСЃС‚РЅР°СЏ РєРЅРѕРїРєР°: ' + IntToStr(ButtonIndex));
+      AddToLogFile(EngineLog, '[К-ЧИСЛО] Неизвестная кнопка: ' + IntToStr(ButtonIndex));
       Exit;
     end;
   end;
   
-  // РћРіСЂР°РЅРёС‡РёРІР°РµРј РґР»РёРЅСѓ Р±СѓС„РµСЂР° РґРѕ 6 С†РёС„СЂ
+  // Ограничиваем длину буфера до 6 цифр
   if Length(InputBuffer) >= 6 then
   begin
-    AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] Р‘СѓС„РµСЂ РїРѕР»РЅС‹Р№ (6 СЃРёРјРІРѕР»РѕРІ), РёРіРЅРѕСЂРёСЂСѓРµРј РІРІРѕРґ');
+    AddToLogFile(EngineLog, '[К-ЧИСЛО] Буфер полный (6 символов), игнорируем ввод');
     Exit;
   end;
   
-  // Р”РѕР±Р°РІР»СЏРµРј С†РёС„СЂСѓ Рє Р±СѓС„РµСЂСѓ
+  // Добавляем цифру к буферу
   InputBuffer := InputBuffer + NumberStr;
-  AddToLogFile(EngineLog, '[Рљ-Р§РРЎР›Рћ] Р’РІРµРґРµРЅР° С†РёС„СЂР°: ' + NumberStr + ', Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+  AddToLogFile(EngineLog, '[К-ЧИСЛО] Введена цифра: ' + NumberStr + ', буфер: "' + InputBuffer + '"');
 end;
 
-// РћР±СЂР°Р±РѕС‚РєР° РєРЅРѕРїРєРё "Р’Р’РћР”" РґР»СЏ РєРѕРјР°РЅРґ Рљ
+// Обработка кнопки "ВВОД" для команд К
 procedure ProcessKEnter;
 var
   currentState: Byte;
@@ -582,110 +587,110 @@ var
 begin
   currentState := GetStateBLOCKRuntime;
   
-  // РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 30 (РѕР¶РёРґР°РЅРёРµ РєРѕРјР°РЅРґС‹ Рљ)
+  // Обработка состояния 30 (ожидание команды К)
   if currentState = 30 then
   begin
-    AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° РєРѕРјР°РЅРґС‹ Рљ, Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+    AddToLogFile(EngineLog, '[К-ВВОД] Обработка команды К, буфер: "' + InputBuffer + '"');
     
     if InputBuffer = '7' then
     begin
-      // РљРѕРјР°РЅРґР° Рљ7 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 10 (РќРћРњР•Р  РњРђРЁРРќРРЎРўРђ)
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ7 - РќРћРњР•Р  РњРђРЁРРќРРЎРўРђ');
+      // Команда К7 - переход в состояние 10 (НОМЕР МАШИНИСТА)
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К7 - НОМЕР МАШИНИСТА');
       WriteByteToMemory(Pointer(_dlgCommandBlock), 10);
       InputBuffer := '';
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 10');
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 10');
     end
     else if InputBuffer = '70' then
     begin
-      // РљРѕРјР°РЅРґР° Рљ70 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 70 + Р·Р°РїРёСЃСЊ РІ РїР°РјСЏС‚СЊ
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ70');
+      // Команда К70 - переход в состояние 70 + запись в память
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К70');
       WriteByteToMemory(Pointer(_dlgCommandBlock), 70);
       WriteByteToMemory(Pointer($0538D95A), 0);
       InputBuffer := '';
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 70, Р·Р°РїРёСЃР°РЅ 0 РІ 0x0538D95A');
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 70, записан 0 в 0x0538D95A');
     end
     else if InputBuffer = '799' then
     begin
-      // РќРћР’РђРЇ РљРћРњРђРќР”Рђ Рљ799 - РїРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 31
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РљРѕРјР°РЅРґР° Рљ799');
+      // НОВАЯ КОМАНДА К799 - переход в состояние 31
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Команда К799');
       WriteByteToMemory(Pointer($0074988C), 31);
-      WriteDWordToMemory(Pointer($0538D960), 1);  // Р·Р°РїРёСЃС‹РІР°РµРј 4 Р±Р°Р№С‚Р° СЃРѕ Р·РЅР°С‡РµРЅРёРµРј 1
+      WriteDWordToMemory(Pointer($0538D960), 1);  // записываем 4 байта со значением 1
       InputBuffer := '';
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 31, Р·Р°РїРёСЃР°РЅР° 1 РІ 0x0538D960');
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Переход в состояние 31, записана 1 в 0x0538D960');
     end
     else
     begin
-      // РќРµРёР·РІРµСЃС‚РЅР°СЏ РєРѕРјР°РЅРґР° - СЃР±СЂР°СЃС‹РІР°РµРј РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ— РќРµРёР·РІРµСЃС‚РЅР°СЏ РєРѕРјР°РЅРґР°: "' + InputBuffer + '", СЃР±СЂРѕСЃ');
+      // Неизвестная команда - сбрасываем в состояние 0
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Неизвестная команда: "' + InputBuffer + '", сброс');
       WriteByteToMemory(Pointer(_dlgCommandBlock), 0);
       InputBuffer := '';
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РЎР±СЂРѕСЃ РІ СЃРѕСЃС‚РѕСЏРЅРёРµ 0');
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Сброс в состояние 0');
     end;
     Exit;
   end;
   
-  // РќРћР’РђРЇ РћР‘Р РђР‘РћРўРљРђ СЃРѕСЃС‚РѕСЏРЅРёСЏ 31 (РѕР¶РёРґР°РЅРёРµ С‡РёСЃР»Р° РґР»СЏ Р·Р°РїРёСЃРё РІ 00749894)
+  // НОВАЯ ОБРАБОТКА состояния 31 (ожидание числа для записи в 00749894)
   if currentState = 31 then
   begin
-    AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 31 (Рљ799), Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+    AddToLogFile(EngineLog, '[К-ВВОД] Обработка состояния 31 (К799), буфер: "' + InputBuffer + '"');
     
     if InputBuffer <> '' then
     begin
       NumberValue := StrToIntDef(InputBuffer, 0);
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] Р—Р°РїРёСЃС‹РІР°РµРј С‡РёСЃР»Рѕ ' + IntToStr(NumberValue) + ' РІ 0x00749894');
+      AddToLogFile(EngineLog, '[К-ВВОД] Записываем число ' + IntToStr(NumberValue) + ' в 0x00749894');
       
-      // Р—Р°РїРёСЃС‹РІР°РµРј РІРІРµРґРµРЅРЅРѕРµ С‡РёСЃР»Рѕ РєР°Рє 4 Р±Р°Р№С‚Р° РІ Р°РґСЂРµСЃ 00749894
+      // Записываем введенное число как 4 байта в адрес 00749894
       WriteDWordToMemory(Pointer($00749894), NumberValue);
       
-      // РЎР±СЂР°СЃС‹РІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ Рё Р±СѓС„РµСЂ
+      // Сбрасываем состояние и буфер
       WriteByteToMemory(Pointer($0074988C), 0);
       InputBuffer := '';
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РЎРѕСЃС‚РѕСЏРЅРёРµ 31 Р·Р°РІРµСЂС€РµРЅРѕ, СЃР±СЂРѕСЃ РІ 0');
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Состояние 31 завершено, сброс в 0');
     end
     else
     begin
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ— Р‘СѓС„РµСЂ РїСѓСЃС‚РѕР№ РґР»СЏ СЃРѕСЃС‚РѕСЏРЅРёСЏ 31');
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Буфер пустой для состояния 31');
       WriteByteToMemory(Pointer($0074988C), 0);
       InputBuffer := '';
     end;
     Exit;
   end;
   
-  // РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёР№ 10-19 (С†РёРєР» СЃ РїРµСЂРµРєР»СЋС‡РµРЅРёРµРј)
+  // Обработка состояний 10-19 (цикл с переключением)
   if (currentState >= 10) and (currentState <= 19) then
   begin
-    AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] Р¦РёРєР» СЃРѕСЃС‚РѕСЏРЅРёР№, С‚РµРєСѓС‰РµРµ: ' + IntToStr(currentState));
+    AddToLogFile(EngineLog, '[К-ВВОД] Цикл состояний, текущее: ' + IntToStr(currentState));
     InputBuffer := '';
     
     if currentState = 19 then
     begin
-      // РџРѕСЃР»Рµ 19 РїРµСЂРµС…РѕРґРёРј Рє 0
+      // После 19 переходим к 0
       WriteByteToMemory(Pointer(_dlgCommandBlock), 0);
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ СЃ 19 РЅР° 0');
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Переход с 19 на 0');
     end
     else
     begin
-      // РЈРІРµР»РёС‡РёРІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ РЅР° 1
+      // Увеличиваем состояние на 1
       WriteByteToMemory(Pointer(_dlgCommandBlock), currentState + 1);
-      AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ РџРµСЂРµС…РѕРґ СЃ ' + IntToStr(currentState) + ' РЅР° ' + IntToStr(currentState + 1));
+      AddToLogFile(EngineLog, '[К-ВВОД] ? Переход с ' + IntToStr(currentState) + ' на ' + IntToStr(currentState + 1));
     end;
     Exit;
   end;
   
-  // РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 70
+  // Обработка состояния 70
   if currentState = 70 then
   begin
-    AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РћР±СЂР°Р±РѕС‚РєР° СЃРѕСЃС‚РѕСЏРЅРёСЏ 70, Р±СѓС„РµСЂ: "' + InputBuffer + '"');
+    AddToLogFile(EngineLog, '[К-ВВОД] Обработка состояния 70, буфер: "' + InputBuffer + '"');
     InputBuffer := '';
     WriteByteToMemory(Pointer($0538D95A), 0);
-    AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] вњ“ Р—Р°РїРёСЃР°РЅ 0 РІ 0x0538D95A РґР»СЏ СЃРѕСЃС‚РѕСЏРЅРёСЏ 70');
+    AddToLogFile(EngineLog, '[К-ВВОД] ? Записан 0 в 0x0538D95A для состояния 70');
     Exit;
   end;
   
-  AddToLogFile(EngineLog, '[Рљ-Р’Р’РћР”] РРіРЅРѕСЂРёСЂСѓРµРј - РЅРµРїРѕРґС…РѕРґСЏС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ: ' + IntToStr(currentState));
+  AddToLogFile(EngineLog, '[К-ВВОД] Игнорируем - неподходящее состояние: ' + IntToStr(currentState));
 end;
 
-// РћР±СЂР°Р±РѕС‚РєР° РЅР°Р¶Р°С‚РёСЏ РєРЅРѕРїРєРё Р’Рљ
+// Обработка нажатия кнопки ВК
 
 procedure ProcessBlockVKRuntime;
 var
@@ -703,40 +708,40 @@ end;
 
 procedure InitializeBlockButtonPositions;
 begin
-  // Р СЏРґ 1: Рџ 1 2 3 Рљ Рљ20 (Y = 9)
-  ButtonPositions[0].X := 29;   ButtonPositions[0].Y := 9;   // Рџ
+  // Ряд 1: П 1 2 3 К К20 (Y = 9)
+  ButtonPositions[0].X := 29;   ButtonPositions[0].Y := 9;   // П
   ButtonPositions[1].X := 62;   ButtonPositions[1].Y := 9;   // 1
   ButtonPositions[2].X := 95;   ButtonPositions[2].Y := 9;   // 2
   ButtonPositions[3].X := 128;  ButtonPositions[3].Y := 9;   // 3
-  ButtonPositions[4].X := 161;  ButtonPositions[4].Y := 9;   // Рљ
-  ButtonPositions[5].X := 194;  ButtonPositions[5].Y := 9;   // Рљ20
+  ButtonPositions[4].X := 161;  ButtonPositions[4].Y := 9;   // К
+  ButtonPositions[5].X := 194;  ButtonPositions[5].Y := 9;   // К20
   
-  // Р СЏРґ 2: Р’Рљ 4 5 6 P OC (Y = 44)
-  ButtonPositions[6].X := 29;   ButtonPositions[6].Y := 41;  // Р’Рљ
+  // Ряд 2: ВК 4 5 6 P OC (Y = 44)
+  ButtonPositions[6].X := 29;   ButtonPositions[6].Y := 41;  // ВК
   ButtonPositions[7].X := 62;   ButtonPositions[7].Y := 41;  // 4
   ButtonPositions[8].X := 95;   ButtonPositions[8].Y := 41;  // 5
   ButtonPositions[9].X := 128;  ButtonPositions[9].Y := 41;  // 6
   ButtonPositions[10].X := 161; ButtonPositions[10].Y := 41; // P
   ButtonPositions[11].X := 194; ButtonPositions[11].Y := 41; // OC
   
-  // Р СЏРґ 3: Р РњРџ 7 8 9 РћРўРњ РћРўРџР  (Y = 79)
-  ButtonPositions[12].X := 29;  ButtonPositions[12].Y := 75; // Р РњРџ
+  // Ряд 3: РМП 7 8 9 ОТМ ОТПР (Y = 79)
+  ButtonPositions[12].X := 29;  ButtonPositions[12].Y := 75; // РМП
   ButtonPositions[13].X := 62;  ButtonPositions[13].Y := 75; // 7
   ButtonPositions[14].X := 95;  ButtonPositions[14].Y := 75; // 8
   ButtonPositions[15].X := 128; ButtonPositions[15].Y := 75; // 9
-  ButtonPositions[16].X := 161; ButtonPositions[16].Y := 75; // РћРўРњ
-  ButtonPositions[17].X := 194; ButtonPositions[17].Y := 75; // РћРўРџР 
+  ButtonPositions[16].X := 161; ButtonPositions[16].Y := 75; // ОТМ
+  ButtonPositions[17].X := 194; ButtonPositions[17].Y := 75; // ОТПР
   
-  // Р СЏРґ 4: F РЎРўР  0 Р’Р’РћР” Рѕ РїРѕРґС‚СЏРі (Y = 105)
+  // Ряд 4: F СТР 0 ВВОД о подтяг (Y = 105)
   ButtonPositions[18].X := 29;  ButtonPositions[18].Y := 105; // F
-  ButtonPositions[19].X := 62;  ButtonPositions[19].Y := 105; // РЎРўР 
+  ButtonPositions[19].X := 62;  ButtonPositions[19].Y := 105; // СТР
   ButtonPositions[20].X := 95;  ButtonPositions[20].Y := 105; // 0
-  ButtonPositions[21].X := 128; ButtonPositions[21].Y := 105; // Р’Р’РћР”
-  ButtonPositions[22].X := 161; ButtonPositions[22].Y := 105; // Рѕ
-  ButtonPositions[23].X := 194; ButtonPositions[23].Y := 105; // РїРѕРґС‚СЏРі
+  ButtonPositions[21].X := 128; ButtonPositions[21].Y := 105; // ВВОД
+  ButtonPositions[22].X := 161; ButtonPositions[22].Y := 105; // о
+  ButtonPositions[23].X := 194; ButtonPositions[23].Y := 105; // подтяг
 end;
 
-// РћР±РЅРѕРІР»РµРЅРёРµ hover СЃРѕСЃС‚РѕСЏРЅРёР№ РєРЅРѕРїРѕРє
+// Обновление hover состояний кнопок
 
 procedure UpdateBlockButtonHoverStates(mouseX, mouseY: Integer; keyboardX, keyboardY: Integer);
 var
@@ -744,7 +749,7 @@ var
   buttonX, buttonY: Integer;
   relativeMouseX, relativeMouseY: Integer;
 begin
-  // РћР±РЅРѕРІР»СЏРµРј С‚Р°Р№РјРµСЂ Рљ123
+  // Обновляем таймер К123
   UpdateK123TimerRuntime;
   
   relativeMouseX := mouseX - keyboardX;
@@ -762,7 +767,7 @@ begin
   end;
 end;
 
-// РћС‚СЂРёСЃРѕРІРєР° РїСЂРѕР·СЂР°С‡РЅС‹С… РєРЅРѕРїРѕРє СЃ hover СЌС„С„РµРєС‚РѕРј
+// Отрисовка прозрачных кнопок с hover эффектом
 
 procedure DrawBlockTransparentButtons(keyboardX, keyboardY: Integer);
 var
@@ -841,7 +846,7 @@ var
   equalPos: Integer;
   paramName, paramValue: string;
 begin
-  // РћР±РЅРѕРІР»СЏРµРј С‚Р°Р№РјРµСЂ Рљ123 РїСЂРё РєР°Р¶РґРѕР№ РѕС‚СЂРёСЃРѕРІРєРµ
+  // Обновляем таймер К123 при каждой отрисовке
   UpdateK123TimerRuntime;
   
   if not BlockKeyboardInitialized then
@@ -882,7 +887,7 @@ begin
           CloseFile(settingsFile);
         end;
         
-        AddToLogFile(EngineLog, '[РРќРРў] РџР°СЂСЃРёРЅРі settings.ini: ScreenWidth=' + IntToStr(ScreenWidth) + ', ScreenHeight=' + IntToStr(ScreenHeight));
+        AddToLogFile(EngineLog, '[ИНИТ] Парсинг settings.ini: ScreenWidth=' + IntToStr(ScreenWidth) + ', ScreenHeight=' + IntToStr(ScreenHeight));
       end;
       
       texturePath := 'booster\blok_buttons.bmp';
@@ -893,30 +898,30 @@ begin
         if BlockKeyboardTexture > 0 then
         begin
           BlockKeyboardFileExists := True;
-          AddToLogFile(EngineLog, '[РРќРРў] вњ“ РўРµРєСЃС‚СѓСЂР° РєР»Р°РІРёР°С‚СѓСЂС‹ Р‘Р›РћРљ Р·Р°РіСЂСѓР¶РµРЅР°');
+          AddToLogFile(EngineLog, '[ИНИТ] ? Текстура клавиатуры БЛОК загружена');
         end
         else
         begin
           BlockKeyboardFileExists := False;
-          AddToLogFile(EngineLog, '[РРќРРў] вњ— РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё С‚РµРєСЃС‚СѓСЂС‹');
+          AddToLogFile(EngineLog, '[ИНИТ] ? Ошибка загрузки текстуры');
         end;
       end
       else
       begin
         BlockKeyboardFileExists := False;
-        AddToLogFile(EngineLog, '[РРќРРў] вњ— Р¤Р°Р№Р» С‚РµРєСЃС‚СѓСЂС‹ РЅРµ РЅР°Р№РґРµРЅ: ' + texturePath);
+        AddToLogFile(EngineLog, '[ИНИТ] ? Файл текстуры не найден: ' + texturePath);
       end;
       
-      // РџСЂРѕРІРµСЂСЏРµРј Р·РІСѓРєРѕРІРѕР№ С„Р°Р№Р»
+      // Проверяем звуковой файл
       if FileExists('booster\blok_pick.wav') then
       begin
         BlockKeyboardSoundID := 1;
-        AddToLogFile(EngineLog, '[РРќРРў] вњ“ Р—РІСѓРєРѕРІРѕР№ С„Р°Р№Р» РЅР°Р№РґРµРЅ: booster\blok_pick.wav');
+        AddToLogFile(EngineLog, '[ИНИТ] ? Звуковой файл найден: booster\blok_pick.wav');
       end
       else
       begin
         BlockKeyboardSoundID := -1;
-        AddToLogFile(EngineLog, '[РРќРРў] вњ— Р¤Р°Р№Р» Р·РІСѓРєР° РєР»Р°РІРёС€ РЅРµ РЅР°Р№РґРµРЅ: booster\blok_pick.wav');
+        AddToLogFile(EngineLog, '[ИНИТ] ? Файл звука клавиш не найден: booster\blok_pick.wav');
       end;
       
       BlockKeyboardInitialized := True;
@@ -924,13 +929,15 @@ begin
     except
       on E: Exception do
       begin
-        AddToLogFile(EngineLog, '[РРќРРў] вњ— РљР РРўРР§Р•РЎРљРђРЇ РћРЁРР‘РљРђ: ' + E.Message);
+        AddToLogFile(EngineLog, '[ИНИТ] ? КРИТИЧЕСКАЯ ОШИБКА: ' + E.Message);
         BlockKeyboardInitialized := True;
         BlockKeyboardFileExists := False;
       end;
     end;
   end;
   
+
+  if RA3NumberSelected then begin ScreenWidth:=InitResX;ScreenHeight:=InitResY end;
   if not BlockKeyboardFileExists then
     Exit;
     
@@ -987,7 +994,7 @@ begin
     
   except
     on E: Exception do
-      AddToLogFile(EngineLog, '[Р РРЎРћР’РђРќРР•] вњ— РћС€РёР±РєР°: ' + E.Message);
+      AddToLogFile(EngineLog, '[РИСОВАНИЕ] ? Ошибка: ' + E.Message);
   end;
 end;
 
@@ -998,7 +1005,7 @@ var
   maxScaleValue: Single;
   scaleStep: Single;
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ Р±Р°СЂРіСЂР°С„РѕРІ
+  // Переменные для барграфов
   barWidth: Single;
   barTop: Single;
   barBottom: Single;
@@ -1009,7 +1016,7 @@ var
     Result := CheckBLOKFilesExistRuntime(GetLocomotiveTypeFromMemory, LocNum);
   end;
   
-  // Р’РЅСѓС‚СЂРµРЅРЅСЏСЏ РїСЂРѕС†РµРґСѓСЂР° РёРЅРёС†РёР°Р»РёР·Р°С†РёРё РјРѕРґРµР»РµР№
+  // Внутренняя процедура инициализации моделей
   procedure InitBLOCKModels;
   var
     currentLocType: Integer;
@@ -1020,14 +1027,14 @@ var
     
     try
       currentLocType := GetLocomotiveTypeFromMemory;
-      locFolder := GetLocomotiveFolder(currentLocType);
+      if RA3NumberSelected then locFolder:='ra3' else locFolder := GetLocomotiveFolder(currentLocType);
       blockPath := 'data\' + locFolder + '\' + GetLocNum + '\blok\';
       
-      AddToLogFile(EngineLog, '=== РРќРР¦РРђР›РР—РђР¦РРЇ BLOCK ===');
-      AddToLogFile(EngineLog, 'РўРёРї Р»РѕРєРѕРјРѕС‚РёРІР°: ' + IntToStr(currentLocType));
-      AddToLogFile(EngineLog, 'РџР°РїРєР° Р»РѕРєРѕРјРѕС‚РёРІР°: ' + locFolder);
-      AddToLogFile(EngineLog, 'РќРѕРјРµСЂ: ' + GetLocNum);
-      AddToLogFile(EngineLog, 'РџСѓС‚СЊ BLOCK: ' + blockPath);
+      AddToLogFile(EngineLog, '=== ИНИЦИАЛИЗАЦИЯ BLOCK ===');
+      AddToLogFile(EngineLog, 'Тип локомотива: ' + IntToStr(currentLocType));
+      AddToLogFile(EngineLog, 'Папка локомотива: ' + locFolder);
+      AddToLogFile(EngineLog, 'Номер: ' + GetLocNum);
+      AddToLogFile(EngineLog, 'Путь BLOCK: ' + blockPath);
       
       blockModelPath := blockPath + 'BI-BLOK.dmd';
       blockDisplayModelPath := blockPath + 'BI-blok-displ.dmd';
@@ -1035,7 +1042,7 @@ var
       
       if not CheckBLOCKFiles then
       begin
-        AddToLogFile(EngineLog, 'BLOCK С„Р°Р№Р»С‹ РЅРµ РЅР°Р№РґРµРЅС‹, РёРЅРёС†РёР°Р»РёР·Р°С†РёСЏ РѕС‚РјРµРЅРµРЅР°');
+        AddToLogFile(EngineLog, 'BLOCK файлы не найдены, инициализация отменена');
         Exit;
       end;
 
@@ -1043,55 +1050,50 @@ var
 
       BLOCKModelID := LoadModel(blockModelPath, 0, False);
       if BLOCKModelID > 0 then
-        AddToLogFile(EngineLog, 'BLOCK РјРѕРґРµР»СЊ Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(BLOCKModelID))
+        AddToLogFile(EngineLog, 'BLOCK модель загружена, ID: ' + IntToStr(BLOCKModelID))
       else
       begin
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ BLOCK РјРѕРґРµР»СЊ: ' + blockModelPath);
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить BLOCK модель: ' + blockModelPath);
         Exit;
       end;
 
 
 
       BLOCKPSSModelID := LoadModel(blockPath + 'blok_displ_pss.dmd', 0, False);
-      if BLOCKModelID > 0 then
-        AddToLogFile(EngineLog, 'BLOCKPSSModelID РјРѕРґРµР»СЊ Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(BLOCKModelID))
-      else
-      begin
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ BLOCKPSSModelID РјРѕРґРµР»СЊ: ' + blockModelPath);
-        Exit;
-      end;
+      if BLOCKPSSModelID>0 then
+        AddToLogFile(EngineLog,'BLOCK PSS ID: '+IntToStr(BLOCKPSSModelID));
 
       BLOCKDisplayModelID := LoadModel(blockDisplayModelPath, 0, False);
       if BLOCKDisplayModelID > 0 then
-        AddToLogFile(EngineLog, 'BLOCK РјРѕРґРµР»СЊ РґРёСЃРїР»РµСЏ Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(BLOCKDisplayModelID))
+        AddToLogFile(EngineLog, 'BLOCK модель дисплея загружена, ID: ' + IntToStr(BLOCKDisplayModelID))
       else
       begin
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ BLOCK РјРѕРґРµР»СЊ РґРёСЃРїР»РµСЏ: ' + blockDisplayModelPath);
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить BLOCK модель дисплея: ' + blockDisplayModelPath);
         Exit;
       end;
       
       BLOCKTextureID := LoadTextureFromFile(blockTexturePath, 0, -1);
       if BLOCKTextureID > 0 then
-        AddToLogFile(EngineLog, 'BLOCK С‚РµРєСЃС‚СѓСЂР° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(BLOCKTextureID))
+        AddToLogFile(EngineLog, 'BLOCK текстура загружена, ID: ' + IntToStr(BLOCKTextureID))
       else
       begin
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ BLOCK С‚РµРєСЃС‚СѓСЂСѓ: ' + blockTexturePath);
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить BLOCK текстуру: ' + blockTexturePath);
         Exit;
       end;
       
       BLOCKInitialized := True;
-      AddToLogFile(EngineLog, 'BLOCK РёРЅРёС†РёР°Р»РёР·Р°С†РёСЏ Р·Р°РІРµСЂС€РµРЅР° СѓСЃРїРµС€РЅРѕ');
+      AddToLogFile(EngineLog, 'BLOCK инициализация завершена успешно');
       
     except
       on E: Exception do
       begin
-        AddToLogFile(EngineLog, 'РљР РРўРР§Р•РЎРљРђРЇ РћРЁРР‘РљРђ РёРЅРёС†РёР°Р»РёР·Р°С†РёРё BLOCK: ' + E.Message);
+        AddToLogFile(EngineLog, 'КРИТИЧЕСКАЯ ОШИБКА инициализации BLOCK: ' + E.Message);
         BLOCKInitialized := False;
       end;
     end;
   end;
 
-  // Р¤СѓРЅРєС†РёСЏ РїСЂРёРјРµРЅРµРЅРёСЏ NOP РїР°С‚С‡Р°
+  // Функция применения NOP патча
   function ApplyNOPPatch(patchAddress: Cardinal; size: Integer): Boolean;
   var
     OldProtect: DWORD;
@@ -1107,20 +1109,20 @@ var
           
         VirtualProtect(Pointer(patchAddress), size, OldProtect, OldProtect);
         Result := True;
-        AddToLogFile(EngineLog, 'NOP РїР°С‚С‡ РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+        AddToLogFile(EngineLog, 'NOP патч применен успешно');
       except
         on E: Exception do
         begin
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ РїСЂРёРјРµРЅРµРЅРёСЏ NOP РїР°С‚С‡Р°: ' + E.Message);
+          AddToLogFile(EngineLog, 'ОШИБКА применения NOP патча: ' + E.Message);
           Result := False;
         end;
       end;
     end
     else
-      AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РёР·РјРµРЅРёС‚СЊ Р·Р°С‰РёС‚Сѓ РїР°РјСЏС‚Рё РґР»СЏ NOP РїР°С‚С‡Р°');
+      AddToLogFile(EngineLog, 'ОШИБКА: Не удалось изменить защиту памяти для NOP патча');
   end;
 
-  // РџСЂРѕС†РµРґСѓСЂР° РїСЂРёРјРµРЅРµРЅРёСЏ РїР°С‚С‡Р°
+  // Процедура применения патча
   procedure ApplyBLOCKPatch;
   var
     currentLocType: Integer;
@@ -1140,80 +1142,80 @@ var
   VirtualProtect(Pointer($00484AF5 + 2), 1, OldProtect, OldProtect);
 
 //      case currentLocType of
-//        822: // Р§РЎ7
+//        822: // ЧС7
 //        begin
 //          patchAddress := $00677AB3;
-//          AddToLogFile(EngineLog, '=== РџР РРњР•РќР•РќРР• BLOCK РџРђРўР§Рђ ===');
-//          AddToLogFile(EngineLog, 'РўРёРї Р»РѕРєРѕРјРѕС‚РёРІР°: Р§РЎ7 (822)');
-//          AddToLogFile(EngineLog, 'РђРґСЂРµСЃ РїР°С‚С‡Р°: $' + IntToHex(patchAddress, 8));
+//          AddToLogFile(EngineLog, '=== ПРИМЕНЕНИЕ BLOCK ПАТЧА ===');
+//          AddToLogFile(EngineLog, 'Тип локомотива: ЧС7 (822)');
+//          AddToLogFile(EngineLog, 'Адрес патча: $' + IntToHex(patchAddress, 8));
 //          
 //          if ApplyNOPPatch(patchAddress, 5) then
 //          begin
 //            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РґР»СЏ Р§РЎ7 РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+//            AddToLogFile(EngineLog, 'BLOCK патч для ЧС7 применен успешно');
 //          end
 //          else
-//            AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ РїСЂРёРјРµРЅРµРЅРёСЏ BLOCK РїР°С‚С‡Р° РґР»СЏ Р§РЎ7');
+//            AddToLogFile(EngineLog, 'ОШИБКА применения BLOCK патча для ЧС7');
 //        end;
-//        812: // Р§РЎ8
+//        812: // ЧС8
 //        begin
 //          if ApplyNOPPatch($4D835F, 5) then
 //          begin
 //            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РґР»СЏ Р§РЎ8 РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+//            AddToLogFile(EngineLog, 'BLOCK патч для ЧС8 применен успешно');
 //          end;
 //        end;
-//        3154: // Р­Р”4Рњ
+//        3154: // ЭД4М
 //        begin
 //          if ApplyNOPPatch($6297EF, 5) then
 //          begin
 //            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РґР»СЏ Р­Р”4Рњ РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
 //          end;
 //        end;
-//        621: // Р§РЎ4Рў
+//        621: // ЧС4Т
 //        begin
 //          if ApplyNOPPatch($5DF68A, 5) then
 //          begin
 //            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РґР»СЏ Р­Р”4Рњ РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
 //          end;
 //        end;
 //        880:
-//        begin // Р’Р›80Рў
+//        begin // ВЛ80Т
 //          if ApplyNOPPatch($58E8D2, 5) then
 //          begin
 //            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РґР»СЏ Р­Р”4Рњ РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
 //          end;
 //        end;
-//        2070: // РўР­Рџ70
+//        2070: // ТЭП70
 //        begin
 //          if ApplyNOPPatch($681B04, 5) then
 //          begin
 //            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РґР»СЏ Р­Р”4Рњ РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
 //          end;
 //        end;
-//        885: // Р’Р›85
+//        885: // ВЛ85
 //        begin
 //          if ApplyNOPPatch($6C41FE, 5) then
 //          begin
 //            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РґР»СЏ Р­Р”4Рњ РїСЂРёРјРµРЅРµРЅ СѓСЃРїРµС€РЅРѕ');
+//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
 //          end;
 //        end;
 //        else
-//          AddToLogFile(EngineLog, 'BLOCK РїР°С‚С‡ РЅРµ РїРѕРґРґРµСЂР¶РёРІР°РµС‚СЃСЏ РґР»СЏ С‚РёРїР° Р»РѕРєРѕРјРѕС‚РёРІР°: ' + IntToStr(currentLocType));
+//          AddToLogFile(EngineLog, 'BLOCK патч не поддерживается для типа локомотива: ' + IntToStr(currentLocType));
 //      end;
       
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё РїСЂРёРјРµРЅРµРЅРёРё BLOCK РїР°С‚С‡Р°: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при применении BLOCK патча: ' + E.Message);
     end;
   end;
 
-  // РџСЂРѕС†РµРґСѓСЂР° РѕС‚СЂРёСЃРѕРІРєРё С‚РµРєСЃС‚Р°
+  // Процедура отрисовки текста
   procedure DrawTextSimple(posX, posY, posZ: Single; scale: Single; text: string);
   begin
     BeginObj3D;
@@ -1228,7 +1230,7 @@ var
     EndObj3D;
   end;
 
-  // РџСЂРѕС†РµРґСѓСЂР° РѕС‚СЂРёСЃРѕРІРєРё С€РєР°Р»С‹ РґР°РІР»РµРЅРёСЏ СЃ РїСЂР°РІРёР»СЊРЅС‹РјРё РєРѕРѕСЂРґРёРЅР°С‚Р°РјРё
+  // Процедура отрисовки шкалы давления с правильными координатами
   procedure DrawPressureScale(barX: Single);
   var
     i: Integer;
@@ -1240,22 +1242,22 @@ var
     
     for i := 0 to 5 do
     begin
-      // РСЃРїРѕР»СЊР·СѓРµРј С‚РѕС‡РЅС‹Рµ РєРѕРѕСЂРґРёРЅР°С‚С‹ РёР· РѕСЂРёРіРёРЅР°Р»Р° РґР»СЏ РєР°Р¶РґРѕРіРѕ Р±Р°СЂРіСЂР°С„Р°
-      if barX = 0.0676 then // РўР¦
+      // Используем точные координаты из оригинала для каждого барграфа
+      if barX = 0.0676 then // ТЦ
       begin
         if val = maxScaleValue then
           posX := 0.055
         else
           posX := 0.057;
       end
-      else if barX = 0.0896 then // РўРњ
+      else if barX = 0.0896 then // ТМ
       begin
         if val = maxScaleValue then
           posX := 0.077
         else
           posX := 0.079;
       end
-      else if barX = 0.111 then // РЈР 
+      else if barX = 0.111 then // УР
       begin
         if val = maxScaleValue then
           posX := 0.099
@@ -1264,7 +1266,7 @@ var
       end
       else
       begin
-        // Р РµР·РµСЂРІРЅС‹Р№ РІР°СЂРёР°РЅС‚ РґР»СЏ РґСЂСѓРіРёС… РєРѕРѕСЂРґРёРЅР°С‚
+        // Резервный вариант для других координат
         if val = maxScaleValue then
           posX := barX - 0.0126
         else
@@ -1278,7 +1280,7 @@ var
     end;
   end;
 
-  // РџСЂРѕС†РµРґСѓСЂР° РѕС‚СЂРёСЃРѕРІРєРё Р±Р°СЂРіСЂР°С„Р°
+  // Процедура отрисовки барграфа
   procedure DrawPressureBarGraph(barX: Single; barValue: Single);
   var
     barCurrentHeight: Single;
@@ -1309,7 +1311,7 @@ var
     end;
   end;
 
-  // РџСЂРѕС†РµРґСѓСЂР° РѕС‚СЂРёСЃРѕРІРєРё РїРѕРґРїРёСЃРµР№ Р±Р°СЂРіСЂР°С„Р°
+  // Процедура отрисовки подписей барграфа
   procedure DrawPressureLabels(barX: Single; barLabel: string; barValue: Single);
   begin
     DrawTextSimple(barX - 0.008, 0, barBottom - 0.007, 0.005, barLabel);
@@ -1319,10 +1321,10 @@ var
     else
       DrawTextSimple(barX - 0.009, 0, barBottom - 0.0135, 0.005, FormatFloat('0.00', barValue));
 
-    DrawTextSimple(barX - 0.009, 0, barBottom - 0.02, 0.005, 'РљР“РЎ');
+    DrawTextSimple(barX - 0.009, 0, barBottom - 0.02, 0.005, 'КГС');
   end;
 
-  // РџРѕР»РЅР°СЏ РїСЂРѕС†РµРґСѓСЂР° РґР»СЏ РѕРґРЅРѕРіРѕ Р±Р°СЂРіСЂР°С„Р°
+  // Полная процедура для одного барграфа
   procedure DrawCompletePressureBar(barX: Single; barLabel: string; barValue: Single);
   begin
     DrawPressureScale(barX);
@@ -1330,33 +1332,38 @@ var
     DrawPressureLabels(barX, barLabel, barValue);
   end;
 
-  // РџСЂРѕС†РµРґСѓСЂР° РѕС‚СЂРёСЃРѕРІРєРё РІСЃРµС… РёРЅС„РѕСЂРјР°С†РёРѕРЅРЅС‹С… РїРѕР»РµР№
+  // Процедура отрисовки всех информационных полей
   procedure DrawAllInfoFields;
   var
     inputText: string;
     currentTrackNumber: Integer;
     patchValue: Byte;
   begin
-    // РћСЃРЅРѕРІРЅР°СЏ РёРЅС„РѕСЂРјР°С†РёСЏ
+    // Основная информация
     DrawTextSimple(-0.11, 0, 0.247, 0.007, GetCoordinatesFormatted);
     DrawTextSimple(-0.07, 0, 0.247, 0.007, Copy(GetCurrentStation, 1, 8));
     DrawTextSimple(-0.022, 0, 0.247, 0.007, GetCurrentTime);
     DrawTextSimple(0.01, 0, 0.247, 0.007, GetRezim);
     if GetTrackNumberInt > 0 then
-      DrawTextSimple(-0.11, 0, 0.233, 0.007, 'Р­Рљ')
+      DrawTextSimple(-0.11, 0, 0.233, 0.007, 'ЭК')
     else
       DrawTextSimple(-0.11, 0, 0.233, 0.007, GetChannel);
     if GetTrackNumberInt > 0 then
       DrawTextSimple(-0.095, 0, 0.233, 0.007, GetTrackWithDirection)
     else
       DrawTextSimple(-0.095, 0, 0.233, 0.007, '0');
-    DrawTextSimple(-0.105, 0, 0.216, 0.007, GetAcceleration);
-    DrawTextSimple(-0.105, 0, 0.199, 0.007, GetDistance);
-    DrawTextSimple(-0.105, 0, 0.182, 0.007, '0.67');
+    if not RA3NumberSelected or not HasRA3BlockText(ksAccel) then
+      DrawTextSimple(-0.105, 0, 0.216, 0.007, GetAcceleration);
+    if not RA3NumberSelected or not HasRA3BlockText(ksDistance) then
+      DrawTextSimple(-0.105, 0, 0.199, 0.007, GetDistance);
+    if not RA3NumberSelected or not HasRA3BlockText(ksBrakeFactor) then
+      DrawTextSimple(-0.105, 0, 0.182, 0.007, '0.67');
+    if RA3NumberSelected and (RA3ENLabel<>'') then
+      DrawTextSimple(-0.065,0,0.233,0.007,RA3ENLabel);
     DrawTextSimple(-0.110, 0, 0.092, 0.0055, GetTargetType);
     if GetTrackNumberInt > 0 then
     begin
-      DrawTextSimple(0.035, 0, 0.092, 0.006, GetDistance + ' Рј');
+      DrawTextSimple(0.035, 0, 0.092, 0.006, GetDistance + ' м');
       DrawTextSimple(0.002, 0, 0.092, 0.006, GetSvetoforValue);
     end;
 
@@ -1366,7 +1373,7 @@ var
 begin
   currentTrackNumber := GetTrackNumberInt;
   
-  // РЎС‚Р°С‚РёС‡РµСЃРєР°СЏ РїРµСЂРµРјРµРЅРЅР°СЏ РґР»СЏ РѕС‚СЃР»РµР¶РёРІР°РЅРёСЏ РїРѕСЃР»РµРґРЅРµРіРѕ Р·РЅР°С‡РµРЅРёСЏ
+  // Статическая переменная для отслеживания последнего значения
   if currentTrackNumber <> LastTrackDirection then
   begin
     if currentTrackNumber > 0 then
@@ -1380,7 +1387,9 @@ begin
 end;
 
 try
-  if PByte($0074AC58)^ = 0 then
+  if (BLOCKPSSModelID>0) and
+    ((RA3NumberSelected and (Network.VigilancePending or Network.OverspeedWarn or Network.EPKLatched))
+      or (not RA3NumberSelected and (PByte($0074AC58)^ = 0))) then
   begin
     BeginObj3D;
     glDisable(GL_LIGHTING);
@@ -1392,30 +1401,30 @@ try
     EndObj3D;
   end;
 except
-  // РµСЃР»Рё Р±СѓРґРµС‚ РѕС€РёР±РєР° РґРѕСЃС‚СѓРїР° Рє РїР°РјСЏС‚Рё вЂ” РёРіРЅРѕСЂРёСЂСѓРµРј
+  // если будет ошибка доступа к памяти — игнорируем
 end;
 
-    // РџРѕР»Рµ РІРІРѕРґР°
+    // Поле ввода
     case GetStateBLOCKRuntime of
-      10: inputText := 'РќРћРњР•Р  РњРђРЁРРќРРЎРўРђ ' + InputBuffer + '_';
-      11: inputText := 'РќРћРњР•Р  РџРћР•Р—Р”Рђ ' + InputBuffer + '_';
-      12: inputText := 'Р”Р›РРќРђ Р’ РћРЎРЇРҐ ' + InputBuffer + '_';
-      13: inputText := 'Р”Р›РРќРђ Р’ Р’РђР“РћРќРђРҐ ' + InputBuffer + '_';
-      14: inputText := 'РњРђРЎРЎРђ РџРћР•Р—Р”Рђ (Рў) ' + InputBuffer + '_';
-      15: inputText := 'РЎРњР•Р©Р•РќРР• Р§РђРЎРћР’ ' + InputBuffer + '_';
-      16: inputText := 'Р—РђРњР•Р”Р›Р•РќРР• РџРў ' + InputBuffer + '_';
-      17: inputText := 'Р—РђРњР•Р”Р›Р•РќРР• Р­РџРў ' + InputBuffer + '_';
-      18: inputText := 'РќРђР›РР§.РџРћРњ.РњРђРЁ. ' + InputBuffer + '_';
-      20: inputText := 'РќРћРњР•Р  РџРЈРўР ' + InputBuffer + '_';
-      21: inputText := 'РџР РР—РќРђРљ РџР РђР’. ' + InputBuffer + '_';
-      30: inputText := 'Р’Р’Р•Р”РРўР• РљРћРњРђРќР”РЈ ' + InputBuffer + '_';
-      31: inputText := 'РЎРљРћР РћРЎРўР¬ РќРђ Р‘Р•Р›Р«Р™ ' + InputBuffer + '_';
-      52: inputText := 'РўРђР‘Р›РР¦Рђ РђР›РЎ-Р•Рќ  ' + InputBuffer + '_';
-      71: inputText := '123456789РђР’';
+      10: inputText := 'НОМЕР МАШИНИСТА ' + InputBuffer + '_';
+      11: inputText := 'НОМЕР ПОЕЗДА ' + InputBuffer + '_';
+      12: inputText := 'ДЛИНА В ОСЯХ ' + InputBuffer + '_';
+      13: inputText := 'ДЛИНА В ВАГОНАХ ' + InputBuffer + '_';
+      14: inputText := 'МАССА ПОЕЗДА (Т) ' + InputBuffer + '_';
+      15: inputText := 'СМЕЩЕНИЕ ЧАСОВ ' + InputBuffer + '_';
+      16: inputText := 'ЗАМЕДЛЕНИЕ ПТ ' + InputBuffer + '_';
+      17: inputText := 'ЗАМЕДЛЕНИЕ ЭПТ ' + InputBuffer + '_';
+      18: inputText := 'НАЛИЧ.ПОМ.МАШ. ' + InputBuffer + '_';
+      20: inputText := 'НОМЕР ПУТИ ' + InputBuffer + '_';
+      21: inputText := 'ПРИЗНАК ПРАВ. ' + InputBuffer + '_';
+      30: inputText := 'ВВЕДИТЕ КОМАНДУ ' + InputBuffer + '_';
+      31: inputText := 'СКОРОСТЬ НА БЕЛЫЙ ' + InputBuffer + '_';
+      52: inputText := 'ТАБЛИЦА АЛС-ЕН  ' + InputBuffer + '_';
+      71: inputText := '123456789АВ';
       else
       begin
         if GetTrackNumberInt = 0 then
-          inputText := 'Р Р•Р–РРњ Р‘Р•Р— Р­Рљ'
+          inputText := 'РЕЖИМ БЕЗ ЭК'
         else
           inputText := '';
       end;
@@ -1426,22 +1435,22 @@ end;
   end;
 
 begin
-  // РџСЂРёРјРµРЅСЏРµРј РїР°С‚С‡ РїСЂРё РїРµСЂРІРѕРј РІС‹Р·РѕРІРµ
-  if not BLOCKInitialized then
+  // Применяем патч при первом вызове
+  if not BLOCKInitialized and not RA3NumberSelected then
     ApplyBLOCKPatch;
 
-  // РРЅРёС†РёР°Р»РёР·РёСЂСѓРµРј РјРѕРґРµР»Рё
+  // Инициализируем модели
   if not BLOCKInitialized then
   begin
     InitBLOCKModels;
     if not BLOCKInitialized then
     begin
-      AddToLogFile(EngineLog, 'BLOCK РЅРµ РёРЅРёС†РёР°Р»РёР·РёСЂРѕРІР°РЅ, РѕС‚СЂРёСЃРѕРІРєР° РѕС‚РјРµРЅРµРЅР°');
+      AddToLogFile(EngineLog, 'BLOCK не инициализирован, отрисовка отменена');
       Exit;
     end;
   end;
 
-  // РќР°СЃС‚СЂРѕР№РєР° РїР°СЂР°РјРµС‚СЂРѕРІ РІ Р·Р°РІРёСЃРёРјРѕСЃС‚Рё РѕС‚ СЂРµР¶РёРјР° РґР°РІР»РµРЅРёСЏ
+  // Настройка параметров в зависимости от режима давления
   pressureMode := PByte($0538D95F)^;
   if pressureMode = 1 then
   begin
@@ -1456,13 +1465,13 @@ begin
     scaleStep := 2.0;
   end;
 
-  // РљРѕРЅСЃС‚Р°РЅС‚С‹ РґР»СЏ Р±Р°СЂРіСЂР°С„РѕРІ
+  // Константы для барграфов
   barWidth := 0.003;
   barTop := 0.191;
   barBottom := 0.101;
   scaleStepZ := 0.018;
 
-  // РћСЃРЅРѕРІРЅР°СЏ РѕС‚СЂРёСЃРѕРІРєР°
+  // Основная отрисовка
   try
     BeginObj3D();
     //Position3D(AngZ, z, y);
@@ -1480,36 +1489,42 @@ begin
 
 
 
-    // РћС‚СЂРёСЃРѕРІС‹РІР°РµРј РјРѕРґРµР»Рё
+    // Отрисовываем модели
     DrawModel(BLOCKModelID, 0, True);
     
     glDisable(GL_LIGHTING);
     DrawModel(BLOCKDisplayModelID, 0, True);
     glEnable(GL_LIGHTING);
 
-    // РћС‚СЂРёСЃРѕРІС‹РІР°РµРј РІСЃРµ РёРЅС„РѕСЂРјР°С†РёРѕРЅРЅС‹Рµ РїРѕР»СЏ
+    // Отрисовываем все информационные поля
     DrawAllInfoFields;
     
-    // РћС‚СЂРёСЃРѕРІС‹РІР°РµРј Р±Р°СЂРіСЂР°С„С‹ РґР°РІР»РµРЅРёСЏ
-    DrawCompletePressureBar(0.0676, 'РўР¦', GetPressureTCf * scaleFactor);
-    DrawCompletePressureBar(0.0896, 'РўРњ', GetPressureTMf * scaleFactor);
-    DrawCompletePressureBar(0.111, 'РЈР ', GetPressureURf * scaleFactor);
+    // Отрисовываем барграфы давления
+    if RA3NumberSelected then begin
+    DrawCompletePressureBar(0.0676, 'ТЦ', CylinderMax * scaleFactor);
+    DrawCompletePressureBar(0.0896, 'ТМ', Air.Pipe * scaleFactor);
+    DrawCompletePressureBar(0.111, 'УР', Air.Equalizer * scaleFactor);
+    end else begin
+    DrawCompletePressureBar(0.0676, 'ТЦ', GetPressureTCf * scaleFactor);
+    DrawCompletePressureBar(0.0896, 'ТМ', GetPressureTMf * scaleFactor);
+    DrawCompletePressureBar(0.111, 'УР', GetPressureURf * scaleFactor);
+    end;
     
-    // Р”РѕРїРѕР»РЅРёС‚РµР»СЊРЅС‹Рµ СЌР»РµРјРµРЅС‚С‹
+    // Дополнительные элементы
     DrawSpeedometer3D;
-    DrawBlockKeyboard;
+    if not RA3NumberSelected then DrawBlockKeyboard;
 
     EndObj3D();
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РѕС‚СЂРёСЃРѕРІРєРё BLOCK: ' + E.Message);
+      AddToLogFile(EngineLog, 'Ошибка отрисовки BLOCK: ' + E.Message);
   end;
 
-  // РљР°СЃС‚РѕРјРЅС‹Рµ 3D-С‚РµРєСЃС‚С‹ + РіРёР·РјРѕ. РћРґРёРЅ СЂР°Р· Р·Р° РєР°РґСЂ (РІРЅСѓС‚СЂРµРЅРЅРёР№ РґРµРґСѓРїР»РµРєСЃ).
+  // Кастомные 3D-тексты + гизмо. Один раз за кадр (внутренний дедуплекс).
   RenderCustomTextsAndGizmoForFrame;
 end;
 
-// Р”РѕРїРѕР»РЅРёС‚РµР»СЊРЅР°СЏ С„СѓРЅРєС†РёСЏ РґР»СЏ РїСЂРёРЅСѓРґРёС‚РµР»СЊРЅРѕР№ РїРµСЂРµРёРЅРёС†РёР°Р»РёР·Р°С†РёРё (РѕРїС†РёРѕРЅР°Р»СЊРЅРѕ)
+// Дополнительная функция для принудительной переинициализации (опционально)
 
 procedure ReinitializeBLOCKRuntime;
 begin
@@ -1517,7 +1532,7 @@ begin
   BLOCKPatchApplied := False;
   BLOCKModelID := 0;
   BLOCKTextureID := 0;
-  AddToLogFile(EngineLog, 'BLOCK СЃРёСЃС‚РµРјР° СЃР±СЂРѕС€РµРЅР° РґР»СЏ РїРµСЂРµРёРЅРёС†РёР°Р»РёР·Р°С†РёРё');
+  AddToLogFile(EngineLog, 'BLOCK система сброшена для переинициализации');
 end;
 
 procedure UpdateRMPBlink;
@@ -1526,123 +1541,123 @@ var
   currentRMPState: Byte;
 begin
   try
-    // Р§РёС‚Р°РµРј С‚РµРєСѓС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ РёР· РїР°РјСЏС‚Рё
+    // Читаем текущее состояние из памяти
     currentRMPState := PByte(_dlgMode)^;
     
     if currentRMPState = 2 then
     begin
       currentTime := GetTickCount;
       
-      // РРЅРёС†РёР°Р»РёР·РёСЂСѓРµРј С‚Р°Р№РјРµСЂ РїСЂРё РїРµСЂРІРѕРј РІС…РѕРґРµ РІ СЂРµР¶РёРј 2
+      // Инициализируем таймер при первом входе в режим 2
       if BlinkTimer = 0 then
       begin
         BlinkTimer := currentTime;
         BlinkVisible := True;
       end;
       
-      // РџСЂРѕРІРµСЂСЏРµРј РїСЂРѕС€Р»Рѕ Р»Рё 500 РјСЃ
+      // Проверяем прошло ли 500 мс
       if (currentTime - BlinkTimer) >= 500 then
       begin
-        BlinkVisible := not BlinkVisible; // РџРµСЂРµРєР»СЋС‡Р°РµРј РІРёРґРёРјРѕСЃС‚СЊ
-        BlinkTimer := currentTime; // РЎР±СЂР°СЃС‹РІР°РµРј С‚Р°Р№РјРµСЂ
-        // logging removed вЂ” called every 500ms
+        BlinkVisible := not BlinkVisible; // Переключаем видимость
+        BlinkTimer := currentTime; // Сбрасываем таймер
+        // logging removed — called every 500ms
       end;
     end
     else
     begin
-      // Р•СЃР»Рё РЅРµ РІ СЂРµР¶РёРјРµ 2, СЃР±СЂР°СЃС‹РІР°РµРј С‚Р°Р№РјРµСЂ Рё РґРµР»Р°РµРј РІРёРґРёРјС‹Рј
+      // Если не в режиме 2, сбрасываем таймер и делаем видимым
       BlinkTimer := 0;
       BlinkVisible := True;
     end;
   except
-    // Р’ СЃР»СѓС‡Р°Рµ РѕС€РёР±РєРё СЃР±СЂР°СЃС‹РІР°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ
+    // В случае ошибки сбрасываем состояние
     BlinkTimer := 0;
     BlinkVisible := True;
   end;
 end;
 
-// РћР‘РќРћР’Р›Р•РќРќРђРЇ С„СѓРЅРєС†РёСЏ GetRezim СЃ РїРѕРґРґРµСЂР¶РєРѕР№ РјРёРіР°РЅРёСЏ
+// ОБНОВЛЕННАЯ функция GetRezim с поддержкой мигания
 function GetRezim: string;
 var
   b: Byte;
 begin
   try
-    // РћР±РЅРѕРІР»СЏРµРј СЃРѕСЃС‚РѕСЏРЅРёРµ РјРёРіР°РЅРёСЏ
+    // Обновляем состояние мигания
     UpdateRMPBlink;
     
-    // Р§РёС‚Р°РµРј Р±Р°Р№С‚ РїРѕ Р°РґСЂРµСЃСѓ BaseAddress + $349888
+    // Читаем байт по адресу BaseAddress + $349888
     b := PByte(_dlgMode)^;
     case b of
-      0: Result := 'Рџ';
-      1: Result := 'Рњ';
+      0: Result := 'П';
+      1: Result := 'М';
       2: begin
-           // РџСЂРё СЃРѕСЃС‚РѕСЏРЅРёРё 2 РјРёРіР°РµРј
+           // При состоянии 2 мигаем
            if BlinkVisible then
-             Result := 'Рџ'
+             Result := 'П'
            else
-             Result := '';  // РџСѓСЃС‚Р°СЏ СЃС‚СЂРѕРєР° РєРѕРіРґР° РЅРµ РІРёРґРёРј
+             Result := '';  // Пустая строка когда не видим
          end;
     else
-      Result := 'Рџ';
+      Result := 'П';
     end;
   except
-    // Р’ СЃР»СѓС‡Р°Рµ РѕС€РёР±РєРё РІРѕР·РІСЂР°С‰Р°РµРј Р·РЅР°С‡РµРЅРёРµ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ 'Рџ'
-    Result := 'Рџ';
+    // В случае ошибки возвращаем значение по умолчанию 'П'
+    Result := 'П';
   end;
 end;
 
 function ShouldShowRMPText: Boolean;
 begin
-  UpdateRMPBlink; // РћР±РЅРѕРІР»СЏРµРј СЃРѕСЃС‚РѕСЏРЅРёРµ РјРёРіР°РЅРёСЏ
+  UpdateRMPBlink; // Обновляем состояние мигания
   
   case RMPState of
-    0: Result := False;        // РќРµ РїРѕРєР°Р·С‹РІР°РµРј РїСЂРё СЃРѕСЃС‚РѕСЏРЅРёРё 0
-    1: Result := True;         // Р’СЃРµРіРґР° РїРѕРєР°Р·С‹РІР°РµРј РїСЂРё СЃРѕСЃС‚РѕСЏРЅРёРё 1
-    2: Result := BlinkVisible; // РњРёРіР°РµРј РїСЂРё СЃРѕСЃС‚РѕСЏРЅРёРё 2
+    0: Result := False;        // Не показываем при состоянии 0
+    1: Result := True;         // Всегда показываем при состоянии 1
+    2: Result := BlinkVisible; // Мигаем при состоянии 2
     else Result := False;
   end;
 end;
 
-// РћР±СЂР°Р±РѕС‚РєР° РЅР°Р¶Р°С‚РёСЏ РєРЅРѕРїРєРё Р РњРџ
+// Обработка нажатия кнопки РМП
 procedure ProcessButtonRMP;
 var
   currentSpeed: Single;
 begin
-  AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Р РњРџ] РћР±СЂР°Р±РѕС‚РєР° РЅР°Р¶Р°С‚РёСЏ РєРЅРѕРїРєРё Р РњРџ');
+  AddToLogFile(EngineLog, '[КНОПКА РМП] Обработка нажатия кнопки РМП');
   
   try
-    // РџСЂРѕРІРµСЂСЏРµРј С‚РµРєСѓС‰СѓСЋ СЃРєРѕСЂРѕСЃС‚СЊ
+    // Проверяем текущую скорость
     currentSpeed := GetSpeedValue;
-    AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Р РњРџ] РўРµРєСѓС‰Р°СЏ СЃРєРѕСЂРѕСЃС‚СЊ: ' + FormatFloat('0.00', currentSpeed));
+    AddToLogFile(EngineLog, '[КНОПКА РМП] Текущая скорость: ' + FormatFloat('0.00', currentSpeed));
     
-    // РџСЂРѕРІРµСЂСЏРµРј СѓСЃР»РѕРІРёРµ: СЃРєРѕСЂРѕСЃС‚СЊ РґРѕР»Р¶РЅР° Р±С‹С‚СЊ СЂР°РІРЅР° 0
+    // Проверяем условие: скорость должна быть равна 0
     if currentSpeed <> 0.0 then
     begin
-      AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Р РњРџ] вњ— Р РњРџ РЅРµРґРѕСЃС‚СѓРїРЅР° РїСЂРё РґРІРёР¶РµРЅРёРё (СЃРєРѕСЂРѕСЃС‚СЊ: ' + FormatFloat('0.00', currentSpeed) + ')');
+      AddToLogFile(EngineLog, '[КНОПКА РМП] ? РМП недоступна при движении (скорость: ' + FormatFloat('0.00', currentSpeed) + ')');
       Exit;
     end;
     
-    // Р¦РёРєР»РёС‡РµСЃРєРѕРµ РїРµСЂРµРєР»СЋС‡РµРЅРёРµ: 0 -> 1 -> 2 -> 0
+    // Циклическое переключение: 0 -> 1 -> 2 -> 0
     case RMPState of
       0: RMPState := 1;
       1: RMPState := 2;
       2: RMPState := 0;
-      else RMPState := 1; // РќР° РІСЃСЏРєРёР№ СЃР»СѓС‡Р°Р№ СЃР±СЂРѕСЃ РІ 1
+      else RMPState := 1; // На всякий случай сброс в 1
     end;
     
-    AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Р РњРџ] РџРµСЂРµРєР»СЋС‡РµРЅРёРµ РЅР° СЃРѕСЃС‚РѕСЏРЅРёРµ: ' + IntToStr(RMPState));
+    AddToLogFile(EngineLog, '[КНОПКА РМП] Переключение на состояние: ' + IntToStr(RMPState));
     
-    // Р—Р°РїРёСЃС‹РІР°РµРј РЅРѕРІРѕРµ Р·РЅР°С‡РµРЅРёРµ РІ РїР°РјСЏС‚СЊ
+    // Записываем новое значение в память
     WriteByteToMemory(Pointer($00749888), RMPState);
-    AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Р РњРџ] вњ“ Р—Р°РїРёСЃР°РЅРѕ Р·РЅР°С‡РµРЅРёРµ ' + IntToStr(RMPState) + ' РїРѕ Р°РґСЂРµСЃСѓ 0x00749888');
+    AddToLogFile(EngineLog, '[КНОПКА РМП] ? Записано значение ' + IntToStr(RMPState) + ' по адресу 0x00749888');
     
   except
     on E: Exception do
-      AddToLogFile(EngineLog, '[РљРќРћРџРљРђ Р РњРџ] вњ— РћРЁРР‘РљРђ: ' + E.Message);
+      AddToLogFile(EngineLog, '[КНОПКА РМП] ? ОШИБКА: ' + E.Message);
   end;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РґР»СЏ РѕР±СЂР°Р±РѕС‚РєРё РєР»РёРєРѕРІ РїРѕ РєРЅРѕРїРєР°Рј РєР»Р°РІРёР°С‚СѓСЂС‹
+// Функция для обработки кликов по кнопкам клавиатуры
 
 function HandleBlockKeyboardClickRuntime(mouseX, mouseY: Integer): Boolean;
 var
@@ -1652,24 +1667,26 @@ var
 begin
   Result := False;
   
-  AddToLogFile(EngineLog, '[РљР›РРљ] РћР±СЂР°Р±РѕС‚РєР° РєР»РёРєР°: X=' + IntToStr(mouseX) + ', Y=' + IntToStr(mouseY));
+  AddToLogFile(EngineLog, '[КЛИК] Обработка клика: X=' + IntToStr(mouseX) + ', Y=' + IntToStr(mouseY));
   
+
+  if RA3NumberSelected then begin ScreenWidth:=InitResX;ScreenHeight:=InitResY end;
   if not BlockKeyboardFileExists then
   begin
-    AddToLogFile(EngineLog, '[РљР›РРљ] Р¤Р°Р№Р» РєР»Р°РІРёР°С‚СѓСЂС‹ РѕС‚СЃСѓС‚СЃС‚РІСѓРµС‚');
+    AddToLogFile(EngineLog, '[КЛИК] Файл клавиатуры отсутствует');
     Exit;
   end;
     
   if BlockKeyboardCurrentOffset > 155 then
   begin
-    AddToLogFile(EngineLog, '[РљР›РРљ] РџР°РЅРµР»СЊ СЃРєСЂС‹С‚Р° (offset: ' + FloatToStr(BlockKeyboardCurrentOffset) + ')');
+    AddToLogFile(EngineLog, '[КЛИК] Панель скрыта (offset: ' + FloatToStr(BlockKeyboardCurrentOffset) + ')');
     Exit;
   end;
     
   keyboardX := ScreenWidth - 230 + Round(BlockKeyboardCurrentOffset);
   keyboardY := ScreenHeight - 250;
   
-  AddToLogFile(EngineLog, '[РљР›РРљ] РџРѕР·РёС†РёСЏ РїР°РЅРµР»Рё: X=' + IntToStr(keyboardX) + ', Y=' + IntToStr(keyboardY));
+  AddToLogFile(EngineLog, '[КЛИК] Позиция панели: X=' + IntToStr(keyboardX) + ', Y=' + IntToStr(keyboardY));
   
   if (mouseX >= keyboardX) and (mouseX <= keyboardX + 340) and
      (mouseY >= keyboardY) and (mouseY <= keyboardY + 136) then
@@ -1677,9 +1694,9 @@ begin
     relativeX := mouseX - keyboardX;
     relativeY := mouseY - keyboardY;
     
-    AddToLogFile(EngineLog, '[РљР›РРљ] вњ“ РџРѕРїР°РґР°РЅРёРµ РІ РїР°РЅРµР»СЊ, РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅС‹Рµ РєРѕРѕСЂРґРёРЅР°С‚С‹: X=' + IntToStr(relativeX) + ', Y=' + IntToStr(relativeY));
+    AddToLogFile(EngineLog, '[КЛИК] ? Попадание в панель, относительные координаты: X=' + IntToStr(relativeX) + ', Y=' + IntToStr(relativeY));
 
-    // РџСЂРѕРІРµСЂСЏРµРј РєРЅРѕРїРєРё
+    // Проверяем кнопки
     for i := 0 to 23 do
     begin
       if (relativeX >= ButtonPositions[i].X) and 
@@ -1687,44 +1704,44 @@ begin
          (relativeY >= ButtonPositions[i].Y) and 
          (relativeY <= ButtonPositions[i].Y + 24) then
       begin
-        AddToLogFile(EngineLog, '[РљР›РРљ] вњ“ РџРѕРїР°РґР°РЅРёРµ РІ РєРЅРѕРїРєСѓ ' + IntToStr(i));
+        AddToLogFile(EngineLog, '[КЛИК] ? Попадание в кнопку ' + IntToStr(i));
         
-        // РџСЂРѕРёРіСЂС‹РІР°РµРј Р·РІСѓРє РЅР°Р¶Р°С‚РёСЏ РєРЅРѕРїРєРё
+        // Проигрываем звук нажатия кнопки
         if BlockKeyboardSoundID > 0 then
         begin
           try
-            AddToLogFile(EngineLog, '[Р—Р’РЈРљ] РџСЂРѕРёРіСЂС‹РІР°РµРј Р·РІСѓРє С‡РµСЂРµР· PlaySound');
+            AddToLogFile(EngineLog, '[ЗВУК] Проигрываем звук через PlaySound');
             if PlaySound('booster\blok_pick.wav', 0, SND_FILENAME or SND_ASYNC) then
-              AddToLogFile(EngineLog, '[Р—Р’РЈРљ] вњ“ Р—РІСѓРє СѓСЃРїРµС€РЅРѕ РїСЂРѕРёРіСЂР°РЅ')
+              AddToLogFile(EngineLog, '[ЗВУК] ? Звук успешно проигран')
             else
-              AddToLogFile(EngineLog, '[Р—Р’РЈРљ] вњ— РћС€РёР±РєР° PlaySound');
+              AddToLogFile(EngineLog, '[ЗВУК] ? Ошибка PlaySound');
           except
             on E: Exception do
-              AddToLogFile(EngineLog, '[Р—Р’РЈРљ] вњ— РСЃРєР»СЋС‡РµРЅРёРµ РїСЂРё РІРѕСЃРїСЂРѕРёР·РІРµРґРµРЅРёРё: ' + E.Message);
+              AddToLogFile(EngineLog, '[ЗВУК] ? Исключение при воспроизведении: ' + E.Message);
           end;
         end;
         
 case i of
-  0: ProcessBlockPRuntime;  // РљРЅРѕРїРєР° Рџ
+  0: ProcessBlockPRuntime;  // Кнопка П
   1, 2, 3, 7, 8, 9, 13, 14, 15, 20: begin
-       // РЎРЅР°С‡Р°Р»Р° РїСЂРѕРІРµСЂСЏРµРј Р»РѕРіРёРєСѓ РєРЅРѕРїРєРё "Рџ"
+       // Сначала проверяем логику кнопки "П"
        if ButtonPState > 0 then
-         ProcessBlockNumberRuntime(i)  // РљРЅРѕРїРєР° "Рџ"
+         ProcessBlockNumberRuntime(i)  // Кнопка "П"
        else
-         ProcessBlockPCycleRuntime(1, i);  // РљРЅРѕРїРєР° "Рљ"
+         ProcessBlockPCycleRuntime(1, i);  // Кнопка "К"
      end;
-  4: ProcessBlockPCycleRuntime(0);  // РљРЅРѕРїРєР° Рљ
-  6: ProcessBlockVKRuntime;  // РљРЅРѕРїРєР° Р’Рљ
-  12: ProcessButtonRMP;  // РљРЅРѕРїРєР° Р РњРџ
+  4: begin if RA3NumberSelected then ButtonPState:=0; ProcessBlockPCycleRuntime(0) end;  // Кнопка К
+  6: ProcessBlockVKRuntime;  // Кнопка ВК
+  12: ProcessButtonRMP;  // Кнопка РМП
   21: begin
-        // РЎРЅР°С‡Р°Р»Р° РїСЂРѕРІРµСЂСЏРµРј Р»РѕРіРёРєСѓ РєРЅРѕРїРєРё "Рџ"  
+        // Сначала проверяем логику кнопки "П"  
         if ButtonPState > 0 then
-          ProcessBlockEnterRuntime  // РљРЅРѕРїРєР° "Рџ"
+          ProcessBlockEnterRuntime  // Кнопка "П"
         else
-          ProcessBlockPCycleRuntime(2);  // РљРЅРѕРїРєР° "Рљ"
+          ProcessBlockPCycleRuntime(2);  // Кнопка "К"
       end;
   else
-    AddToLogFile(EngineLog, '[РљР›РРљ] РљРЅРѕРїРєР° ' + IntToStr(i) + ' - С„СѓРЅРєС†РёСЏ РЅРµ СЂРµР°Р»РёР·РѕРІР°РЅР°');
+    AddToLogFile(EngineLog, '[КЛИК] Кнопка ' + IntToStr(i) + ' - функция не реализована');
 end;
 
         Result := True;
@@ -1732,12 +1749,12 @@ end;
       end;
     end;
     
-    AddToLogFile(EngineLog, '[РљР›РРљ] РљР»РёРє РјРёРјРѕ РІСЃРµС… РєРЅРѕРїРѕРє');
+    AddToLogFile(EngineLog, '[КЛИК] Клик мимо всех кнопок');
     Result := True;
   end
   else
   begin
-    AddToLogFile(EngineLog, '[РљР›РРљ] РљР»РёРє РјРёРјРѕ РїР°РЅРµР»Рё');
+    AddToLogFile(EngineLog, '[КЛИК] Клик мимо панели');
   end;
 end;
 

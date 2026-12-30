@@ -139,30 +139,22 @@ end;
 
 function TFrustum.IsBoxWithin(const pX, pY, pZ, pB, pH, pT : Single) : Boolean;
 var
+ x,y,z:Extended;
  i : Integer;
 begin
 Result := true;
 for i := 0 to 5 do
  begin
- if (Frustum[i][A]*(pX-pB) + Frustum[i][B]*(pY-pH) + Frustum[i][C]*(pZ-pT) + Frustum[i][D]>0) then
-  continue;
- if (Frustum[i][A]*(px+pB) + Frustum[i][B]*(py-pH) + Frustum[i][C]*(pz-pT) + Frustum[i][D]>0) then
-  continue;
- if (Frustum[i][A]*(px-pB) + Frustum[i][B]*(py+pH) + Frustum[i][C]*(pz-pT) + Frustum[i][D]>0) then
-  continue;
- if (Frustum[i][A]*(px+pB) + Frustum[i][B]*(py+pH) + Frustum[i][C]*(pz-pT) + Frustum[i][D]>0) then
-  continue;
- if (Frustum[i][A]*(px-pB) + Frustum[i][B]*(py-pH) + Frustum[i][C]*(pz+pT) + Frustum[i][D]>0) then
-  continue;
- if (Frustum[i][A]*(px+pB) + Frustum[i][B]*(py-pH) + Frustum[i][C]*(pz+pT) + Frustum[i][D]>0) then
-  continue;
- if (Frustum[i][A]*(px-pB) + Frustum[i][B]*(py+pH) + Frustum[i][C]*(pz+pT) + Frustum[i][D]>0) then
-  continue;
- if (Frustum[i][A]*(px+pB) + Frustum[i][B]*(py+pH) + Frustum[i][C]*(pz+pT) + Frustum[i][D]>0) then
-  continue;
- Result := False;
+ // The support vertex maximizes the plane equation over all eight corners.
+ if (Frustum[i][A]<0) xor (pB<0) then x:=pX-pB else x:=pX+pB;
+ if (Frustum[i][B]<0) xor (pH<0) then y:=pY-pH else y:=pY+pH;
+ if (Frustum[i][C]<0) xor (pT<0) then z:=pZ-pT else z:=pZ+pT;
+ if Frustum[i][A]*x+Frustum[i][B]*y+Frustum[i][C]*z+Frustum[i][D]<=0 then
+ begin
+   Result:=False;
+   Exit;
+ end;
  end;
 end;
-
 
 end.

@@ -1,4 +1,4 @@
-//----------------------------------------------------------------------------//
+﻿//----------------------------------------------------------------------------//
 // CustomImages3D.pas                                                         //
 //                                                                            //
 // ZDS-Booster — пользовательские 3D-картинки в кабине.                       //
@@ -81,6 +81,8 @@ procedure SaveCustomImagesToFile(const Path: string);
 function  LoadCustomImagesFromFile(const Path: string): Boolean;
 
 implementation
+
+uses RA3;
 
 // Локальный helper — преобразует Single в строку с точкой как разделителем
 // (TextFile WriteLn по умолчанию использует регистр locale).
@@ -254,7 +256,10 @@ begin
       RotateZ(CustomImages[i].RZ);
 
       Color3D(Integer(CustomImages[i].Color), CustomImages[i].Alpha, False, 0.0);
-      SetTexture(CustomImages[i].TextureID);
+      if SameText(ExtractFileName(CustomImages[i].TexturePath), 'displaymfdu.bmp')
+         and IsRA3Active and (MFDUTexture <> 0) then
+        BindMFDU
+      else SetTexture(CustomImages[i].TextureID);
       DrawPlane(CustomImages[i].Width, CustomImages[i].Height);
     finally
       EndObj3D;

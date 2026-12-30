@@ -77,170 +77,94 @@ begin
   end;
 end;
 
-function GetSignalSequence: string;
+
+const
+  SignalBase=$900805C;
+  SignalStride=$858;
+type
+  TSignalEntry=record
+    Piket:Integer;
+    Addr:Cardinal;
+  end;
 var
-  i, j, piketNum, signalState, currentPiket, closestIndex, minDistance: Integer;
-  offset, baseAddr, currentPiketAddr, trafficLightAddr: Cardinal;
-  oneDirection: Boolean;
-  trafficLightState: Byte;
-  piketData: array of record
-    offset: Cardinal;
-    piketNum: Integer;
-    signalState: Integer;
-  end;
-  filteredPikets, uniquePikets: TStringList;
-  displayStart, displayEnd: Integer;
-  tempIndex: Integer;
-  existingOffset, newOffset: Cardinal;
+  SignalIndex:array of TSignalEntry;
+  Layout:array of Integer;
+  IndexValid,ForwardIndex:Boolean;
+
+procedure EnsureIndex(ForwardDir:Boolean);
+var i,n:Integer; addr:Cardinal; key:string; allowed,ordered:TStringList;
 begin
-  Result := '';
-  
-  baseAddr := $900805C;
-  currentPiketAddr := $749A0C;
-  trafficLightAddr := CurrentAlsAddr;
-  oneDirection := PByte(Pointer($749818))^ = 1;
-  currentPiket := PInteger(Pointer(currentPiketAddr))^;
-  trafficLightState := PByte(Pointer(trafficLightAddr))^;
-  
-  // РЎРѕР±РёСЂР°РµРј РґР°РЅРЅС‹Рµ Рѕ РїРёРєРµС‚Р°С…
-  SetLength(piketData, s1.Count + s2.Count);
-  for i := 0 to High(piketData) do
-  begin
-    offset := baseAddr + $858 * Cardinal(i);
-    piketData[i].offset := offset;
-    piketData[i].piketNum := PInteger(Pointer(offset))^;
-    piketData[i].signalState := PInteger(Pointer(offset + $70))^;
+  n:=s1.Count+s2.Count;
+  // Validate the location table, never cache the changing signal aspects.
+  if IndexValid and (ForwardIndex=ForwardDir) and (Length(Layout)=n) then begin
+    i:=0;
+    while i<n do begin
+      if Layout[i]<>PInteger(SignalBase+Cardinal(i)*SignalStride)^ then Break;
+      Inc(i);
+    end;
+    if i=n then Exit;
   end;
-  
-  // Р¤РёР»СЊС‚СЂСѓРµРј РїРѕ РЅР°РїСЂР°РІР»РµРЅРёСЋ
-  filteredPikets := TStringList.Create;
-  uniquePikets := TStringList.Create;
+  IndexValid:=False;
+  if ForwardDir then allowed:=s1 else allowed:=s2;
+  SetLength(Layout,n);
+  ordered:=TStringList.Create;
   try
-    // РЎРЅР°С‡Р°Р»Р° С„РёР»СЊС‚СЂСѓРµРј РїРѕ РЅР°РїСЂР°РІР»РµРЅРёСЋ
-    for i := 0 to High(piketData) do
-    begin
-      if oneDirection then
-      begin
-        if s1.IndexOf(IntToStr(piketData[i].piketNum)) >= 0 then
-          filteredPikets.AddObject(IntToStr(piketData[i].piketNum), TObject(i));
-      end
-      else
-      begin
-        if s2.IndexOf(IntToStr(piketData[i].piketNum)) >= 0 then
-          filteredPikets.AddObject(IntToStr(piketData[i].piketNum), TObject(i));
-      end;
+    ordered.Sorted:=True;
+    ordered.Duplicates:=dupIgnore;
+    // The first address wins forward, the last one wins backward.
+    for i:=0 to n-1 do begin
+      addr:=SignalBase+Cardinal(i)*SignalStride;
+      Layout[i]:=PInteger(addr)^;
     end;
-    
-    // Р’РђР–РќРћ: РЈР±РёСЂР°РµРј РґСѓР±Р»РёРєР°С‚С‹, РІС‹Р±РёСЂР°СЏ РЅСѓР¶РЅС‹Р№ Р°РґСЂРµСЃ РІ Р·Р°РІРёСЃРёРјРѕСЃС‚Рё РѕС‚ РЅР°РїСЂР°РІР»РµРЅРёСЏ
-    for i := 0 to filteredPikets.Count - 1 do
-    begin
-      piketNum := StrToInt(filteredPikets[i]);
-      tempIndex := Integer(filteredPikets.Objects[i]);
-      newOffset := piketData[tempIndex].offset;
-      
-      j := uniquePikets.IndexOf(IntToStr(piketNum));
-      if j = -1 then
-      begin
-        // РџРёРєРµС‚Р° РµС‰Рµ РЅРµС‚ - РґРѕР±Р°РІР»СЏРµРј
-        uniquePikets.AddObject(IntToStr(piketNum), TObject(tempIndex));
-      end
-      else
-      begin
-        // РџРёРєРµС‚ СѓР¶Рµ РµСЃС‚СЊ - РІС‹Р±РёСЂР°РµРј РЅСѓР¶РЅС‹Р№ Р°РґСЂРµСЃ
-        existingOffset := piketData[Integer(uniquePikets.Objects[j])].offset;
-        
-        if oneDirection then
-        begin
-          // Р”Р»СЏ РїСЂСЏРјРѕРіРѕ РЅР°РїСЂР°РІР»РµРЅРёСЏ РІС‹Р±РёСЂР°РµРј РјРµРЅСЊС€РёР№ Р°РґСЂРµСЃ
-          if newOffset < existingOffset then
-            uniquePikets.Objects[j] := TObject(tempIndex);
-        end
-        else
-        begin
-          // Р”Р»СЏ РѕР±СЂР°С‚РЅРѕРіРѕ РЅР°РїСЂР°РІР»РµРЅРёСЏ РІС‹Р±РёСЂР°РµРј Р±РѕР»СЊС€РёР№ Р°РґСЂРµСЃ
-          if newOffset > existingOffset then
-            uniquePikets.Objects[j] := TObject(tempIndex);
-        end;
-      end;
+    for i:=0 to n-1 do begin
+      if ForwardDir then addr:=i else addr:=n-1-i;
+      key:=IntToStr(Layout[addr]);
+      if (allowed.IndexOf(key)>=0) and (ordered.IndexOf(key)<0) then
+        ordered.AddObject(key,TObject(addr));
     end;
-    
-    // РЎРѕСЂС‚РёСЂСѓРµРј РїРѕ РЅРѕРјРµСЂСѓ РїРёРєРµС‚Р°
-    uniquePikets.CustomSort(CompareStrings);
-    
-    // РќР°С…РѕРґРёРј Р±Р»РёР¶Р°Р№С€РёР№ СЃР»РµРґСѓСЋС‰РёР№ РїРёРєРµС‚
-    closestIndex := -1;
-    minDistance := MaxInt;
-    
-    for i := 0 to uniquePikets.Count - 1 do
-    begin
-      piketNum := StrToInt(uniquePikets[i]);
-      if oneDirection then
-      begin
-        if (piketNum > currentPiket) and (piketNum - currentPiket < minDistance) then
-        begin
-          closestIndex := i;
-          minDistance := piketNum - currentPiket;
-        end;
-      end
-      else
-      begin
-        if (piketNum < currentPiket) and (currentPiket - piketNum < minDistance) then
-        begin
-          closestIndex := i;
-          minDistance := currentPiket - piketNum;
-        end;
-      end;
+    ordered.Sorted:=False;
+    ordered.CustomSort(CompareStrings);
+    SetLength(SignalIndex,ordered.Count);
+    for i:=0 to ordered.Count-1 do begin
+      SignalIndex[i].Piket:=StrToInt(ordered[i]);
+      SignalIndex[i].Addr:=SignalBase+Cardinal(ordered.Objects[i])*SignalStride;
     end;
-    
-    if closestIndex >= 0 then
-    begin
-      // РћРїСЂРµРґРµР»СЏРµРј РґРёР°РїР°Р·РѕРЅ РґР»СЏ Р°РЅР°Р»РёР·Р° (РєР°Рє РІ Python)
-      if oneDirection then
-      begin
-        displayStart := Max(closestIndex - 1, 0);
-        displayEnd := Min(closestIndex + 4, uniquePikets.Count - 1);
-      end
-      else
-      begin
-        displayStart := Max(closestIndex - 5, 0);
-        displayEnd := closestIndex;
-      end;
-      
-      // Р¤РѕСЂРјРёСЂСѓРµРј РїРѕСЃР»РµРґРѕРІР°С‚РµР»СЊРЅРѕСЃС‚СЊ СЃРёРіРЅР°Р»РѕРІ
-      if oneDirection then
-      begin
-        // РџСЂСЏРјРѕРµ РЅР°РїСЂР°РІР»РµРЅРёРµ - РєР°Рє РµСЃС‚СЊ
-        for i := displayStart to displayEnd do
-        begin
-          j := Integer(uniquePikets.Objects[i]);
-          Result := Result + SignalColor(piketData[j].signalState);
-          // РћСЃС‚Р°РЅР°РІР»РёРІР°РµРјСЃСЏ РЅР° С‡РµСЂРЅРѕРј СЃРёРіРЅР°Р»Рµ
-          if piketData[j].signalState = 0 then Break;
-        end;
-      end
-      else
-      begin
-        // РћР±СЂР°С‚РЅРѕРµ РЅР°РїСЂР°РІР»РµРЅРёРµ - РІ РѕР±СЂР°С‚РЅРѕРј РїРѕСЂСЏРґРєРµ (РєР°Рє [::-1] РІ Python)
-        for i := displayEnd downto displayStart do
-        begin
-          j := Integer(uniquePikets.Objects[i]);
-          Result := Result + SignalColor(piketData[j].signalState);
-          // РћСЃС‚Р°РЅР°РІР»РёРІР°РµРјСЃСЏ РЅР° С‡РµСЂРЅРѕРј СЃРёРіРЅР°Р»Рµ
-          if piketData[j].signalState = 0 then Break;
-        end;
-      end;
-    end;
-    
-    // Р”РѕР±Р°РІР»СЏРµРј РїСЂРµС„РёРєСЃ РёСЃРєСѓСЃСЃС‚РІРµРЅРЅРѕРіРѕ СЃРІРµС‚РѕС„РѕСЂР° РґР»СЏ РѕР±СЂР°С‚РЅРѕРіРѕ РЅР°РїСЂР°РІР»РµРЅРёСЏ (РєР°Рє РІ Python)
-    if not oneDirection then
-    begin
-      Result := ArtificialSignalColor(trafficLightState) + Result;
-    end;
-    
+    ForwardIndex:=ForwardDir;
+    IndexValid:=True;
   finally
-    filteredPikets.Free;
-    uniquePikets.Free;
+    ordered.Free;
   end;
+end;
+
+function GetSignalSequence:string;
+var forwardDir:Boolean; current,lo,hi,mid,i,last,step,aspect:Integer;
+begin
+  Result:='';
+  if not TrafficSystemInitialized then Exit;
+  forwardDir:=PByte($749818)^=1;
+  current:=PInteger($749A0C)^;
+  EnsureIndex(forwardDir);
+  lo:=0;hi:=Length(SignalIndex);
+  while lo<hi do begin
+    mid:=(lo+hi) div 2;
+    if (SignalIndex[mid].Piket<current) or
+       (forwardDir and (SignalIndex[mid].Piket=current)) then lo:=mid+1
+    else hi:=mid;
+  end;
+  if forwardDir then begin
+    if lo>High(SignalIndex) then Exit;
+    i:=Max(0,lo-1);last:=Min(High(SignalIndex),lo+4);step:=1;
+  end else begin
+    Result:=ArtificialSignalColor(PByte(CurrentAlsAddr)^);
+    if lo=0 then Exit;
+    i:=lo-1;last:=Max(0,i-5);step:=-1;
+  end;
+  repeat
+    aspect:=PInteger(SignalIndex[i].Addr+$70)^;
+    Result:=Result+SignalColor(aspect);
+    if (aspect=0) or (i=last) then Break;
+    Inc(i,step);
+  until False;
 end;
 
 procedure InitializeTrafficLightSystem;
@@ -273,6 +197,7 @@ begin
   //AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶РµРЅ С„Р°Р№Р» svetofor1: ' + filePath1);
   //AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶РµРЅ С„Р°Р№Р» svetofor2: ' + filePath2);
   
+  s1.Sorted:=True; s2.Sorted:=True;
   TrafficSystemInitialized := True;
 end;
 
@@ -286,12 +211,14 @@ end;
 
 procedure InitializeTrafficLightSystemRuntime(const ARouteName: string);
 begin
+  if CurrentRouteName<>ARouteName then FreeTrafficRuntime;
   CurrentRouteName := ARouteName;
   InitializeTrafficLightSystem;
 end;
 
 procedure FreeTrafficRuntime;
 begin
+  IndexValid:=False; Layout:=nil; SignalIndex:=nil;
   FreeAndNil(s1);
   FreeAndNil(s2);
   TrafficSystemInitialized := False;

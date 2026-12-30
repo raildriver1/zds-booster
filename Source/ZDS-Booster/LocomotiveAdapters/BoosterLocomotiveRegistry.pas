@@ -18,6 +18,7 @@ function FindLocomotiveAdapter(TypeId: Integer;
 function LocomotiveFolder(TypeId: Integer): string;
 
 implementation
+uses RA3Session;
 
 const
   AdapterTable: array[0..19] of TLocomotiveAdapter = (
@@ -50,6 +51,14 @@ var
 begin
   Result := False;
   FillChar(Adapter, SizeOf(Adapter), 0);
+  if (TypeId=RA3Type) and IsRA3Session then begin
+    Adapter.TypeId:=TypeId;
+    Adapter.Folder:='ra3';
+    Adapter.DisplayName:='RA-3';
+    Adapter.Systems:=[bsBLOK,bsKLUB];
+    Result:=True;
+    Exit
+  end;
   for I := Low(AdapterTable) to High(AdapterTable) do
     if AdapterTable[I].TypeId = TypeId then
     begin

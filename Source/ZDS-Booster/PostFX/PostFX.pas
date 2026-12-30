@@ -1517,6 +1517,34 @@ end;
 // it runs we copy the current backbuffer into Pre2DTex — that's our "scene
 // without any 2D HUD" reference. Subsequent calls in the same frame are
 // guarded by Pre2DCaptured and become no-ops.
+
+function SimplePipeline:Boolean;
+begin
+  Result:=not (InitFXAAEnable or InitBloomEnable or InitTonemapEnable or
+    InitSSAOEnable or InitDOFEnable or InitChromAbEnable or InitGrainEnable or
+    InitVignetteEnable or InitFogEnable or InitDitherEnable);
+end;
+
+// One scene copy and one draw directly to the backbuffer. No depth copy,
+// intermediate render targets or redundant identity tone mapping.
+procedure PresentSharp;
+begin
+  SaveGLState;
+  try
+    PassSnapshotScene;
+    glViewport(0,0,FullW,FullH);
+    glUseProgram(ProgCAS);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D,SceneTex);
+    glUniform1i(uCAS_Tex,0);
+    glUniform2f(uCAS_InvRes,1.0/FullW,1.0/FullH);
+    glUniform1f(uCAS_Sharpness,InitSharpenAmount);
+    DrawFullscreenQuad;
+  finally
+    RestoreGLState;
+  end;
+end;
+
 procedure BeginPostFXFrame;
 begin
   Pre2DCaptured := False;
@@ -1524,7 +1552,7 @@ end;
 
 procedure MarkBefore2D;
 begin
-  if Pre2DCaptured then Exit;
+  if Pre2DCaptured or SimplePipeline then Exit;
   if not PostFXReady then Exit;
   if not InitPostFXEnable then Exit;
   if Pre2DTex = 0 then Exit;
@@ -1552,6 +1580,10 @@ begin
     Exit;
   end;
 
+  if SimplePipeline then begin
+    if InitSharpenEnable and (InitSharpenAmount>0.001) then PresentSharp;
+    Exit;
+  end;
   Inc(FrameCounter);
 
   SaveGLState;

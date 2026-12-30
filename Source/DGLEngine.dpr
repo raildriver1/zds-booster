@@ -22,6 +22,7 @@
 library DGLEngine;
 
 uses
+  Addresses in 'ZDS-Booster\Core\Addresses.pas',
   EngineUtils in 'Modules\EngineUtils.pas',
   OpenGL in 'Modules\Headers\OpenGL.pas',
   IniFile in 'Modules\IniFile.pas',
@@ -38,8 +39,11 @@ uses
   DMD_MultyMesh in 'Modules\DMD_MultyMesh.pas',
   Vfw in 'Modules\Headers\Vfw.pas',
   TFrustumClass in 'Modules\TFrustumClass.pas',
+  WeatherFX in 'Modules\WeatherFX.pas',
   EngineCore in 'Modules\EngineCore.pas',
   KlubData in 'ZDS-Booster\Core\KlubData.pas',
+  RA3Session in 'Modules\RA3Session.pas',
+  RA3Air in 'ZDS-Booster\Locomotives\RA3\RA3Air.pas',
   RA3Physics in 'ZDS-Booster\Locomotives\RA3\RA3Physics.pas',
   RA3Animation in 'ZDS-Booster\Locomotives\RA3\RA3Animation.pas',
   RA3 in 'ZDS-Booster\Locomotives\RA3\RA3.pas',
@@ -61,11 +65,13 @@ uses
   BoosterStationRuntime in 'ZDS-Booster\Systems\KLUB\BoosterStationRuntime.pas',
   KlubProcessor in 'ZDS-Booster\Systems\KLUB\KlubProcessor.pas',
   BoosterWorld in 'ZDS-Booster\World\BoosterWorld.pas',
+  BoosterMegaRealism in 'ZDS-Booster\World\BoosterMegaRealism.pas',
   BoosterCHS7 in 'ZDS-Booster\LocomotiveAdapters\CHS7\BoosterCHS7.pas',
   BoosterCHS8 in 'ZDS-Booster\LocomotiveAdapters\CHS8\BoosterCHS8.pas',
   BoosterED4M in 'ZDS-Booster\LocomotiveAdapters\ED4M\BoosterED4M.pas',
   BoosterVL85 in 'ZDS-Booster\LocomotiveAdapters\VL85\BoosterVL85.pas',
   BoosterMenu in 'ZDS-Booster\UI\BoosterMenu.pas',
+  BoosterDraw2D in 'ZDS-Booster\UI\BoosterDraw2D.pas',
   CheatMenu in 'ZDS-Booster\UI\CheatMenu.pas',
   KeyboardPanel in 'ZDS-Booster\UI\KeyboardPanel.pas',
   Menu in 'ZDS-Booster\UI\Menu.pas',
@@ -76,11 +82,10 @@ uses
   SystemTime in 'ZDS-Booster\Patches\SystemTime.pas',
   RA3Patches in 'ZDS-Booster\Patches\RA3Patches.pas',
   CameraResetPatch in 'ZDS-Booster\Patches\CameraResetPatch.pas',
+  CameraUnlock in 'ZDS-Booster\Patches\CameraUnlock.pas',
   FreecamWorldAnchor in 'ZDS-Booster\Patches\FreecamWorldAnchor.pas',
   CustomImages3D in 'ZDS-Booster\Rendering\CustomImages3D.pas',
-  BilServer in 'ZDS-Booster\Server\BilServer.pas',
-  BilVServerProApi in 'ZDS-Booster\Server\BilVServerProApi.pas',
-  BilServerPro in 'ZDS-Booster\Server\BilServerPro.pas';
+  RDPlusClient in 'ZDS-Booster\Server\RDPlusClient.pas';
 
 //Function needed for engine header
 function DLL_ver : byte; stdcall;

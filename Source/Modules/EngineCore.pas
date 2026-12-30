@@ -22,9 +22,9 @@ unit EngineCore;
 
 interface
 uses SysUtils, Windows, Messages, Variables, OpenGl, DrawFunc2D, Textures,
-EngineUtils, DrawFunc3D, Console, Sound, DPC_packages, Advanced3D, Net,
-IniFile, CheatMenu, DiscordRPC, FXAA, Bloom, PostFX, SystemTime, RA3Patches,
-CameraResetPatch, FreecamWorldAnchor;
+EngineUtils, DrawFunc3D, DMD_MultyMesh, Console, Sound, DPC_packages, Advanced3D, Net,
+IniFile, CheatMenu, DiscordRPC, FXAA, Bloom, PostFX, SystemTime, RA3Session, RA3Patches, RA3,
+CameraResetPatch, CameraUnlock, FreecamWorldAnchor, WeatherFX;
 
 {$R DGLEngine.res}
 {$R Logo.res}
@@ -182,7 +182,7 @@ var
   end;
   
 begin
-  if ZDSimPatched then Exit;
+  if ZDSimPatched or IsRA3Session then Exit;
 
 
 
@@ -669,12 +669,12 @@ end;
 {------------------------------------------------------------------}
 function IsLeftMouseButtonPressed : boolean; stdcall;
 begin
-result:=Mbleft;
+result:=Mbleft and not RA3OwnsMouse(1);
 end;
 {------------------------------------------------------------------}
 function IsRightMouseButtonPressed : boolean; stdcall;
 begin
-result:=MbRight;
+result:=MbRight and not RA3OwnsMouse(2);
 end;
 {------------------------------------------------------------------}
 procedure EndKeyboardTextInput; stdcall;
@@ -696,12 +696,15 @@ end;
 function GetMouseButtonPressed : byte; stdcall;
 begin
 //1-left 2-right 3-middle
-result:=MouseButton;
+result:=MouseButton; if (result in [1,2]) and RA3OwnsMouse(result) then result:=0;
 end;
 {------------------------------------------------------------------}
+
 function IsKeyPressed(Key : integer) : boolean; stdcall;
 begin
 result:=Keys[Key];
+if RA3NumberSelected then Result:=RA3KeyForRoute(Key,Result);
+
 end;
 {------------------------------------------------------------------}
 function IsMouseMoveing : boolean; stdcall;
@@ -715,7 +718,15 @@ begin
  result:=0;
  if WheelDelta<0 then result:=-1;
  if WheelDelta>0 then result:=1;
-WheelDelta:=0;
+
+ // When Unlock Camera owns the normal (non-Ctrl) wheel, the render-rate
+ // camera routine consumes the mirrored CameraWheelDelta queue instead.
+ // Suppress the game's copy so one wheel notch is not applied twice.
+ if (result <> 0) and IsCameraZoomEnabled and
+    ((GetAsyncKeyState(VK_CONTROL) and $8000) = 0) then
+   result := 0;
+
+ WheelDelta:=0;
 end;
 
 {------------------------------------------------------------------------------}
@@ -783,6 +794,84 @@ begin
  glResizeWnd(NewWidth,NewHeight);
 end;
 {------------------------------------------------------------------}
+
+// Lightweight frame measurement for the first three minutes of a route.
+// A pause invalidates the interval. No changes to render settings.
+var
+  SampleStart,SampleFrames,SampleCount:Cardinal;
+  SubmittedModels,SkippedModels,DrawTicks,DrawStart,DrawStop,Hz:Int64;
+
+  FrameBins:array[0..2000] of Cardinal;
+  PreviousSwap:Int64;
+
+procedure MeasureSwaps;
+var tick,elapsed,bin,count:Cardinal; stamp,delta:Int64;
+begin
+  if SampleCount>=36 then Exit;
+  tick:=GetTickCount;
+  QueryPerformanceCounter(stamp);
+  if Hz=0 then QueryPerformanceFrequency(Hz);
+  delta:=stamp-PreviousSwap;
+  PreviousSwap:=stamp;
+  if paused or (SampleStart=0) then begin
+    FillChar(FrameBins,SizeOf(FrameBins),0);
+    SampleStart:=tick;
+    DrawTicks:=0; SampleFrames:=0; SubmittedModels:=0; SkippedModels:=0;
+    Exit;
+  end;
+  if delta>=Hz div 5 then bin:=High(FrameBins)
+  else bin:=(delta*10000+Hz-1) div Hz;
+  Inc(FrameBins[bin]);
+  Inc(SampleFrames);
+  Inc(SubmittedModels,MeshCalls);
+  Inc(SkippedModels,MeshSkipped);
+  elapsed:=tick-SampleStart;
+  if elapsed<5000 then Exit;
+  count:=0;
+  for bin:=0 to High(FrameBins) do begin
+    Inc(count,FrameBins[bin]);
+    if count*100>=SampleFrames*99 then Break;
+  end;
+  FillChar(FrameBins,SizeOf(FrameBins),0);
+  AddToLogFile(EngineLog,Format('ZDS active frames=%d ms=%d fps=%.1f models/frame=%.0f culled/frame=%.0f range=%d drawMS=%.2f p99MS=%.1f',
+    [SampleFrames,elapsed,1000.0*SampleFrames/elapsed,SubmittedModels/SampleFrames,SkippedModels/SampleFrames,RouteRangeMeters,1000.0*DrawTicks/Hz/SampleFrames,bin/10.0]));
+  Inc(SampleCount);
+  DrawTicks:=0; SampleFrames:=0; SubmittedModels:=0; SkippedModels:=0;
+  SampleStart:=tick;
+end;
+
+
+
+// In 55.008 DrawPrompting lays out the stock LocPromptingString.
+// A native RA3 has no stock locomotive routine populating that string.
+// Match the native mode gates and keep route warnings in their own slot.
+procedure DrawRA3Prompting;
+var font:Cardinal;msg:string;w,h,x,y:Integer;scale:Double;
+begin
+  if not RA3NumberSelected or not RouteReady or not RA3FrameDrawn or
+     (ZDSVersion<>55) or (PInteger($749918)^<=0) or (PByte($791FC0)^<>0) or
+     (PByte($803AD0)^<>0) or (PCardinal($90043B4)^<>0) then Exit;
+  font:=PCardinal($803AE8)^;
+  if (font>=Cardinal(Length(DGLFonts))) or not DGLFonts[font].Load then Exit;
+  msg:=RA3Prompt;
+  if msg='' then Exit;
+  scale:=0.75;
+  w:=GetTextWidth(font,msg,scale);
+  if w>InitResX-24 then begin
+    scale:=scale*(InitResX-24)/w;
+    w:=GetTextWidth(font,msg,scale)
+  end;
+  h:=GetTextHeight(font,msg,scale);
+  x:=InitResX-w-10;y:=InitResY-h-6;
+  glPushAttrib(GL_ALL_ATTRIB_BITS);
+  try
+    Begin2D;
+    try
+      DrawRectangle2D(x-6,y-4,w+16,h+10,0,145,True);
+      DrawText2D(font,x,y-Round(h*(1-scale)/2),msg,$EEFF9D,220,scale)
+    finally End2D end
+  finally glPopAttrib end
+end;
 procedure EngineMainDraw; stdcall;
 var i : cardinal;
 begin
@@ -807,13 +896,8 @@ begin
       // то, что туда мог записать freecam — это соблюдение "якорной"
       // позиции независимо от свободной камеры. Сам модуль no-op'ит
       // пока память невалидна, безопасно вызывать каждый кадр.
-      ApplyRA3PerFrame;
-
-      // ZDS-Booster: world-anchor для freecam (Alt+Shift+X). Идёт ПОСЛЕ
-      // ProcessFreecam (тот пишет в FREECAM_X/Y/Z) и ПОСЛЕ ApplyRA3PerFrame
-      // (тот может писать якорь камеры в RA-3) — наша counter-translation
-      // финально корректирует freecam, чтобы остаться в мировой точке.
-      ApplyFreecamWorldAnchor;
+      if not paused then ApplyRA3PerFrame;
+      if RA3NumberSelected then PublishRA3;
 
 //        if not success then
 //          begin
@@ -843,8 +927,25 @@ begin
          for i:=0 to length(Plugins)-1 do
           if(Plugins[i].Loaded) and (@Plugins[i].DrawPre<>nil) then Plugins[i].DrawPre;
 
+      // World-anchor применяется непосредственно перед glDraw, после всех
+      // подготовительных writers и DrawPre-плагинов. Это минимизирует окно,
+      // в котором simulation thread может обновить origin между чтением
+      // world-трансформации и чтением камеры renderer-ом.
+      
 
-       if @glDraw<>nil then glDraw;
+       // Unlock camera: consume the mirrored wheel queue at render rate,
+       // then update the RMB look angles before the game draw.
+       ApplyCameraWheelZoomFrame;
+              ApplyCameraUnlockFrame;
+       ApplyFreecamWorldAnchor;
+
+       RA3FrameDrawn:=False;
+       MeshCalls:=0;MeshSkipped:=0;
+       QueryPerformanceCounter(DrawStart);
+       
+       WeatherStart(paused,Round(MoveXcoord)); if @glDraw<>nil then glDraw; WeatherEnd;
+       QueryPerformanceCounter(DrawStop);
+       Inc(DrawTicks,DrawStop-DrawStart);
 
       // ZDS-Booster: подавление сброса камеры по ЛКМ-в-центре когда мышь
       // наведена на контроллер/кран/РБ/РБС/гизмо. Идёт СРАЗУ ПОСЛЕ glDraw
@@ -871,6 +972,8 @@ begin
        // так что DrawCheatMenu / DrawTexture2D работают как раньше.
        ApplyPostFX;
 
+       
+       DrawRA3Prompting;
        DrawCheatMenu;
 
        if ShowLogo and (LogoA<>0) then
@@ -887,7 +990,9 @@ begin
       // их отсутствии 165 Hz ощущается реально (а не урезается до 30-60).
       if paused then Sleep(1);
 
+      
       SwapBuffers(h_DC);
+      MeasureSwaps;
 end;
 
 
@@ -1043,6 +1148,7 @@ begin
 
     // Освобождаем звук
     try
+      StopRA3Audio;
       FreeSound;
     except
       // Игнорируем ошибки звука
@@ -1246,9 +1352,10 @@ begin
     WM_KILLFOCUS:
      begin
       try
-        if _AllowAutoPause then
+        RA3CancelMouse; if _AllowAutoPause then
         begin
           paused := true;
+          PauseRA3Audio(True);
           SetWindowText(h_Wnd, PChar(WND_TITLE + ' [Paused]'));
         end;
       except
@@ -1261,6 +1368,7 @@ begin
      begin
       try
         paused := false;
+        PauseRA3Audio(False);
         SetWindowText(h_Wnd, PChar(WND_TITLE));
       except
         // Игнорируем ошибки снятия паузы
@@ -1284,6 +1392,8 @@ begin
     WM_KEYDOWN:
       begin
         try
+          if RA3NumberSelected and ((lParam and $40000000)=0) and
+             (keys[VK_SHIFT] or (GetKeyState(VK_SHIFT)<0)) then RA3ShiftKey(wParam);
           keys[wParam] := True;
 
           if wParam = 123 then
@@ -1345,6 +1455,10 @@ begin
       begin
         try
           WheelDelta := SmallInt(HIWORD(wParam));
+          if WheelDelta < 0 then
+            Dec(CameraWheelDelta)
+          else if WheelDelta > 0 then
+            Inc(CameraWheelDelta);
         except
           WheelDelta := 0;
         end;
@@ -1356,7 +1470,7 @@ begin
         try
           MouseMove := True;
           MoveXcoord := LOWORD(lParam);
-          MoveYcoord := HIWORD(lParam);
+          MoveYcoord := HIWORD(lParam); RA3RightMotion(SmallInt(LOWORD(lParam)),SmallInt(HIWORD(lParam)));
 
           HandleMenuHover(Round(MoveXcoord), Round(MoveYcoord));
         except
@@ -1370,7 +1484,7 @@ WM_LBUTTONDOWN:
     try
       ReleaseCapture();
       SetCapture(h_Wnd);
-      MouseButton := 1;
+      if WeatherClick(LOWORD(lParam),HIWORD(lParam)) then begin Result:=0; Exit end; RA3MouseEdge(1,True); MouseButton := 1;
       MBLeft := true;
       Xcoord := LOWORD(lParam);
       Ycoord := HIWORD(lParam);
@@ -1398,7 +1512,8 @@ WM_LBUTTONDOWN:
         try
           ReleaseCapture();
           SetCapture(h_Wnd);
-          MouseButton := 2;
+          MoveXcoord:=LOWORD(lParam);MoveYcoord:=HIWORD(lParam);
+          RA3MouseEdge(2,True); MouseButton := 2;
           MBRight := true;
           Xcoord := LOWORD(lParam);
           Ycoord := HIWORD(lParam);
@@ -1427,6 +1542,8 @@ WM_LBUTTONDOWN:
         try
           ReleaseCapture();
           MBRight := false;
+          RA3RightMotion(SmallInt(LOWORD(lParam)),SmallInt(HIWORD(lParam)));
+          RA3MouseEdge(2,False);
           MouseButton := 0;
           XCoord := 0;
           YCoord := 0;
@@ -1440,7 +1557,7 @@ WM_LBUTTONDOWN:
       begin
         try
           ReleaseCapture();
-          MBLeft := false;
+          WeatherRelease; MBLeft := false; RA3MouseEdge(1,False);
           MouseButton := 0;
           XCoord := 0;
           YCoord := 0;
@@ -2300,15 +2417,16 @@ begin
     end;
 
     // Читаем тип локомотива
+    if IsRA3Session then PInteger($0538D93C)^:=RA3Type;
     LocType := PInteger(Pointer($00400000 + $4F8D93C))^;
     
     // Проверяем валидность (типы локомотивов обычно в диапазоне 100-50000)
-    if (LocType > 50000) or (LocType < 100) then
+    if not IsRA3Session and ((LocType > 50000) or (LocType < 100)) then
     begin
       AddToLogFile(EngineLog, 'Invalid locomotive type: ' + IntToStr(LocType) + ', hook skipped');
     end;
     
-        case LocType of
+        if not IsRA3Session then case LocType of
           524, 880, 2070, 21014, 1462, 811, 882: begin
 
             ApplyKPD3Patch();
@@ -2360,7 +2478,9 @@ end;
 //    LoadConfigFile;  // Эта функция определена в DrawFunc3D
 //  end;
 
-  if @LoadTextures<>nil then LoadTextures;
+  if IsRA3Session then InitializeRA3Route;
+    if @LoadTextures<>nil then LoadTextures;
+    
 
 
  try

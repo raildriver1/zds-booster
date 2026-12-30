@@ -65,3 +65,18 @@ LPT6
 LPT7
 LPT8
 LPT9
+
+# Runtime logs, local backups and rendering captures
+*.log
+*.bak
+desktop.ini
+Thumbs.db
+__pycache__/
+*.pyc
+/ScreenShot*.bmp
+/ra3/pbr/*.rgba
+/ra3/pbr/*.bgr
+/ra3/pbr/*.gray
+/ra3/pbr/capture.txt
+/ra3/pbr/disabled.txt
+/build/

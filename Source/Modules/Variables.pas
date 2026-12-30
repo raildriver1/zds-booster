@@ -89,6 +89,9 @@ var
   WND_TITLE : PAnsiChar = ENGINE_LABEL;
   IniFileName : string = 'Settings.ini';
   PROCESS_INTERVAL : byte = 1;
+  // Normalized wheel events reserved for the render-rate camera zoom.
+  CameraWheelDelta : integer = 0;
+
   h_Wnd  : HWND;
   h_DC   : HDC;
   h_RC   : HGLRC;
@@ -125,8 +128,8 @@ var
   InitZBuffer : byte = 24;
 
   // ZDS-Booster: modern GL / quality settings
-  InitMSAASamples : integer = 4;        // 0 = off, 2/4/8/16 = MSAA level requested at context creation
-  InitAnisoLevel  : integer = 16;       // 0 = off, else anisotropic filtering level requested
+  InitMSAASamples : integer = 2;        // 0 = off, 2/4/8/16 = MSAA level requested at context creation
+  InitAnisoLevel  : integer = 4;       // 0 = off, else anisotropic filtering level requested
   InitFXAAEnable  : boolean = true;     // post-process FXAA antialiasing
   InitBloomEnable : boolean = true;     // post-process bloom
   InitBloomStrength : single = 0.85;    // legacy: bloom additive gain (Bloom.pas)
@@ -169,11 +172,11 @@ var
   InitVignetteAmount  : single  = 0.35;     // 0..1 — corner falloff strength
   InitGrainEnable     : boolean = true;
   InitGrainAmount     : single  = 0.04;     // 0..0.2 — luminance noise amplitude
-  InitDitherEnable    : boolean = true;     // ordered dither breaks 8-bit banding
+  InitDitherEnable    : boolean = false;     // ordered dither breaks 8-bit banding
 
   // CAS sharpening (PostFX)
   InitSharpenEnable   : boolean = true;
-  InitSharpenAmount   : single  = 0.30;     // 0..1 — over-sharpening starts ~0.6
+  InitSharpenAmount   : single  = 0.46;     // 0..1 — over-sharpening starts ~0.6
 
   // Chromatic aberration (PostFX) — off by default; sim-style accents only.
   InitChromAbEnable   : boolean = false;

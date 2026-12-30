@@ -1,31 +1,47 @@
-п»їunit RA3;
+unit RA3;
 
 interface
+procedure SelectRA3EN(Table: Integer);
+function RA3ENLabel: string;
+procedure AnchorRearCab;
+procedure RA3ShiftKey(k:Integer);
+function RA3KeyForRoute(key:Integer;pressed:Boolean):Boolean;
 
+procedure PauseRA3Audio(value:Boolean);
+procedure StopRA3Audio;
+function IsRA3NativeHint(const S: string): Boolean;
+function RA3Prompt: string;
+function MFDUTexture: Cardinal;
+procedure BindMFDU;
 function IsRA3Active: Boolean;
 procedure InitRA3;
 procedure DrawRA3;
 procedure ApplyRA3BlockTransform(x, y, z, AngZ: Single);
 
-// RRS-state РєРѕРЅС‚СЂРѕР»Р»РµСЂР° РјР°С€РёРЅРёСЃС‚Р° (mode_pos + trac_level/brake_level).
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ handle_pos = (mode_pos*10 + trac_level - brake_level) / 100,
-// РґРёР°РїР°Р·РѕРЅ [-1.1 .. +1.0]. РўРѕР¶РґРµСЃС‚РІРµРЅРЅРѕ RRS getHandlePosition().
-// РСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ С„РёР·РёРєРѕР№ Р Рђ-3 С‡С‚РѕР±С‹ РїРѕР»СѓС‡РёС‚СЊ С‚РѕС‡РЅС‹Р№ float-СѓСЂРѕРІРµРЅСЊ С‚СЏРіРё/С‚РѕСЂРјРѕР·Р°
-// Р±РµР· РїРѕС‚РµСЂСЊ С‚РѕС‡РЅРѕСЃС‚Рё С‡РµСЂРµР· byte (0..5/251..255).
+// RRS-state контроллера машиниста (mode_pos + trac_level/brake_level).
+// Возвращает handle_pos = (mode_pos*10 + trac_level - brake_level) / 100,
+// диапазон [-1.1 .. +1.0]. Тождественно RRS getHandlePosition().
+// Используется физикой РА-3 чтобы получить точный float-уровень тяги/тормоза
+// без потерь точности через byte (0..5/251..255).
 function GetRRSHandlePos: Single;
 
-// РџСѓР±Р»РёС‡РЅС‹Рµ hover-С„Р»Р°РіРё РґР»СЏ CameraResetPatch (РїРѕРґР°РІР»РµРЅРёРµ LMB-РІ-С†РµРЅС‚СЂРµ СЃР±СЂРѕСЃР°
-// РєР°РјРµСЂС‹). Р’С‹СЃС‚Р°РІР»СЏСЋС‚СЃСЏ РІРЅСѓС‚СЂРё UpdateHover / UpdateRBButtons РєР°Р¶РґС‹Р№ РєР°РґСЂ.
+// Публичные hover-флаги для CameraResetPatch (подавление LMB-в-центре сброса
+// камеры). Выставляются внутри UpdateHover / UpdateRBButtons каждый кадр.
 var
   HoveredController: Boolean = False;
   HoveredBrake:      Boolean = False;
   HoveredRB:         Boolean = False;
   HoveredRBS:        Boolean = False;
 
+function RA3ControlUnderPointer:Boolean;
+procedure RA3RightMotion(x,y:Integer);
+procedure RA3CancelMouse;
+procedure RA3MouseEdge(button:Integer;down:Boolean);
+function RA3OwnsMouse(button:Integer):Boolean;
 implementation
 
-uses
-  OpenGL, Windows, SysUtils, Classes, Variables, EngineUtils, DrawFunc3D, Advanced3D, Textures, KlubData, CheatMenu, RA3Physics, RA3Animation;
+uses RA3PA, RA3Mix, RA3Session, 
+  OpenGL, Windows, Messages, SysUtils, Classes, Math, Variables, EngineUtils, DrawFunc3D, Advanced3D, Textures, KlubData, CheatMenu, RA3Air, RA3Physics, RA3Animation, BoosterBLOKRuntime, WeatherFX, BoosterTrafficRuntime;
 
 
 var
@@ -38,11 +54,9 @@ var
 
   CAM_INIT_X: Single = 0.5500000119;
   CAM_INIT_Y: Single = 9.800003052;
-  CAM_INIT_Z: Single = 3.200000048;
+  CAM_INIT_Z: Single = 2.9;
 
   BUTTON_PRESS_DELTA: Single = 0.005;
-
-
 
 var
   RA3_LocoInitialized: Boolean = False;
@@ -69,7 +83,7 @@ var
   ButtonRBPModelID: Integer = 0;
   ButtonRBSModelID: Integer = 0;
 
-  // ALS-EN (РђР›РЎ-Р•Рќ) green signal count blocks
+  // ALS-EN (АЛС-ЕН) green signal count blocks
   IndicatorG1ModelID: Integer = 0;
   IndicatorG2ModelID: Integer = 0;
   IndicatorG3ModelID: Integer = 0;
@@ -79,7 +93,7 @@ var
   IndicatorR_M_ModelID:  Integer = 0;  // Red (value 2)
   IndicatorY_M_ModelID:  Integer = 0;  // Yellow (value 4)
   IndicatorW_M_ModelID:  Integer = 0;  // White (value 1)
-  IndicatorRY_M_ModelID: Integer = 0;  // Red-Yellow / РљР– (value 3)
+  IndicatorRY_M_ModelID: Integer = 0;  // Red-Yellow / КЖ (value 3)
 
   ALSTextureID: Integer = 0;
 
@@ -89,6 +103,7 @@ var
   ArrowTMModelID: Integer = 0;
   ArrowTextureID: Integer = 0;
 
+  NumberDecalID: Integer = 0;
   TelegaMotorID: Integer = 0;
   TelegaNemotorID: Integer = 0;
 
@@ -106,8 +121,8 @@ var
   WheelModelIDs: array[0..3] of Integer;
   TelegaTextureID: Integer = 0;
 
-  // РњРѕРґРµР»Рё СЃ РќР•РЅСѓР»РµРІС‹РјРё РїРёРІРѕС‚Р°РјРё вЂ” СЂРёСЃСѓСЋС‚СЃСЏ СЏРІРЅРѕ СЃ СѓРєР°Р·Р°РЅРёРµРј Position3D
-  // (РІ DrawLocoRA3 generic-С†РёРєР» РёС… РїСЂРѕРїСѓСЃРєР°РµС‚, С‡С‚РѕР±С‹ РЅРµ РґСѓР±Р»РёСЂРѕРІР°С‚СЊ РІ (0,0,0)).
+  // Модели с НЕнулевыми пивотами — рисуются явно с указанием Position3D
+  // (в DrawLocoRA3 generic-цикл их пропускает, чтобы не дублировать в (0,0,0)).
   KuzovVneshModelID:  Integer = 0;       // KUZOVVNESH.dmd  (Y=-1.198, Z=2.363)
   KuzovVneshTextureID:Integer = 0;
   PassDoorLLModelID:  Integer = 0;       // passdoor_ll     (X=-0.107, Z=-1.265)
@@ -116,14 +131,14 @@ var
   PassDoorRRModelID:  Integer = 0;       // passdoor_rr
   PassDoorTextureID:  Integer = 0;
 
-  // РђРЅРёРјР°С†РёСЏ Р»РѕРєРѕРјРѕС‚РёРІРЅС‹С… РїР°СЃСЃ. РґРІРµСЂРµР№ вЂ” С‚РѕС‡РЅРѕ РєР°Рє Сѓ РІР°РіРѕРЅРѕРІ:
-  //   С„Р°Р·Р° 1: LocoLeft/RightDoorXOut РІС‹РґРІРёРіР°РµС‚ СЃС‚РІРѕСЂРєСѓ РїРѕ X (РѕС‚ СЃС‚РµРЅРєРё)
-  //   С„Р°Р·Р° 2: LocoLeft/RightDoorSide СЂР°Р·РґРІРёРіР°РµС‚ РїРѕР»РѕРІРёРЅРєРё РїРѕ Y (СЃ СЂР°Р·РЅС‹РјРё Р·РЅР°РєР°РјРё)
-  // Р Р°Р±РѕС‚Р°СЋС‚ СЃРёРЅС…СЂРѕРЅРЅРѕ СЃ LeftDoorsOpen/RightDoorsOpen (РѕР±С‰РёРµ СЃ РІР°РіРѕРЅР°РјРё).
-  LocoLeftDoorXOut:    Single = 0;       // РІС‹РґРІРёРі СЃС‚РІРѕСЂРѕРє Р»РµРІРѕР№ СЃС‚РѕСЂРѕРЅС‹
-  LocoLeftDoorSide:    Single = 0;       // СЂР°Р·СЉРµР·Рґ Р»РµРІС‹С… РїРѕР»РѕРІРёРЅРѕРє (ll в†’ -Y, lr в†’ +Y)
-  LocoRightDoorXOut:   Single = 0;       // РІС‹РґРІРёРі СЃС‚РІРѕСЂРѕРє РїСЂР°РІРѕР№ СЃС‚РѕСЂРѕРЅС‹
-  LocoRightDoorSide:   Single = 0;       // СЂР°Р·СЉРµР·Рґ РїСЂР°РІС‹С… РїРѕР»РѕРІРёРЅРѕРє (rl в†’ -Y, rr в†’ +Y)
+  // Анимация локомотивных пасс. дверей — точно как у вагонов:
+  //   фаза 1: LocoLeft/RightDoorXOut выдвигает створку по X (от стенки)
+  //   фаза 2: LocoLeft/RightDoorSide раздвигает половинки по Y (с разными знаками)
+  // Работают синхронно с LeftDoorsOpen/RightDoorsOpen (общие с вагонами).
+  LocoLeftDoorXOut:    Single = 0;       // выдвиг створок левой стороны
+  LocoLeftDoorSide:    Single = 0;       // разъезд левых половинок (ll > -Y, lr > +Y)
+  LocoRightDoorXOut:   Single = 0;       // выдвиг створок правой стороны
+  LocoRightDoorSide:   Single = 0;       // разъезд правых половинок (rl > -Y, rr > +Y)
 
   HoverMode: Boolean = False;
   PatchActive: Boolean = False;
@@ -137,12 +152,14 @@ var
   LeftForwardOffset: Single = 0;
   DoorForwardOffset: Single = 0;
 
-  BrakeControllerPos: Integer = 0;    // 0=РѕС‚РїСѓСЃРє, 1=РїРµСЂРµРєСЂС‹С€Р°, 2=С‚РѕСЂРјРѕР¶РµРЅРёРµ
+  BrakeControllerPos: Integer = 0;    // 0=отпуск, 1=перекрыша, 2=торможение
   BrakeControllerAngle: Single = 0.0;
   BrakeTargetAngle: Single = 0.0;
   LastBrakeIncKey: Boolean = False;
   LastBrakeDecKey: Boolean = False;
   DraggingBrake: Boolean = False;
+  DragBrakeStartY: Single;
+  BrakeMoved: Boolean;
   DragBrakeStartX: Single = 0;
   DragBrakeStartPos: Integer = 0;
   LastBrakeLButtonState: Boolean = False;
@@ -167,15 +184,10 @@ RB_Target: Single = 0;
 RBS_Target: Single = 0;
 
 const
-  // РќРёР¶РЅРёР№ СЏРєРѕСЂСЊ РєРѕРЅС‚СЂРѕР»Р»РµСЂР° (Сѓ РѕСЃРЅРѕРІР°РЅРёСЏ)
+  // Нижний якорь контроллера (у основания)
   CONTROLLER_POS_X: Single = 0.199975;
   CONTROLLER_POS_Y: Single = 10.4241;
   CONTROLLER_POS_Z: Single = 2.59945;
-  // Р’РµСЂС…РЅРёР№ СЏРєРѕСЂСЊ (РІРµСЂС…СѓС€РєР° СЂСѓРєРѕСЏС‚Рё) вЂ” РґР»СЏ СЂР°СЃС€РёСЂРµРЅРёСЏ Р·РѕРЅС‹ РїРѕ РІС‹СЃРѕС‚Рµ
-  CONTROLLER_TOP_X: Single = 0.199975;
-  CONTROLLER_TOP_Y: Single = 10.4241;
-  CONTROLLER_TOP_Z: Single = 2.85;
-
   BRAKE_POS_X: Single = 0.981241;
   BRAKE_POS_Y: Single = 10.3818;
   BRAKE_POS_Z: Single = 2.5848;
@@ -184,14 +196,14 @@ const
   DRAG_PX_PER_STEP: Single = 30.0;
   DRAG_ANGLE_PER_PX: Single = 1.5;
 
-  // РЎРјРµС‰РµРЅРёРµ РїРµСЂРІРѕРіРѕ РІР°РіРѕРЅР° РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕ РЅР°С‡Р°Р»Р° РєРѕРѕСЂРґРёРЅР°С‚ Р»РѕРєРѕРјРѕС‚РёРІР° (РїРѕ РѕСЃРё Y):
+  // Смещение первого вагона относительно начала координат локомотива (по оси Y):
   WAGON_FIRST_OFFSET_Y: Single = -23.33;
-  // РЁР°Рі РјРµР¶РґСѓ РІР°РіРѕРЅР°РјРё РїРѕ Y (РЅРµРіР°С‚РёРІ вЂ” В«РЅР°Р·Р°РґВ»):
+  // Шаг между вагонами по Y (негатив — «назад»):
   WAGON_STEP_Y: Single = -23.0;
-  // X Рё Z Р»РѕРєР°Р»СЊРЅРѕРіРѕ РїРѕР»РѕР¶РµРЅРёСЏ (РѕР±С‹С‡РЅРѕ РѕСЃС‚Р°РІРёС‚СЊ 0):
+  // X и Z локального положения (обычно оставить 0):
   WAGON_POS_X: Single = 0.0;
   WAGON_POS_Z: Single = 0.0;
-  // РљРѕР»С‘СЃРЅС‹Рµ РїР°СЂС‹ РІР°РіРѕРЅР° (РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕ С†РµРЅС‚СЂР° РІР°РіРѕРЅР°):
+  // Колёсные пары вагона (относительно центра вагона):
   WAGON_WS_X: Single = 0.000053;
   WAGON_WS_Z: Single = 0.710448;
   WAGON_WS_Y_1: Single =  8.40357;
@@ -199,13 +211,9 @@ const
   WAGON_WS_Y_3: Single = -6.17666;
   WAGON_WS_Y_4: Single = -8.32665;
 
-  RB_X = 1.17063;
-  RB_Y = 10.4761;
-  RB_Z = 2.62716;
-
-  RBS_X = 1.36343;
-  RBS_Y = 9.82186;
-  RBS_Z = 2.61900;
+  RB_X = 1.170629; RB_Y = 10.476131; RB_Z = 2.627157;
+  RBP_X = -1.186029; RBP_Y = 10.496479; RBP_Z = 2.627157;
+  RBS_X = 1.363431; RBS_Y = 9.821863; RBS_Z = 3.651384;
 
 var
   DoorModelIDs: array of Integer;
@@ -216,71 +224,78 @@ var
   RightDoorsOpen: Boolean = False;
   RightDoorOffset: Single = 0;
 
-// HoveredRB / HoveredRBS РІС‹РЅРµСЃРµРЅС‹ РІ interface (СЃРµРєС†РёСЏ var РІС‹С€Рµ).
+// HoveredRB / HoveredRBS вынесены в interface (секция var выше).
 
+HoveredRBP: Boolean;
+RBP_Target, RBP_Offset: Single;
+RBWindow: HWND;
+AssistantRB:Boolean;
+  UpperRB:Boolean;
 RBPressed: Boolean = False;
 RBSPressed: Boolean = False;
 
 LastButtonsLMB: Boolean = False;
 
 const
-  DOOR_FORWARD_MAX: Single = 0.12; // РІС‹РґРІРёРі РїРѕ X РЅР°СЂСѓР¶Сѓ РїРµСЂРµРґ СЂР°Р·СЉРµР·РґРѕРј
-  DOOR_SIDE_MAX: Single = 0.55;    // СЂР°Р·СЉРµР·Рґ РїРѕ Y
+  DOOR_FORWARD_MAX: Single = 0.12; // выдвиг по X наружу перед разъездом
+  DOOR_SIDE_MAX: Single = 0.55;    // разъезд по Y
   DOOR_STEP: Single = 0.04;
 
-  // Р›РѕРєРѕРјРѕС‚РёРІРЅС‹Рµ РґРІРµСЂРё вЂ” РґРІСѓС…СЃС‚РІРѕСЂС‡Р°С‚С‹Рµ СЃРґРІРёР¶РЅС‹Рµ. РњРµРґР»РµРЅРЅРµРµ РІР°РіРѕРЅРЅС‹С…
-  // (DOOR_STEP=0.04 в†’ LOCO_DOOR_STEP=0.012, ~3.3Г— РјРµРґР»РµРЅРЅРµРµ).
-  // Р“РµРѕРјРµС‚СЂРёСЏ РјРµРЅСЊС€Рµ: СЃС‚РІРѕСЂРєР° РїРѕ X РІС‹РґРІРёРіР°РµС‚СЃСЏ РЅР° 0.04, СЂР°Р·СЉРµР·Р¶Р°РµС‚СЃСЏ
-  // РЅР° 0.40 РєР°Р¶РґРѕР№ РїРѕР»РѕРІРёРЅРѕР№.
-  LOCO_DOOR_X_MAX:    Single = 0.04;   // РІС‹РґРІРёРі СЃС‚РІРѕСЂРєРё РїРѕ X
-  LOCO_DOOR_SIDE_MAX: Single = 0.40;   // СЂР°Р·СЉРµР·Рґ РєР°Р¶РґРѕР№ РїРѕР»РѕРІРёРЅС‹ РїРѕ Y
-  LOCO_DOOR_STEP:     Single = 0.012;  // С€Р°Рі Р°РЅРёРјР°С†РёРё (~3.3Г— РјРµРґР»РµРЅРЅРµРµ РІР°РіРѕРЅРЅС‹С…)
+  // Локомотивные двери — двухстворчатые сдвижные. Медленнее вагонных
+  // (DOOR_STEP=0.04 > LOCO_DOOR_STEP=0.012, ~3.3? медленнее).
+  // Геометрия меньше: створка по X выдвигается на 0.04, разъезжается
+  // на 0.40 каждой половиной.
+  LOCO_DOOR_X_MAX:    Single = 0.09;   // выдвиг створки по X
+  LOCO_DOOR_SIDE_MAX: Single = 0.63;   // разъезд каждой половины по Y
+  LOCO_DOOR_STEP:     Single = 0.012;  // шаг анимации (~3.3? медленнее вагонных)
 
-  // РќР°РїСЂР°РІР»РµРЅРёРµ РєР°Р¶РґРѕР№ СЃС‚РІРѕСЂРєРё РІР°РіРѕРЅРЅРѕР№ РґРІРµСЂРё РїРѕ Y РїСЂРё РѕС‚РєСЂС‹С‚РёРё
-  // (8 РґРІРµСЂРµР№ РІР°РіРѕРЅР°: РїР°СЂС‹ 0-1, 2-3, 4-5, 6-7).
+  // Направление каждой створки вагонной двери по Y при открытии
+  // (8 дверей вагона: пары 0-1, 2-3, 4-5, 6-7).
   DOOR_Y_DIR: array[0..7] of Integer = (-1, 1, 1, -1, -1, 1, -1, 1);
 
 // ============================================================================
-// NEWCAB вЂ” РёРЅС‚РµСЂР°РєС‚РёРІРЅР°СЏ РєР°Р±РёРЅР° Р Рђ-3 СЃ hover/click СЌР»РµРјРµРЅС‚Р°РјРё
+// NEWCAB — интерактивная кабина РА-3 с hover/click элементами
 // ============================================================================
-// РСЃС‚РѕС‡РЅРёРє РјРѕРґРµР»РµР№: C:\ZDSimulator55.008new\ra3\newcab\
-//   objects_data.txt        вЂ” РєРѕРѕСЂРґРёРЅР°С‚С‹ РєР°Р¶РґРѕРіРѕ .dmd РѕР±СЉРµРєС‚Р° (UTF-8, ASCII keys)
-//   material{0..7}\*.dmd    вЂ” РѕС‚РґРµР»СЊРЅС‹Р№ .dmd РЅР° РєР°Р¶РґСѓСЋ РєРЅРѕРїРєСѓ/С‚СѓРјР±Р»РµСЂ/РёРЅРґРёРєР°С‚РѕСЂ
-// (СЃС‚Р°СЂР°СЏ cab\ вЂ” СЃР»РёС‚РЅС‹Р№ main.dmd РЅР° РјР°С‚РµСЂРёР°Р», Р±РµР· РёРЅС‚РµСЂР°РєС‚РёРІРЅРѕСЃС‚Рё).
+// Источник моделей: C:\ZDSimulator55.008new\ra3\newcab\
+//   objects_data.txt        — координаты каждого .dmd объекта (UTF-8, ASCII keys)
+//   material{0..7}\*.dmd    — отдельный .dmd на каждую кнопку/тумблер/индикатор
+// (старая cab\ — слитный main.dmd на материал, без интерактивности).
 //
-// РљР°Р¶РґС‹Р№ РѕР±СЉРµРєС‚ РёР· objects_data.txt в†’ Р·Р°РїРёСЃСЊ РІ NewCabItems СЃ РєРѕРѕСЂРґРёРЅР°С‚РѕР№,
-// С‚РµРєСЃС‚СѓСЂРѕР№ Рё С‚РёРїРѕРј (button/toggle/dimmer/azv/...). UpdateNewCabHover РєР°Р¶РґС‹Р№
-// РєР°РґСЂ СЃС‡РёС‚Р°РµС‚ СЌРєСЂР°РЅРЅСѓСЋ РїРѕР·РёС†РёСЋ (Get2DPos) Рё РїСЂРѕРІРµСЂСЏРµС‚ РєСѓСЂСЃРѕСЂ; РїСЂРё РїРѕРїР°РґР°РЅРёРё
-// РјРѕРґРµР»СЊ РїРѕРґСЃРІРµС‡РёРІР°РµС‚СЃСЏ Р¶С‘Р»С‚С‹Рј Рё РґР»СЏ button-С‚РёРїРѕРІ РѕРїСѓСЃРєР°РµС‚СЃСЏ РїРѕ Z РїСЂРё Р›РљРњ.
+// Каждый объект из objects_data.txt > запись в NewCabItems с координатой,
+// текстурой и типом (button/toggle/dimmer/azv/...). UpdateNewCabHover каждый
+// кадр считает экранную позицию (Get2DPos) и проверяет курсор; при попадании
+// модель подсвечивается жёлтым и для button-типов опускается по Z при ЛКМ.
 // ============================================================================
 type
   TNewCabItemType = (
-    nciGeneric,    // РЅРµ-РёРЅС‚РµСЂР°РєС‚РёРІРЅР°СЏ (СЃС‚СЂРµР»РєР°/РёРЅРґРёРєР°С‚РѕСЂ/РєСЂРµСЃР»Р°/РєСѓР·РѕРІ)
-    nciButton,     // РєРЅРѕРїРєР° вЂ” РїСЂРёСЃРµРґР°РµС‚ РїРѕ Z РїСЂРё Р›РљРњ
-    nciToggle,     // С‚СѓРјР±Р»РµСЂ вЂ” РїРµСЂРµРєР»СЋС‡Р°РµС‚ Toggled РїСЂРё РєР»РёРєРµ
-    nciDimmer,     // РґРёРјРјРµСЂ/СЂРµРіСѓР»СЏС‚РѕСЂ вЂ” РїРѕРєР° Р±РµР· РІСЂР°С‰РµРЅРёСЏ, С‚РѕР»СЊРєРѕ hover
-    nciAzv,        // РђР—Р’ (Р°РІС‚РѕРјР°С‚ Р·Р°С‰РёС‚С‹) вЂ” РґРІСѓС…РїРѕР·РёС†РёРѕРЅРЅС‹Р№, РєР°Рє toggle
-    nciKey         // РєР»СЋС‡ (key_*) вЂ” РєСЂР°С‚РєРѕРІСЂРµРјРµРЅРЅРѕРµ РЅР°Р¶Р°С‚РёРµ
+    nciGeneric,    // не-интерактивная (стрелка/индикатор/кресла/кузов)
+    nciButton,     // кнопка — приседает по Z при ЛКМ
+    nciToggle,     // тумблер — переключает Toggled при клике
+    nciDimmer,     // диммер/регулятор — пока без вращения, только hover
+    nciAzv,        // АЗВ (автомат защиты) — двухпозиционный, как toggle
+    nciKey         // ключ (key_*) — кратковременное нажатие
   );
 
   TNewCabItem = record
-    Name:           AnsiString;    // РЅР°РїСЂРёРјРµСЂ, 'button_diesel_start'
+    Name:           AnsiString;    // например, 'button_diesel_start'
     ModelID:        Integer;
     TextureID:      Integer;
-    MaterialFolder: AnsiString;    // РёРјСЏ РїР°РїРєРё, РЅР°РїСЂРёРјРµСЂ 'Material #15.006'
-    X, Y, Z:        Single;        // РєРѕРѕСЂРґРёРЅР°С‚Р° РІ Р»РѕРєР°Р»СЊРЅРѕРј РїСЂРѕСЃС‚СЂР°РЅСЃС‚РІРµ РєР°Р±РёРЅС‹
-    BaseZ:          Single;        // РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Р№ Z (РґР»СЏ РІРѕР·РІСЂР°С‚Р° РїРѕСЃР»Рµ press)
+    MaterialFolder: AnsiString;    // имя папки, например 'Material #15.006'
+    X, Y, Z:        Single;        // координата в локальном пространстве кабины
+    SwitchAngle: Single;
+    Returning: Boolean;
+    BaseZ:          Single;        // оригинальный Z (для возврата после press)
     ItemType:       TNewCabItemType;
     Hovered:        Boolean;
-    LastLMB:        Boolean;       // edge-detect Р›РљРњ РґР»СЏ toggle
-    Toggled:        Boolean;       // СЃРѕСЃС‚РѕСЏРЅРёРµ С‚СѓРјР±Р»РµСЂР°/РђР—Р’
-    PressOffset:    Single;        // С‚РµРєСѓС‰РµРµ СЃРјРµС‰РµРЅРёРµ РїРѕ Z РІРЅРёР· (Р°РЅРёРјР°С†РёСЏ)
-    PressTarget:    Single;        // С†РµР»РµРІРѕРµ СЃРјРµС‰РµРЅРёРµ
+    LastLMB:        Boolean;       // edge-detect ЛКМ для toggle
+    Toggled:        Boolean;       // состояние тумблера/АЗВ
+    PressOffset:    Single;        // текущее смещение по Z вниз (анимация)
+    PressTarget:    Single;        // целевое смещение
   end;
 
-  // Р“РµРѕРјРµС‚СЂРёСЏ РёРЅС‚РµСЂР°РєС‚РёРІРЅС‹С… РѕР±СЉРµРєС‚РѕРІ RA-3. Р’ РѕСЂРёРіРёРЅР°Р»Рµ СЌС‚Рё РїР°СЂР°РјРµС‚СЂС‹
-  // РЅР°С…РѕРґСЏС‚СЃСЏ РІ data\animations\ra3-head\*.xml. DMD С…СЂР°РЅРёС‚ С‚РѕР»СЊРєРѕ mesh,
-  // РїРѕСЌС‚РѕРјСѓ РѕСЃСЊ Рё РґРёР°РїР°Р·РѕРЅ РґРѕР»Р¶РЅС‹ РїСЂРёРјРµРЅСЏС‚СЊСЃСЏ Р·РґРµСЃСЊ, РЅР° СѓСЂРѕРІРЅРµ РѕР±СЉРµРєС‚Р°.
+  // Геометрия интерактивных объектов RA-3. В оригинале эти параметры
+  // находятся в data\animations\ra3-head\*.xml. DMD хранит только mesh,
+  // поэтому ось и диапазон должны применяться здесь, на уровне объекта.
   TNewCabAnimMode = (ncamNone, ncamRotation, ncamTranslation);
   TNewCabAnimSpec = record
     Mode: TNewCabAnimMode;
@@ -289,9 +304,9 @@ type
     ValueCount: Integer;
   end;
 
-  // Р‘Р°Р·РѕРІР°СЏ РјР°С‚СЂРёС†Р° РѕС‚РґРµР»СЊРЅРѕРіРѕ РѕР±СЉРµРєС‚Р°. Р’ СЃС‚Р°СЂРѕРј ZDS СЌС‚Р° С‡Р°СЃС‚СЊ Р±С‹Р»Р°
-  // СЂР°Р·Р±СЂРѕСЃР°РЅР° РїРѕ РєРѕРґСѓ РєР°Р¶РґРѕР№ РєР°Р±РёРЅС‹: СЃРЅР°С‡Р°Р»Р° СЃС‚Р°РІРёР»Р°СЃСЊ РјРѕРґРµР»СЊ РІ РµС‘ pivot,
-  // Р·Р°С‚РµРј РїСЂРёРјРµРЅСЏР»Р°СЃСЊ РёСЃС…РѕРґРЅР°СЏ РѕСЂРёРµРЅС‚Р°С†РёСЏ, Рё С‚РѕР»СЊРєРѕ РїРѕС‚РѕРј Р°РЅРёРјР°С†РёСЏ.
+  // Базовая матрица отдельного объекта. В старом ZDS эта часть была
+  // разбросана по коду каждой кабины: сначала ставилась модель в её pivot,
+  // затем применялась исходная ориентация, и только потом анимация.
   TNewCabTransform = record
     PivotX, PivotY, PivotZ: Single;
     PreRotateX, PreRotateY, PreRotateZ: Single;
@@ -303,24 +318,34 @@ type
   end;
 
 const
-  NEWCAB_HOVER_RADIUS_PX: Integer = 25;     // px СЂР°РґРёСѓСЃ hit-С‚РµСЃС‚Р°
-  NEWCAB_PRESS_DEPTH:     Single  = -0.004; // РЅР°СЃРєРѕР»СЊРєРѕ РєРЅРѕРїРєР° "РїСЂРёСЃРµРґР°РµС‚" РїРѕ Z
-  NEWCAB_PRESS_LERP:      Single  = 0.3;    // СЃРєРѕСЂРѕСЃС‚СЊ Р°РЅРёРјР°С†РёРё press
+  NEWCAB_HOVER_RADIUS_PX: Integer = 25;     // px радиус hit-теста
+  MicTravel = 0.0055;
+  NEWCAB_PRESS_DEPTH:     Single  = -0.004; // насколько кнопка "приседает" по Z
+  NEWCAB_PRESS_LERP:      Single  = 0.3;    // скорость анимации press
 
 var
-  Toggle3State: array of Integer;       // 0/1/2 РґР»СЏ 3-РїРѕР·РёС†РёРѕРЅРЅС‹С… С‚СѓРјР±Р»РµСЂРѕРІ
+  Toggle3State: array of Integer;       // 0/1/2 для 3-позиционных тумблеров
 
 function NewCabAnimSpec(const Name: AnsiString;
   ItemType: TNewCabItemType): TNewCabAnimSpec;
 begin
   FillChar(Result, SizeOf(Result), 0);
 
-  // РўРѕС‡РЅРѕРµ СЃРѕРѕС‚РІРµС‚СЃС‚РІРёРµ РёСЃС…РѕРґРЅС‹Рј XML RA-3. Р—РЅР°С‡РµРЅРёСЏ вЂ” Р°Р±СЃРѕР»СЋС‚РЅР°СЏ
-  // РІРµР»РёС‡РёРЅР° РѕС‚ РёСЃС…РѕРґРЅРѕРіРѕ (РЅСѓР»РµРІРѕРіРѕ) РїРѕР»РѕР¶РµРЅРёСЏ РјРѕРґРµР»Рё.
+  // Точное соответствие исходным XML RA-3. Значения — абсолютная
+  // величина от исходного (нулевого) положения модели.
+  if Pos('arrow_voltmeter_',Name)=1 then begin
+    Result.Mode:=ncamRotation;Result.AxisY:=-1;Result.ValueCount:=2;Exit
+  end;
+  if Pos('cap_',Name)=1 then begin
+    Result.Mode:=ncamRotation;Result.AxisX:=1;Result.ValueCount:=2;
+    Result.Values[1]:=180;
+    if Name='cap_emergency_management' then begin Result.Values[1]:=120;Result.AxisX:=-1 end;
+    Exit
+  end;
   if Name = 'key_emergency_management' then
   begin
     Result.Mode := ncamRotation;
-    Result.AxisX := 0; Result.AxisY := 0; Result.AxisZ := 1;
+    Result.AxisX := 0; Result.AxisY := -1; Result.AxisZ := 0;
     Result.Values[0] := 0; Result.Values[1] := 84;
     Result.ValueCount := 2;
     Exit;
@@ -329,7 +354,7 @@ begin
   if ItemType = nciDimmer then
   begin
     Result.Mode := ncamRotation;
-    Result.AxisX := 1; Result.AxisY := 0; Result.AxisZ := 0;
+    if Name='dimmer_temperature_cabin' then Result.AxisY:=-1 else Result.AxisZ:=-1;
     Result.Values[0] := 0; Result.Values[1] := 360;
     Result.ValueCount := 2;
     Exit;
@@ -338,24 +363,24 @@ begin
   if (ItemType = nciButton) or (ItemType = nciKey) then
   begin
     Result.Mode := ncamTranslation;
-    Result.AxisX := 0; Result.AxisY := -1; Result.AxisZ := 0;
+    // Travel along the cap normal before OrientCabPart transforms it.
+    // Back wall faces +Y. Desk and tilted console caps face local +Z.
+    if (Name = 'button_boardnet_on') or (Name = 'button_boardnet_off') or
+       (Name = 'button_transition') or (Name = 'button_recharge') then
+      Result.AxisY := -1
+    else
+      Result.AxisZ := -1;
     Result.Values[0] := 0;
     Result.Values[1] := 0.0025;
     Result.ValueCount := 2;
     if Name = 'button_emergency_stop' then Result.Values[1] := 0.012
     else if (Name = 'button_RB') or (Name = 'button_RBP') then Result.Values[1] := 0.004
-    else if Name = 'button_RBS' then Result.Values[1] := 0.01
+    else if Name = 'button_microphone' then Result.Values[1] := MicTravel
+    else if Name = 'button_RBS' then Result.Values[1] := 0.010
     else if (Name = 'button_boardnet_on') or (Name = 'button_boardnet_off') or
-            (Name = 'button_open_passdoorsl') or (Name = 'button_open_passdoorsr') or
-            (Name = 'button_close_passdoorsl') or (Name = 'button_close_passdoorsr') or
-            (Name = 'button_maintaining_speed') or (Name = 'button_steps') then
+            ((Pos('buttonindicator_',Name)=1) and (Name<>'buttonindicator_mirror_heating')) then
       Result.Values[1] := 0.0022
     else if Name = 'button_windscreen_washers' then Result.Values[1] := 0.001;
-    if (Name = 'button_boardnet_on') or (Name = 'button_boardnet_off') then
-    begin
-      Result.AxisY := 0;
-      Result.AxisZ := 1;
-    end;
     Exit;
   end;
 
@@ -376,6 +401,19 @@ begin
   Result.Values[1] := 84;
   Result.ValueCount := 2;
 
+  // The desk controls were exported horizontally. Rear wall controls
+  // retain their local Y axis. Restore the left-hand detent on the desk.
+  if (Name = 'toggle_searchlight') or (Name = 'toggle_lighting_salon') or
+     (Name = 'toggle_windscreen_wipers') or (Name = 'toggle_parking_brake') or
+     (Name = 'toggle_cabin_lighting') or (Name = 'toggle_buffered_warning_lights') or
+     (Name = 'toggle_maneuvering_warning_lights') or
+     (Pos('toggle_remote_control_lighting_',Name)=1) or
+     (Name = 'toggle_EPK') or (Name = 'toggle_direction_of_movement') then
+  begin
+    Result.AxisY := 0;
+    Result.AxisZ := -1;
+  end;
+  if Name = 'toggle_EPK' then Result.Values[1] := 90;
   if (Name = 'toggle_conditioner_cabin') or
      (Name = 'toggle_ventilation_cabin') then
   begin
@@ -384,7 +422,7 @@ begin
   end
   else if Name = 'toggle_direction_of_movement' then
   begin
-    Result.AxisY := 1;
+    Result.AxisZ := 1;
     Result.Values[0] := -180; Result.Values[1] := -90; Result.Values[2] := 0;
     Result.ValueCount := 3;
   end
@@ -406,31 +444,13 @@ begin
   end;
 end;
 
-function NewCabTransform(const Name: AnsiString;
-  ItemType: TNewCabItemType): TNewCabTransform;
+procedure OrientCabPart(const Name:AnsiString);
 begin
-  FillChar(Result, SizeOf(Result), 0);
-
-  // Р’Р°Р¶РЅРѕ: PreRotate Р·Р°РґР°С‘С‚СЃСЏ РґРѕ XML-Р°РЅРёРјР°С†РёРё, Pivot вЂ” РІ РєРѕРѕСЂРґРёРЅР°С‚Р°С… DMD.
-
-  // Р­РєСЃРїРѕСЂС‚ СѓР¶Рµ СЃРѕС…СЂР°РЅСЏРµС‚ РёСЃС…РѕРґРЅРѕРµ РЅСѓР»РµРІРѕРµ РїРѕР»РѕР¶РµРЅРёРµ РјРѕРґРµР»Рё. РќРµ СЃРјРµС‰Р°РµРј
-  // pivot РёСЃРєСѓСЃСЃС‚РІРµРЅРЅРѕ: РЅСѓР»РµРІРѕР№ transform РґРѕР»Р¶РµРЅ СЃРѕРІРїР°РґР°С‚СЊ СЃ СЌРєСЃРїРѕСЂС‚РѕРј.
-  if ItemType = nciToggle then
-  begin
-    Result.PivotX := 0;
-    Result.PivotY := 0;
-    Result.PivotZ := 0;
-  end;
-
-  // РРјРµРЅРѕРІР°РЅРЅС‹Рµ РїРѕРїСЂР°РІРєРё РѕСЃС‚Р°РІР»РµРЅС‹ РѕС‚РґРµР»СЊРЅС‹РјРё РІРµС‚РєР°РјРё, С‡С‚РѕР±С‹ РЅРµ СЃРјРµС€РёРІР°С‚СЊ
-  // РіРµРѕРјРµС‚СЂРёСЋ РєРѕРЅРєСЂРµС‚РЅРѕР№ РјРѕРґРµР»Рё СЃ РѕР±С‰РµР№ РѕСЃСЊСЋ XML.
-  if Name = 'toggle_direction_of_movement' then
-  begin
-    Result.PreRotateX := 0;
-    Result.PreRotateY := 0;
-    Result.PreRotateZ := 0;
-  end;
-
+  if Name='button_microphone' then begin glTranslatef(0,0,MicTravel);Exit end;
+  // The DMD stores local vertices. Apply the static node transform first.
+  if Pos('azv_',Name)=1 then begin glRotatef(-80,1,0,0);Exit end;
+  if Name='pult_light' then begin glScalef(3,3,3);Exit end;
+  {$I RA3CabAxes.inc}
 end;
 
 function NewCabAnimValue(const Spec: TNewCabAnimSpec;
@@ -441,11 +461,18 @@ var
 begin
   Result := 0;
   if Spec.ValueCount = 0 then Exit;
+  if Item.Name='arrow_voltmeter_24v' then begin Result:=86*AnalogSignal[SIGNAL_ARROW_VOLT_24V];Exit end;
+  if Item.Name='arrow_voltmeter_110v' then begin Result:=98*AnalogSignal[SIGNAL_ARROW_VOLT_110V];Exit end;
+  if Item.ItemType = nciDimmer then
+  begin
+    Result := Toggle3State[ItemIndex]*3.6;
+    Exit;
+  end;
 
   if Spec.Mode = ncamTranslation then
   begin
-    // PressOffset РѕСЃС‚Р°С‘С‚СЃСЏ СЃРіР»Р°Р¶РµРЅРЅС‹Рј СЃРѕСЃС‚РѕСЏРЅРёРµРј РЅР°Р¶Р°С‚РёСЏ, РЅРѕ РІРµР»РёС‡РёРЅР°
-    // Р±РµСЂС‘С‚СЃСЏ РёР· РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРіРѕ XML, Р° РЅРµ РёР· РїСЂРѕРёР·РІРѕР»СЊРЅРѕРіРѕ dz.
+    // PressOffset остаётся сглаженным состоянием нажатия, но величина
+    // берётся из оригинального XML, а не из произвольного dz.
     if NEWCAB_PRESS_DEPTH <> 0 then
       pressRatio := Item.PressOffset / NEWCAB_PRESS_DEPTH
     else
@@ -470,8 +497,8 @@ end;
 procedure ApplyNewCabAnim(const Spec: TNewCabAnimSpec; Value: Single;
   const Transform: TNewCabTransform);
 begin
-  // T * P * Rpre * Ranim * (-P). Р­С‚Рѕ С‚Р° Р¶Рµ СЃС…РµРјР°, С‡С‚Рѕ matrix * rotate РІ
-  // RRS, С‚РѕР»СЊРєРѕ pivot С…СЂР°РЅРёС‚СЃСЏ РѕС‚РґРµР»СЊРЅРѕ, РїРѕС‚РѕРјСѓ С‡С‚Рѕ DMD РЅРµ С…СЂР°РЅРёС‚ node tree.
+  // T * P * Rpre * Ranim * (-P). Это та же схема, что matrix * rotate в
+  // RRS, только pivot хранится отдельно, потому что DMD не хранит node tree.
   if (Transform.PivotX <> 0) or (Transform.PivotY <> 0) or
      (Transform.PivotZ <> 0) then
     Position3D(Transform.PivotX, Transform.PivotY, Transform.PivotZ);
@@ -499,13 +526,31 @@ end;
 
 var
   NewCabItems:           array of TNewCabItem;
-  NewCabFolderTex:       array of TFolderTexCache;  // РєСЌС€ С‚РµРєСЃС‚СѓСЂ РїРѕ РёРјРµРЅРё РїР°РїРєРё
+  NewCabFolderTex:       array of TFolderTexCache;  // кэш текстур по имени папки
   RA3_NewCabInitialized: Boolean = False;
   HoveredNewCabIdx:      Integer = -1;
 
+
+function CabFocused: Boolean;
+var pid: DWORD;
+begin
+  
+  pid := 0;
+  GetWindowThreadProcessId(GetForegroundWindow, @pid);
+  Result := (pid = GetCurrentProcessId) and not InstructorOpen;
+end;
+
+function FreecamOwnsKey(Key:Integer):Boolean;
+begin
+  Result:=FreecamEnabled and ((Key=VK_SPACE) or
+    ((FreecamControlMode=0) and (Key in [Ord('W'),Ord('A'),Ord('S'),Ord('D')])) or
+    ((FreecamControlMode=1) and (Key in [VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT])))
+end;
+
 function IsKeyDownEx(Key: Integer): Boolean;
 begin
-  Result := (GetAsyncKeyState(Key) and $8000) <> 0;
+  
+  Result := not FreecamOwnsKey(Key) and CabFocused and ((GetAsyncKeyState(Key) and $8000) <> 0);
 end;
 
 procedure SyncHoverModeWithSettings;
@@ -515,134 +560,46 @@ begin
   want := IsRA3HoverEnabled;
   if want = HoverMode then Exit;
   HoverMode := want;
-  // ZDS-Booster: hover-РїР°С‚С‡ ($743B9E NOP) Рё СЃРёСЃС‚РµРјРЅС‹Р№ РєСѓСЂСЃРѕСЂ РѕС‚РєР»СЋС‡РµРЅС‹ вЂ”
-  // РѕСЂРёРµРЅС‚Р°С†РёСЏ С‚РѕР»СЊРєРѕ РїРѕ Р¶С‘Р»С‚РѕР№ РїРѕРґСЃРІРµС‚РєРµ СЂС‹С‡Р°РіР° РІ DrawController/DrawBrake.
-  if not HoverMode then
-    DraggingController := False;
-end;
+  // ZDS-Booster: hover-патч ($743B9E NOP) и системный курсор отключены —
+  // ориентация только по жёлтой подсветке рычага в DrawController/DrawBrake.
 
-// РџСЂРѕРІРµСЂРєР° РїРѕРїР°РґР°РЅРёСЏ РєСѓСЂСЃРѕСЂР° РІ В«РєР°РїСЃСѓР»СѓВ» РІРґРѕР»СЊ РѕС‚СЂРµР·РєР° Aв†’B РІ СЌРєСЂР°РЅРЅС‹С… РєРѕРѕСЂРґРёРЅР°С‚Р°С…
-function HitCapsule2D(const A, B: TPoint; px, py, radius: Integer): Boolean;
-var
-  abx, aby, apx, apy, t: Single;
-  len2: Single;
-  cx, cy, dx, dy: Single;
-begin
-  abx := B.X - A.X; aby := B.Y - A.Y;
-  apx := px - A.X;  apy := py - A.Y;
-  len2 := abx*abx + aby*aby;
-  if len2 < 0.0001 then t := 0
-  else t := (apx*abx + apy*aby) / len2;
-  if t < 0 then t := 0 else if t > 1 then t := 1;
-  cx := A.X + t * abx;
-  cy := A.Y + t * aby;
-  dx := px - cx; dy := py - cy;
-  Result := (dx*dx + dy*dy) < (radius * radius);
 end;
 
 procedure UpdateButtonsHoverAndClick;
-var
-  v: TVertex;
-  p: TPoint;
-  dx, dy: Integer;
-  lb: Boolean;
-  r2: Integer;
+var lb:Boolean;
 begin
-  lb := IsKeyDownEx(VK_LBUTTON);
-
-  HoveredRB := False;
-  HoveredRBS := False;
-
-  r2 := 40 * 40;
-
-  // =========================
-  // RB
-  // =========================
-  v.X := RB_X;
-  v.Y := RB_Y;
-  v.Z := RB_Z;
-  p := Get2DPos(v);
-
-  dx := p.X - Round(MoveXcoord);
-  dy := p.Y - Round(MoveYcoord);
-
-  if (dx*dx + dy*dy) < r2 then
+  lb:=IsKeyDownEx(VK_LBUTTON);
+  if (HoveredNewCabIdx>=0) or DraggingController or DraggingBrake or not CabFocused then
   begin
-    HoveredRB := True;
-
-    if lb then
-      RB_Target := -0.004
-    else
-      RB_Target := 0;
-  end
-  else
-    RB_Target := 0;
-
-  // =========================
-  // RBS
-  // =========================
-  v.X := RBS_X;
-  v.Y := RBS_Y;
-  v.Z := RBS_Z;
-  p := Get2DPos(v);
-
-  dx := p.X - Round(MoveXcoord);
-  dy := p.Y - Round(MoveYcoord);
-
-  if (dx*dx + dy*dy) < r2 then
-  begin
-    HoveredRBS := True;
-
-    if lb then
-      RBS_Target := -0.006
-    else
-      RBS_Target := 0;
-  end
-  else
-    RBS_Target := 0;
+    HoveredRB:=False;HoveredRBS:=False;HoveredRBP:=False
+  end;
+  // Hold the original plunger even when it travels out from under the pointer.
+  if lb and not LastButtonsLMB and (HoveredRB or HoveredRBS) and CabFocused then begin
+    UpperRB:=HoveredRBS;AssistantRB:=HoveredRBP;
+    RBWindow:=GetForegroundWindow;
+    PostMessage(RBWindow,WM_KEYDOWN,VK_SPACE,$00390001)
+  end;
+  RB_Target:=0;RBS_Target:=0;RBP_Target:=0;
+  if RBWindow<>0 then begin
+    if not lb then begin
+      PostMessage(RBWindow,WM_KEYUP,VK_SPACE,Integer($C0390001));
+      RBWindow:=0
+    end else if UpperRB then RBS_Target:=-0.010
+    else if AssistantRB then RBP_Target:=-0.004
+    else RB_Target:=-0.004
+  end;
+  LastButtonsLMB:=lb
 end;
 
-
-
-procedure UpdateHover;
-var
-  v: TVertex;
-  pTop, pBot, pCenter: TPoint;
-  px, py, dx, dy, rr: Integer;
-begin
-  SyncHoverModeWithSettings;
-
-  HoveredController := False;
-  HoveredBrake := False;
-
-  // ZDS-Booster: hit-test РґРµР»Р°РµС‚СЃСЏ Р’РЎР•Р“Р”Рђ (СЂР°РЅСЊС€Рµ Р±С‹Р» РїРѕРґ `if HoverMode`,
-  // РЅРѕ С‚РѕРіРґР° CameraResetPatch РЅРµ РјРѕРі С‡РёС‚Р°С‚СЊ С„Р»Р°РіРё РµСЃР»Рё RA3-РїРѕРґСЃРІРµС‚РєР°
-  // РІС‹РєР»СЋС‡РµРЅР° РІ РЅР°СЃС‚СЂРѕР№РєР°С…). РџРѕРґСЃРІРµС‚РєР°/РґСЂР°Рі вЂ” РѕС‚РґРµР»СЊРЅС‹Р№ РІРѕРїСЂРѕСЃ, СЂСѓР»РёС‚СЃСЏ
-  // HoverMode РІРЅСѓС‚СЂРё Draw* Рё РѕР±СЂР°Р±РѕС‚С‡РёРєРѕРІ Р›РљРњ.
-  px := Round(MoveXcoord);
-  py := Round(MoveYcoord);
-  rr := HOVER_RADIUS_PX * HOVER_RADIUS_PX;
-
-  // РљР°РїСЃСѓР»Р° РјРµР¶РґСѓ РѕСЃРЅРѕРІР°РЅРёРµРј Рё РІРµСЂС…СѓС€РєРѕР№ РєРѕРЅС‚СЂРѕР»Р»РµСЂР°
-  v.X := CONTROLLER_POS_X; v.Y := CONTROLLER_POS_Y; v.Z := CONTROLLER_POS_Z;
-  pBot := Get2DPos(v);
-  v.X := CONTROLLER_TOP_X; v.Y := CONTROLLER_TOP_Y; v.Z := CONTROLLER_TOP_Z;
-  pTop := Get2DPos(v);
-  if HitCapsule2D(pBot, pTop, px, py, HOVER_RADIUS_PX) then
-    HoveredController := True;
-
-  // РўРѕСЂРјРѕР·РЅРѕР№ вЂ” РєСЂСѓРіРѕРІР°СЏ Р·РѕРЅР°
-  v.X := BRAKE_POS_X; v.Y := BRAKE_POS_Y; v.Z := BRAKE_POS_Z;
-  pCenter := Get2DPos(v);
-  dx := pCenter.X - px; dy := pCenter.Y - py;
-  if (dx*dx + dy*dy) < rr then
-    HoveredBrake := True;
-
-  // ZDS-Booster: hover-РїР°С‚С‡ ($743B9E NOP) РїРѕР»РЅРѕСЃС‚СЊСЋ РѕС‚РєР»СЋС‡С‘РЅ. Hovered*
-  // С„Р»Р°РіРё РїРѕ-РїСЂРµР¶РЅРµРјСѓ РІС‹С‡РёСЃР»СЏСЋС‚СЃСЏ (РёСЃРїРѕР»СЊР·СѓСЋС‚СЃСЏ РґР»СЏ РїРѕРґСЃРІРµС‚РєРё Рё hit-С‚РµСЃС‚Р°
-  // drag'Р° РєРѕРЅС‚СЂРѕР»Р»РµСЂР°/С‚РѕСЂРјРѕР·Р°), РЅРѕ РёРіСЂРѕРІРѕР№ code patch Р±РѕР»СЊС€Рµ РЅРµ РґРµР»Р°РµС‚СЃСЏ.
-end;
-
+procedure NewCabLog(const Msg: AnsiString); forward;
+var MotionShell,RenderCar:Integer;
+var TailX,TailY,TailZ,TailHeading,TailGrade,ParentAdjust:Single;
+    TailKnown:Boolean;
+    ActivePulse:Single;DirtBody:Single;FuelPage,ReservePage:Boolean;
+{$I RA3PBR.inc}
+{$I RA3Bogies.inc}
+{$I RA3Exhaust.inc}
+procedure HighlightControl(id:Integer;amount:Single;pressed:Boolean);forward;
 procedure DrawSimpleModel(ModelID: Integer; x, y, z: Single; TextureID: Integer = 0);
 begin
   if ModelID = 0 then Exit;
@@ -650,22 +607,16 @@ begin
   Position3D(x, y, z);
   if TextureID <> 0 then
     SetTexture(TextureID);
-  DrawModel(ModelID, 0, False);
+  PDraw(ModelID, 0, False);
+  if HoverMode and (((ModelID=ButtonRBModelID) and HoveredRB and not HoveredRBP)
+     or ((ModelID=ButtonRBPModelID) and HoveredRBP) or ((ModelID=ButtonRBSModelID) and HoveredRBS)) then
+    HighlightControl(ModelID,1,IsKeyDownEx(VK_LBUTTON));
   EndObj3D;
 end;
 
-var
-  CachedRA3Active: Boolean = False;
-  CachedRA3LocNum: string = '';
-
 function IsRA3Active: Boolean;
 begin
-  if LocNum <> CachedRA3LocNum then
-  begin
-    CachedRA3LocNum := LocNum;
-    CachedRA3Active := Pos('RA3', UpperCase(LocNum)) > 0;
-  end;
-  Result := CachedRA3Active;
+  Result:=DrawFunc3D.RA3NumberSelected
 end;
 
 procedure WriteRA3CameraInit;
@@ -709,7 +660,7 @@ begin
   ButtonRBPModelID  := Load('button_RBP.dmd');
   ButtonRBSModelID  := Load('button_RBS.dmd');
 
-  // ALS-EN (РђР›РЎ-Р•Рќ) green-signal-count blocks
+  // ALS-EN (АЛС-ЕН) green-signal-count blocks
   IndicatorG1ModelID := Load('indicator_LS_G1_M.dmd');
   IndicatorG2ModelID := Load('indicator_LS_G2_M.dmd');
   IndicatorG3ModelID := Load('indicator_LS_G3_M.dmd');
@@ -746,18 +697,26 @@ begin
 
   texPath := arrowPath + 'ra3_11_RGBA.bmp';
   if FileExists(texPath) then
-    ArrowTextureID := LoadTextureFromFile(texPath, 0, -1);
+    ArrowTextureID := PLoad(texPath, 0, -1);
 
   // Textures
   texPath := basePath + 'ra3_22_RGBA.bmp';
   if FileExists(texPath) then
-    ControllerTextureID := LoadTextureFromFile(texPath, 0, -1);
+    ControllerTextureID := PLoad(texPath, 0, -1);
 
   texPath := basePath + 'ra3_21_RGBA.bmp';
   if FileExists(texPath) then
-    ALSTextureID := LoadTextureFromFile(texPath, 0, -1);
+    ALSTextureID := PLoad(texPath, 0, -1);
 end;
 
+const GearRoot='C:\ZDSimulator55.008new\ra3\gear01801\';
+var BodyTags:array of Integer;
+    ShaftMesh:array[0..1] of Integer;
+    ShaftTexture:Integer;
+    GearModels:array[5..8] of Integer;
+    GearTex:array[4..5] of Integer;
+    StepL,StepR:Double;
+    DeploySteps:Boolean;
 procedure InitLocoRA3;
 var
   sr, sr2: TSearchRec;
@@ -766,35 +725,36 @@ var
 begin
   if RA3_LocoInitialized then Exit;
   RA3_LocoInitialized := True;
+  LoadMotion;MotionShell:=Moving[1,0];
 
-  // РџРµСЂРµС…РѕРґ СЃ loco/ РЅР° newmodel/ вЂ” РѕР±РЅРѕРІР»С‘РЅРЅР°СЏ 3D-РјРѕРґРµР»СЊ Р Рђ-3 (3 РєРѕР»РµСЃРЅС‹Рµ РїР°СЂС‹
-  // РІРјРµСЃС‚Рѕ 4, РѕС‚РґРµР»СЊРЅС‹С… С„Р°Р№Р»РѕРІ С‚РµР»РµРіРё РЅРµС‚ вЂ” РѕРЅР° РІС…РѕРґРёС‚ РІ main.dmd).
+  // Переход с loco/ на newmodel/ — обновлённая 3D-модель РА-3 (3 колесные пары
+  // вместо 4, отдельных файлов телеги нет — она входит в main.dmd).
   basePath := 'C:\ZDSimulator55.008new\ra3\newmodel\';
 
-  WheelModelIDs[0] := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #15\wheelset_1.dmd', 0, False);
-  WheelModelIDs[1] := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #15\wheelset_2.dmd', 0, False);
-  WheelModelIDs[2] := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #15\wheelset_3.dmd', 0, False);
-  // wheelset_4 РЅРµС‚ РІ newmodel вЂ” Р±РµСЂС‘Рј fallback РёР· СЃС‚Р°СЂРѕРіРѕ loco/ РµСЃР»Рё РµСЃС‚СЊ
-  if FileExists('C:\ZDSimulator55.008new\ra3\newmodel\Material #15\wheelset_4.dmd') then
-    WheelModelIDs[3] := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #15\wheelset_4.dmd', 0, False)
-  else if FileExists('C:\ZDSimulator55.008new\ra3\loco\Material10.001\wheelset_4.dmd') then
-    WheelModelIDs[3] := LoadModel('C:\ZDSimulator55.008new\ra3\loco\Material10.001\wheelset_4.dmd', 0, False)
-  else
-    WheelModelIDs[3] := 0;
-
-  // Р’ newmodel РЅРµС‚ РѕС‚РґРµР»СЊРЅС‹С… telega_motor/telega_nemotor вЂ” telega
-  // РІРєР»СЋС‡РµРЅР° РІ main.dmd СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓСЋС‰РёС… Material-РїР°РїРѕРє (СЂРµРЅРґРµСЂСЏС‚СЃСЏ С‡РµСЂРµР·
-  // РѕР±С‰РёР№ РїСЂРѕС…РѕРґ РїРѕ LocoModelIDs РЅРёР¶Рµ).
-  TelegaMotorID   := 0;
+  for i:=0 to 3 do begin
+    WheelModelIDs[i]:=LoadModel(GearRoot+'6_'+IntToStr(i+11)+'.dmd',0,False);
+    NewCabLog(Format('RA3 RRS wheelset %d model=%d',[i+1,WheelModelIDs[i]]))
+  end;
+  if FileExists(GearRoot+'6_0.dmd') then begin
+    LoadTruckFrames(0,GearRoot);
+    for i:=0 to 1 do if FileExists(GearRoot+'7_'+IntToStr(22+i)+'.dmd') then
+      ShaftMesh[i]:=LoadModel(GearRoot+'7_'+IntToStr(22+i)+'.dmd',0,False);
+    ShaftTexture:=PLoad(basePath+'Material #18\ra3_7_RGBA.bmp',0,-1);
+    NewCabLog(Format('RA3 shafts=%d/%d tex=%d',[ShaftMesh[0],ShaftMesh[1],ShaftTexture]));
+    TelegaMotorID:=LoadModel(GearRoot+'6_0.dmd',0,False);
+    for i:=5 to 8 do GearModels[i]:=LoadModel(GearRoot+IntToStr(4+Ord(i>=7))+'_'+IntToStr(i)+'.dmd',0,False);
+    for i:=4 to 5 do GearTex[i]:=PLoad(GearRoot+'ra3_'+IntToStr(i)+'_RGBA.bmp',0,-1);
+    NewCabLog(Format('RA3 frame=%d steps=%d/%d guides=%d/%d',[TelegaMotorID,GearModels[5],GearModels[6],GearModels[7],GearModels[8]]))
+  end;
   TelegaNemotorID := 0;
 
-  // РўРµРєСЃС‚СѓСЂР° РґР»СЏ wheelsets (Р±РµСЂС‘С‚СЃСЏ С‚Р° Р¶Рµ С‡С‚Рѕ Сѓ Material #15 main.dmd).
+  // Текстура для wheelsets (берётся та же что у Material #15 main.dmd).
   texPath := 'C:\ZDSimulator55.008new\ra3\newmodel\Material #15\ra3_6_RGBA.bmp';
   if FileExists(texPath) then
-    TelegaTextureID := LoadTextureFromFile(texPath, 0, -1);
+    TelegaTextureID := PLoad(texPath, 0, -1);
 
-  // в”Ђв”Ђ KUZOVVNESH (РІРЅРµС€РЅРёР№ РєСѓР·РѕРІ, РїРёРІРѕС‚ Y=-1.198, Z=2.363) Рё РїР°СЃСЃ. РґРІРµСЂРё в”Ђв”Ђ
-  // РўРµРєСЃС‚СѓСЂР° Сѓ РІСЃРµС… РѕР±С‰Р°СЏ вЂ” Material #12.001\ra3_1_RGBA.bmp.
+  // -- KUZOVVNESH (внешний кузов, пивот Y=-1.198, Z=2.363) и пасс. двери --
+  // Текстура у всех общая — Material #12.001\ra3_1_RGBA.bmp.
   KuzovVneshModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\KUZOVVNESH.dmd', 0, False);
   PassDoorLLModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\passdoor_ll.dmd', 0, False);
   PassDoorLRModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\passdoor_lr.dmd', 0, False);
@@ -802,7 +762,7 @@ begin
   PassDoorRRModelID := LoadModel('C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\passdoor_rr.dmd', 0, False);
   texPath := 'C:\ZDSimulator55.008new\ra3\newmodel\Material #12.001\ra3_1_RGBA.bmp';
   if FileExists(texPath) then begin
-    KuzovVneshTextureID := LoadTextureFromFile(texPath, 0, -1);
+    KuzovVneshTextureID := PLoad(texPath, 0, -1);
     PassDoorTextureID   := KuzovVneshTextureID;
   end;
 
@@ -821,7 +781,7 @@ begin
         if not DirectoryExists(matPath) then
           Continue;
 
-        // --- С‚РµРєСЃС‚СѓСЂР° ---
+        // --- текстура ---
         texPath := '';
         if FileExists(matPath + 'ra3_1_RGBA.bmp') then texPath := matPath + 'ra3_1_RGBA.bmp'
         else if FileExists(matPath + 'ra3_2_RGBA.bmp') then texPath := matPath + 'ra3_2_RGBA.bmp'
@@ -842,14 +802,15 @@ begin
         else if FileExists(matPath + 'ra3_17_RGBA.bmp') then texPath := matPath + 'ra3_17_RGBA.bmp'
         else if FileExists(matPath + 'ra3_18_RGBA.bmp') then texPath := matPath + 'ra3_18_RGBA.bmp';
 
-        // --- Р·Р°РіСЂСѓР¶Р°РµРј Р’РЎР• .dmd ---
+        // --- загружаем ВСЕ .dmd ---
         if FindFirst(matPath + '*.dmd', faAnyFile, sr2) = 0 then
         begin
 repeat
-  // РџСЂРѕРїСѓСЃРєР°РµРј РјРѕРґРµР»Рё РєРѕС‚РѕСЂС‹Рµ СѓР¶Рµ Р·Р°РіСЂСѓР¶РµРЅС‹ СЏРІРЅРѕ СЃ РїСЂРёРІСЏР·РєРѕР№ Рє РїРёРІРѕС‚Сѓ:
-  // wheelsets, KUZOVVNESH, passdoor_*. РћРЅРё СЂРёСЃСѓСЋС‚СЃСЏ С‡РµСЂРµР· DrawWheels /
-  // DrawKuzovVnesh / DrawPassDoors СЃ РїСЂР°РІРёР»СЊРЅС‹РјРё Position3D.
-  if (Pos('wheelset', LowerCase(sr2.Name)) > 0)
+  // Пропускаем модели которые уже загружены явно с привязкой к пивоту:
+  // wheelsets, KUZOVVNESH, passdoor_*. Они рисуются через DrawWheels /
+  // DrawKuzovVnesh / DrawPassDoors с правильными Position3D.
+  if SameText(sr.Name,'Material #23') then Continue;
+  if ((TelegaMotorID<>0) and (SameText(sr.Name,'Material #15') or SameText(sr.Name,'Material #17'))) or (Pos('wheelset', LowerCase(sr2.Name)) > 0)
      or (Pos('kuzovvnesh', LowerCase(sr2.Name)) > 0)
      or (Pos('passdoor',  LowerCase(sr2.Name)) > 0) then
     Continue;
@@ -859,10 +820,20 @@ repeat
 
   LocoModelIDs[High(LocoModelIDs)] :=
     LoadModel(matPath + sr2.Name, 0, False);
+  SetLength(BodyTags,Length(LocoModelIDs));
+  if SameText(sr2.Name,'main.dmd') then begin
+    if SameText(sr.Name,'Material #13.001') then BodyTags[High(BodyTags)]:=2;
+    if SameText(sr.Name,'Material #14.001') then BodyTags[High(BodyTags)]:=3;
+    if SameText(sr.Name,'Material #17.001') then BodyTags[High(BodyTags)]:=4;
+    if SameText(sr.Name,'Material #18') and (LastPart[7]>0) and (ShaftMesh[0]<>0) and (ShaftMesh[1]<>0) then begin
+      GearDetail:=LocoModelIDs[High(LocoModelIDs)];BodyTags[High(BodyTags)]:=7
+    end
+  end;
+  if SameText(sr.Name,'Material #20') then NumberDecalID:=LocoModelIDs[High(LocoModelIDs)];
 
   if texPath <> '' then
     LocoTextureIDs[High(LocoTextureIDs)] :=
-      LoadTextureFromFile(texPath, 0, -1)
+      PLoad(texPath, 0, -1)
   else
     LocoTextureIDs[High(LocoTextureIDs)] := 0;
 
@@ -879,6 +850,7 @@ until FindNext(sr2) <> 0;
   end;
 end;
 
+{$I Middle01803.inc}
 procedure InitWagonRA3;
 var
   sr, sr2: TSearchRec;
@@ -926,6 +898,7 @@ end;
 begin
   if RA3_WagonInitialized then Exit;
   RA3_WagonInitialized := True;
+  if RA3NumberSelected and LoadMiddle01803 then Exit;
 
 RightDoorOffset := 0;
 DoorForwardOffset := 0;
@@ -961,7 +934,7 @@ LeftDoorsOpen := False;
   rgbaNames[17] := 'ra3_17_RGBA.bmp';
   rgbaNames[18] := 'ra3_18_RGBA.bmp';
 
-// === Р”Р’Р•Р Р ===
+// === ДВЕРИ ===
 SetLength(DoorModelIDs, 8);
 SetLength(DoorPos, 8);
 
@@ -975,7 +948,7 @@ DoorModelIDs[5] := LoadModel(basePath + 'Material #4.004\doors\right1_1.dmd', 0,
 DoorModelIDs[6] := LoadModel(basePath + 'Material #4.004\doors\right2.dmd', 0, False);
 DoorModelIDs[7] := LoadModel(basePath + 'Material #4.004\doors\right2_1.dmd', 0, False);
 
-// РєРѕРѕСЂРґРёРЅР°С‚С‹
+// координаты
 DoorPos[0].x :=  1.54027; DoorPos[0].y := -10.364;  DoorPos[0].z := 2.72325;
 DoorPos[1].x :=  1.54086; DoorPos[1].y := -9.72216; DoorPos[1].z := 2.73019;
 DoorPos[2].x :=  1.53711; DoorPos[2].y := 10.3636;  DoorPos[2].z := 2.72394;
@@ -986,7 +959,7 @@ DoorPos[5].x := -1.53756; DoorPos[5].y := -9.72142; DoorPos[5].z := 2.73681;
 DoorPos[6].x := -1.54086; DoorPos[6].y := 9.72214;  DoorPos[6].z := 2.73019;
 DoorPos[7].x := -1.54027; DoorPos[7].y := 10.364;   DoorPos[7].z := 2.72325;
 
-DoorTextureID := LoadTextureFromFile(
+DoorTextureID := PLoad(
   'C:\ZDSimulator55.008new\ra3\wagon\Material #4.004\ra3_27_RGBA.bmp',
   0, -1
 );
@@ -1001,16 +974,16 @@ DoorTextureID := LoadTextureFromFile(
 
       texPath := FindTexture(matPath, False);
 
-      // --- wheelset РѕС‚РґРµР»СЊРЅРѕ ---
+      // --- wheelset отдельно ---
       if (WagonWheelsetID = 0) and FileExists(matPath + 'wheelset.dmd') then
       begin
         WagonWheelsetID := LoadModel(matPath + 'wheelset.dmd', 0, False);
 
         if texPath <> '' then
-          WagonWheelsetTextureID := LoadTextureFromFile(texPath, 0, -1);
+          WagonWheelsetTextureID := PLoad(texPath, 0, -1);
       end;
 
-      // --- РєРѕСЂРїСѓСЃ РІР°РіРѕРЅР° ---
+      // --- корпус вагона ---
       if FindFirst(matPath + '*.dmd', faAnyFile, sr2) = 0 then
       begin
         repeat
@@ -1025,7 +998,7 @@ DoorTextureID := LoadTextureFromFile(
 
           if texPath <> '' then
             WagonTextureIDs[High(WagonTextureIDs)] :=
-              LoadTextureFromFile(texPath, 0, -1)
+              PLoad(texPath, 0, -1)
           else
             WagonTextureIDs[High(WagonTextureIDs)] := 0;
 
@@ -1041,28 +1014,28 @@ DoorTextureID := LoadTextureFromFile(
 end;
 
 var
-  NSVETOFORS_ADDR: Cardinal = $091D4EA8; // РёР· Р°СЃСЃРµРјР±Р»РµСЂР°
+  NSVETOFORS_ADDR: Cardinal = $091D4EA8; // из ассемблера
   POEZD_PTR_ADDR: Cardinal = $0074B52C;
 
 const
-  POEZD_FIRST_WAGON_OFFSET = 108; // РЅР°С‡Р°Р»СЊРЅРѕРµ СЃРјРµС‰РµРЅРёРµ ebx РѕС‚ Р±Р°Р·С‹
-  WAGON_STRIDE = 144;             // 0x90 Р±Р°Р№С‚ РЅР° РІР°РіРѕРЅ
+  POEZD_FIRST_WAGON_OFFSET = 108; // начальное смещение ebx от базы
+  WAGON_STRIDE = 144;             // 0x90 байт на вагон
 
-  // РЎРјРµС‰РµРЅРёСЏ РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕ ebx (СѓРєР°Р·Р°С‚РµР»СЏ РЅР° С‚РµРєСѓС‰РёР№ РІР°РіРѕРЅ)
-  // ebx СѓРєР°Р·С‹РІР°РµС‚ РЅР° РїРѕР»Рµ [+108] РїРµСЂРІРѕРіРѕ РІР°РіРѕРЅР°
-  // РџРѕР·РёС†РёРё С‡РёС‚Р°СЋС‚СЃСЏ РєР°Рє [ebx - 0x6C], [ebx - 0x64], [ebx - 0x2C]
-  REL_OFF_X    = -$6C;  // -108 -> РїРѕР·РёС†РёСЏ X (double)
-  REL_OFF_Y    = -$64;  // -100 -> РїРѕР·РёС†РёСЏ Y (double)
-  REL_OFF_Z    = -$2C;  // -44  -> РїРѕР·РёС†РёСЏ Z (double)
+  // Смещения относительно ebx (указателя на текущий вагон)
+  // ebx указывает на поле [+108] первого вагона
+  // Позиции читаются как [ebx - 0x6C], [ebx - 0x64], [ebx - 0x2C]
+  REL_OFF_X    = -$6C;  // -108 -> позиция X (double)
+  REL_OFF_Y    = -$64;  // -100 -> позиция Y (double)
+  REL_OFF_Z    = -$2C;  // -44  -> позиция Z (double)
   REL_OFF_ANGZ = -$14;  // -20  -> RotateZ (double)
   REL_OFF_PITCH= -$24;  // -36  -> RotateX/pitch (double)
 
 function GetLocoAngleZ: Single;
 begin
-  // NSVETOFORS[584] РґР»СЏ Р»РѕРєРѕРјРѕС‚РёРІР° вЂ” РёР»Рё РёР· LOCSECTIONS
-  // *((double *)&U__VARIABLES____LOCSECTIONS + 61) вЂ” СЌС‚Рѕ RotateZ Р»РѕРєРѕРјРѕС‚РёРІР°
-  // РќРѕ РїСЂРѕС‰Рµ РІР·СЏС‚СЊ U__VARIABLES____PREVLOKANGLEZDEG
-  Result := PSingle(_addrLocoAngle)^;  // off_74B4F4 = PREVLOKANGLEZDEG (РЅСѓР¶РЅРѕ СѓС‚РѕС‡РЅРёС‚СЊ)
+  // NSVETOFORS[584] для локомотива — или из LOCSECTIONS
+  // *((double *)&U__VARIABLES____LOCSECTIONS + 61) — это RotateZ локомотива
+  // Но проще взять U__VARIABLES____PREVLOKANGLEZDEG
+  Result := PSingle(_addrLocoAngle)^;  // off_74B4F4 = PREVLOKANGLEZDEG (нужно уточнить)
 end;
 
 function GetWagonAngleZ(wagonIdx: Integer): Single;
@@ -1070,11 +1043,9 @@ var
   i: Integer;
 begin
   i := wagonIdx + 1;
-  // 584 = offset AngleZ (РіСЂР°РґСѓСЃС‹) РІРЅСѓС‚СЂРё NSVETOFORS
+  // 584 = offset AngleZ (градусы) внутри NSVETOFORS
   Result := PDouble(NSVETOFORS_ADDR + Cardinal(144 * i + 584))^;
 end;
-
-
 
 var targetDoor: Single;
 const
@@ -1086,10 +1057,106 @@ var
 var
   baseX, baseY, baseZ: Single;
 
+var DoorL,DoorR:Double;
+    GearTick:Cardinal;
+var DoorStage:Integer;
+procedure StepGear;
+var tick:Cardinal;dt,h:Double;j,last:Integer;live:Boolean;
+ procedure MoveLeaf(var a:Double;opening:Boolean);
+ begin
+   if opening then a:=a+dt/2.2 else a:=a-dt/2.2;
+   if a<0 then a:=0;
+   if a>1 then a:=1;
+ end;
+ function Ease(x:Double):Double;
+ begin
+   if x>1 then x:=1;
+   if x<0 then x:=0;
+   Result:=x*x*(3-2*x)
+ end;
+begin
+ tick:=GetTickCount;
+ if (GearTick=0) or (tick<GearTick) then dt:=0 else dt:=(tick-GearTick)*0.001;
+ GearTick:=tick;
+ if dt>0.15 then dt:=0.15;
+ WheelRotation:=WheelRotation+ReadLineSpeed*dt*180/(0.43*Pi);
+ WheelRotation:=WheelRotation-360*Trunc(WheelRotation/360);
+ WagonWheelRotation:=WheelRotation;
+ for j:=1 to MotorCount(RA3Cars+1) do DieselPhase[j]:=Frac(DieselPhase[j]/(2*Pi)+PackRPM(j)*dt/60)*2*Pi;
+ for j:=0 to 1 do ServiceAngle[j]:=ServiceAngle[j]+EnsureRange(Ord(ServiceOpen[j])*86-ServiceAngle[j],-95*dt,95*dt);
+ PassageAngle:=PassageAngle+EnsureRange(Ord(PassageOpen)*88-PassageAngle,-95*dt,95*dt);
+ WindowSlide:=WindowSlide+EnsureRange(Ord(WindowOpen)*0.46-WindowSlide,-0.36*dt,0.36*dt);
+ if (BladeSpeed>0) or (BladePhase>0) then begin
+   BladePhase:=BladePhase+dt*IfThen(BladeSpeed=2,1.05,0.56);
+   if BladePhase>=1 then begin
+     if BladeSpeed=0 then BladePhase:=0 else BladePhase:=BladePhase-1
+   end
+ end;
+ BladeAngle:=34*(1-Cos(2*Pi*BladePhase));
+ j:=Ord(Network.CabIndex=0);
+ DoorsUnsafe:=ServiceOpen[0] or ServiceOpen[1] or (ServiceAngle[0]+ServiceAngle[1]>0.01)
+   or StoredOpen[j,0] or StoredOpen[j,1] or (StoredService[j,0]+StoredService[j,1]>0.01);
+ last:=EnsureRange(RA3Cars,1,64);h:=dt;
+ for j:=0 to last do with DoorMotion[j] do begin
+   live:=Nodes[j].Connected and (Nodes[j].U110>77);
+   if live and (Nodes[0].Converter or Nodes[last].Converter) then
+     FanRPM[j]:=FanRPM[j]+(480-FanRPM[j])*(1-Exp(-h/1.6))
+   else FanRPM[j]:=FanRPM[j]*Exp(-h/2.7);
+   FanPhase[j]:=Frac(FanPhase[j]/360+FanRPM[j]*h/60)*360;
+   dt:=h*Ord(live)*EnsureRange(Nodes[j].Main/6.5,0.0,1.0);
+   if DeploySteps and LeftDoorsOpen then sl:=Min(0.17,sl+dt*0.34)
+   else if l<=0 then sl:=Max(0.0,sl-dt*0.34);
+   if DeploySteps and RightDoorsOpen then sr:=Min(0.17,sr+dt*0.34)
+   else if r<=0 then sr:=Max(0.0,sr-dt*0.34);
+   // Wait for the footboard before opening. Never close a door just because steps were enabled.
+   if not LeftDoorsOpen or not DeploySteps or (sl>=0.17) then MoveLeaf(l,LeftDoorsOpen or (Nodes[j].ObstructL and (l>0)));
+   if not RightDoorsOpen or not DeploySteps or (sr>=0.17) then MoveLeaf(r,RightDoorsOpen or (Nodes[j].ObstructR and (r>0)));
+   outL:=LOCO_DOOR_X_MAX*Ease(l*5);outR:=LOCO_DOOR_X_MAX*Ease(r*5);
+   sideL:=LOCO_DOOR_SIDE_MAX*Ease((l-0.2)*1.25);sideR:=LOCO_DOOR_SIDE_MAX*Ease((r-0.2)*1.25);
+   DoorsUnsafe:=DoorsUnsafe or (l+r+sl+sr>0)
+ end;
+ DoorL:=DoorMotion[0].l;DoorR:=DoorMotion[0].r;
+ StepL:=DoorMotion[0].sl;StepR:=DoorMotion[0].sr;
+ LeftForwardOffset:=DOOR_FORWARD_MAX*Ease(DoorL*5);
+ DoorForwardOffset:=DOOR_FORWARD_MAX*Ease(DoorR*5);
+ LeftDoorOffset:=DOOR_SIDE_MAX*Ease((DoorL-0.2)*1.25);
+ RightDoorOffset:=DOOR_SIDE_MAX*Ease((DoorR-0.2)*1.25);
+ LocoLeftDoorXOut:=LOCO_DOOR_X_MAX*Ease(DoorL*5);
+ LocoRightDoorXOut:=LOCO_DOOR_X_MAX*Ease(DoorR*5);
+ LocoLeftDoorSide:=LOCO_DOOR_SIDE_MAX*Ease((DoorL-0.2)*1.25);
+ LocoRightDoorSide:=LOCO_DOOR_SIDE_MAX*Ease((DoorR-0.2)*1.25);
+ if DoorStage<>Ord(DoorL=1)+2*Ord(DoorR=1)+4*Ord(DoorL+DoorR+StepL+StepR>0) then begin
+   DoorStage:=Ord(DoorL=1)+2*Ord(DoorR=1)+4*Ord(DoorL+DoorR+StepL+StepR>0);
+   NewCabLog(Format('RA3 doors stage=%d L=%.2f/%.2f R=%.2f/%.2f steps=%.2f/%.2f',[DoorStage,LocoLeftDoorXOut,LocoLeftDoorSide,LocoRightDoorXOut,LocoRightDoorSide,StepL,StepR]))
+ end
+end;
+procedure DrawFrontSign; forward;
+procedure DrawLocoRA3; forward;
+procedure DrawTelega; forward;
+procedure DrawWheels; forward;
+
+procedure DrawTailCab;
+var dx,dy:Single;
+begin
+ dx:=LocoLeftDoorXOut;dy:=LocoLeftDoorSide;
+ LocoLeftDoorXOut:=LocoRightDoorXOut;LocoLeftDoorSide:=LocoRightDoorSide;
+ LocoRightDoorXOut:=dx;LocoRightDoorSide:=dy;
+ WheelRotation:=-WheelRotation;
+ try
+   tailPass:=True;
+   glPushMatrix;try BodyPose;DrawLocoRA3 finally glPopMatrix end;DrawTelega;DrawWheels
+ finally
+   tailPass:=False;
+   WheelRotation:=-WheelRotation;
+   LocoRightDoorXOut:=LocoLeftDoorXOut;LocoRightDoorSide:=LocoLeftDoorSide;
+   LocoLeftDoorXOut:=dx;LocoLeftDoorSide:=dy;
+ end
+end;
 
 procedure DrawWagonRA3;
 var
-  w, i: Integer;
+  w, i, cars: Integer;
+  prevX,prevY,segLen,spacing:Double;
   wagonAngZ: Single;
   locoAngZ, wagAng, diff: Double;
   locoX, locoY, locoZ: Double;
@@ -1111,12 +1178,16 @@ var
     BeginObj3D;
       Position3D(localX + shakeX, localY + shakeY, relZ + shakeZ);
       RotateZ(wagonAngZ + shakeAng);
+      RotateX(wagPitch);
       Position3D(WAGON_CENTER_OFFSET_X, WAGON_CENTER_OFFSET_Y, WAGON_CENTER_OFFSET_Z);
 
       if TexID <> 0 then
         SetTexture(TexID);
 
-      DrawModel(ModelID, 0, False);
+      PDraw(ModelID, 0, False);
+  if HoverMode and (((ModelID=ButtonRBModelID) and HoveredRB and not HoveredRBP)
+     or ((ModelID=ButtonRBPModelID) and HoveredRBP) or ((ModelID=ButtonRBSModelID) and HoveredRBS)) then
+    HighlightControl(ModelID,1,IsKeyDownEx(VK_LBUTTON));
     EndObj3D;
   end;
 
@@ -1127,6 +1198,7 @@ var
     BeginObj3D;
       Position3D(localX, localY, relZ);
       RotateZ(wagonAngZ);
+      RotateX(wagPitch);
 
       Position3D(WAGON_WS_X, offsetY, WAGON_WS_Z);
       RotateX(WagonWheelRotation);
@@ -1134,12 +1206,12 @@ var
       if WagonWheelsetTextureID <> 0 then
         SetTexture(WagonWheelsetTextureID);
 
-      DrawModel(WagonWheelsetID, 0, False);
+      PDraw(WagonWheelsetID, 0, False);
     EndObj3D;
   end;
 
 begin
-  WagonWheelRotation := WagonWheelRotation + StrToFloatDef(GetSpeed, 0) * 0.05;
+
 
   poezdBase := PCardinal(POEZD_PTR_ADDR)^;
   if poezdBase = 0 then Exit;
@@ -1158,51 +1230,15 @@ begin
   speed := Abs(StrToFloatDef(GetSpeed, 0));
   shakeTime := GetTickCount / 1000.0;
 
-// Р»РµРІС‹Рµ РґРІРµСЂРё
-if LeftDoorsOpen then
-begin
-  if LeftForwardOffset < DOOR_FORWARD_MAX then
-    LeftForwardOffset := LeftForwardOffset + DOOR_STEP
-  else if LeftDoorOffset < DOOR_SIDE_MAX then
-    LeftDoorOffset := LeftDoorOffset + DOOR_STEP;
-end
-else
-begin
-  if LeftDoorOffset > 0 then
-    LeftDoorOffset := LeftDoorOffset - DOOR_STEP
-  else if LeftForwardOffset > 0 then
-    LeftForwardOffset := LeftForwardOffset - DOOR_STEP;
-end;
-
-// РїСЂР°РІС‹Рµ РґРІРµСЂРё
-if RightDoorsOpen then
-begin
-  if DoorForwardOffset < DOOR_FORWARD_MAX then
-    DoorForwardOffset := DoorForwardOffset + DOOR_STEP
-  else if RightDoorOffset < DOOR_SIDE_MAX then
-    RightDoorOffset := RightDoorOffset + DOOR_STEP;
-end
-else
-begin
-  if RightDoorOffset > 0 then
-    RightDoorOffset := RightDoorOffset - DOOR_STEP
-  else if DoorForwardOffset > 0 then
-    DoorForwardOffset := DoorForwardOffset - DOOR_STEP;
-end;
-
-// РђРЅРёРјР°С†РёСЏ Р»РѕРєРѕРјРѕС‚РёРІРЅС‹С… РґРІРµСЂРµР№ РІС‹РЅРµСЃРµРЅР° РІ StepLocoDoorsAnim
-// (РІС‹Р·С‹РІР°РµС‚СЃСЏ РёР· DrawLocoRA3 вЂ” РЅРµР·Р°РІРёСЃРёРјРѕ РѕС‚ РІР°РіРѕРЅРѕРІ).
-
-  // =========================
-  // Р’РђР“РћРќР«
-  // =========================
-  for w := 0 to GetWagonCount - 1 do
+  cars:=GetWagonCount;
+  if RA3NumberSelected and (cars>=1) and (cars<=64) then RA3Cars:=cars;
+  prevX:=0;prevY:=0;
+  for w := 0 to cars - 1 do
   begin
     ebxAddr := poezdBase + 108 + Cardinal(w) * 144;
 
     wagPitch := PDouble(ebxAddr - $24)^;
-    if Abs(wagPitch) > 0.1 then
-      Continue;
+    if Abs(wagPitch)>15 then wagPitch:=0;
 
     wagX := PDouble(ebxAddr - $6C)^;
     wagY := PDouble(ebxAddr - $64)^;
@@ -1219,9 +1255,63 @@ end;
     dy := wagY - locoY;
 
     localX := dx * cosA - dy * sinA;
-    localY := (dx * sinA + dy * cosA) * 1.05;
-    relZ := 0;
+    localY := dx * sinA + dy * cosA;
+    if RA3NumberSelected then begin
+      // Retain track curvature while enforcing centre distances from RRS 018.
+      dx:=localX-prevX;dy:=localY-prevY;
+      segLen:=Sqrt(dx*dx+dy*dy);
+      spacing:=CarHalfLength(w,cars)+CarHalfLength(w+1,cars);
+      if cars=TrainLast then spacing:=spacing+CarState[w].Travel-CarState[w+1].Travel;
+      if segLen<0.001 then begin
+        if (w>=64) or not RailFit[w+1].Valid then Exit;
+        segLen:=1
+      end;
+      localX:=prevX+spacing*dx/segLen;localY:=prevY+spacing*dy/segLen;
+      prevX:=localX;prevY:=localY
+    end;
+    if diagnose and (pFrame=1200) then NewCabLog(Format('wagon %d local=%.2f %.2f height=%.3f pitch=%.3f yaw=%.2f',[w,localX,localY,wagZ-locoZ,wagPitch,diff]));
+    relZ:=wagZ-locoZ;
+    if Abs(relZ)>25 then relZ:=0;
 
+    RenderCar:=Min(w+1,64);
+    with DoorMotion[RenderCar] do begin
+      LocoLeftDoorXOut:=outL;LocoRightDoorXOut:=outR;
+      LocoLeftDoorSide:=sideL;LocoRightDoorSide:=sideR;
+      StepL:=sl;StepR:=sr
+    end;
+    if RA3NumberSelected and (cars<=64) and RailFit[RenderCar].Valid then
+      with RailFit[RenderCar] do begin
+        // The host already pitches the whole consist about the leading car.
+        // Use the same rail datum for every vehicle, including the rear cab.
+        localX:=Lateral;localY:=Along;relZ:=Height;wagonAngZ:=Heading;wagPitch:=Slope
+      end;
+    if RA3NumberSelected and (MotorIndex(RenderCar,cars) in [3,4]) then begin
+      BeginObj3D;
+      try
+        InnerHead:=True;
+        if RailFit[0].Valid and RailFit[RenderCar].Valid then glRotatef(RA3ParentPitch,1,0,0);
+        Position3D(localX,localY,relZ);RotateZ(wagonAngZ);RotateX(wagPitch);
+        if MotorIndex(RenderCar,cars)=3 then begin RotateZ(180);DrawTailCab end
+        else begin
+          glPushMatrix;try BodyPose;DrawLocoRA3 finally glPopMatrix end;
+          DrawTelega;DrawWheels
+        end
+      finally InnerHead:=False;EndObj3D end;
+      Continue
+    end;
+    if RA3NumberSelected and (w=cars-1) then begin
+      TailX:=localX;TailY:=localY;TailZ:=relZ;TailHeading:=wagonAngZ;TailGrade:=wagPitch;
+      ParentAdjust:=0;TailKnown:=True;
+      if (cars<=64) and RailFit[0].Valid and RailFit[RenderCar].Valid then ParentAdjust:=RA3ParentPitch;
+      BeginObj3D;
+      try
+        if (cars<=64) and RailFit[0].Valid and RailFit[RenderCar].Valid then
+         glRotatef(RA3ParentPitch,1,0,0);
+       Position3D(localX,localY,relZ);RotateZ(wagonAngZ);RotateX(wagPitch);RotateZ(180);
+        DrawTailCab
+      finally EndObj3D end;
+      Continue
+    end;
     shakeIntensity := speed / 400.0;
     if shakeIntensity > 0.03 then shakeIntensity := 0.03;
 
@@ -1231,15 +1321,26 @@ end;
     shakeAng := Sin(shakeTime * (6.4 + w * 1.5) + w * 13.0) * shakeIntensity * 15.0;
 
     // =========================
-    // Р”Р’Р•Р Р
+    // ДВЕРИ
     // =========================
+    if Length(midParts)>0 then begin
+      BeginObj3D;
+      try
+       if (cars<=64) and RailFit[0].Valid and RailFit[RenderCar].Valid then
+         glRotatef(RA3ParentPitch,1,0,0);
+       Position3D(localX,localY,relZ);RotateZ(wagonAngZ);RotateX(wagPitch);
+       middlePass:=True;DrawMiddle01803
+      finally middlePass:=False;EndObj3D end;
+      Continue
+    end;
     for i := 0 to High(DoorModelIDs) do
     begin
       if DoorModelIDs[i] = 0 then Continue;
 
       BeginObj3D;
-      Position3D(localX, localY, relZ);
-      RotateZ(wagonAngZ);
+      Position3D(localX+shakeX,localY,relZ);
+      RotateZ(wagonAngZ+shakeAng);
+      RotateX(wagPitch);
 
       baseX := DoorPos[i].x;
       baseY := DoorPos[i].y;
@@ -1247,13 +1348,13 @@ end;
 
       if i < 4 then
       begin
-        baseX := baseX + LeftForwardOffset;
-        baseY := baseY + DOOR_Y_DIR[i] * LeftDoorOffset;
+        baseX := baseX + DoorForwardOffset;
+        baseY := baseY + DOOR_Y_DIR[i] * RightDoorOffset;
       end
       else
       begin
-        baseX := baseX - DoorForwardOffset;
-        baseY := baseY + DOOR_Y_DIR[i] * RightDoorOffset;
+        baseX := baseX - LeftForwardOffset;
+        baseY := baseY + DOOR_Y_DIR[i] * LeftDoorOffset;
       end;
 
       Position3D(baseX, baseY, baseZ);
@@ -1261,15 +1362,15 @@ end;
       if DoorTextureID <> 0 then
         SetTexture(DoorTextureID);
 
-      DrawModel(DoorModelIDs[i], 0, False);
+      PDraw(DoorModelIDs[i], 0, False);
       EndObj3D;
     end;
 
-    // РјРѕРґРµР»Рё РІР°РіРѕРЅР°
+    // модели вагона
     for i := 0 to High(WagonModelIDs) do
       DrawModelSafe(WagonModelIDs[i], WagonTextureIDs[i]);
 
-    // РєРѕР»РµСЃРЅС‹Рµ РїР°СЂС‹
+    // колесные пары
     DrawWheelset(WAGON_WS_Y_1);
     DrawWheelset(WAGON_WS_Y_2);
     DrawWheelset(WAGON_WS_Y_3);
@@ -1312,17 +1413,17 @@ begin
     else if FileExists(matPath + 'ra3_20_RGBA.jpg') then texPath := matPath + 'ra3_20_RGBA.jpg';
 
     if texPath <> '' then
-      CabTextureIDs[i] := LoadTextureFromFile(texPath, 0, -1);
+      CabTextureIDs[i] := PLoad(texPath, 0, -1);
   end;
 end;
 
 // ============================================================================
-// NEWCAB вЂ” РїР°СЂСЃРµСЂ objects_data.txt + Р·Р°РіСЂСѓР·С‡РёРє РјРѕРґРµР»РµР№
+// NEWCAB — парсер objects_data.txt + загрузчик моделей
 // ============================================================================
 
-// РРјРµРЅР° РєРѕС‚РѕСЂС‹Рµ РЈР–Р• РѕР±СЂР°Р±Р°С‚С‹РІР°СЋС‚СЃСЏ РІ СЃСѓС‰РµСЃС‚РІСѓСЋС‰РµРј РєРѕРґРµ (dynamic) СЃ СЃРѕР±СЃС‚РІРµРЅРЅРѕР№
-// hover-Р»РѕРіРёРєРѕР№ Рё/РёР»Рё Р°РЅРёРјР°С†РёРµР№ вЂ” РїСЂРѕРїСѓСЃРєР°РµРј РїСЂРё Р·Р°РіСЂСѓР·РєРµ newcab С‡С‚РѕР±С‹ РЅРµ Р±С‹Р»Рѕ
-// РґРІРѕР№РЅРѕРіРѕ СЂРµРЅРґРµСЂР°.
+// Имена которые УЖЕ обрабатываются в существующем коде (dynamic) с собственной
+// hover-логикой и/или анимацией — пропускаем при загрузке newcab чтобы не было
+// двойного рендера.
 function IsNewCabHandledExternally(const N: AnsiString): Boolean;
 begin
   Result :=
@@ -1335,14 +1436,13 @@ begin
     or (N = 'arrow_PM.001')
     or (N = 'arrow_TC1')
     or (N = 'arrow_TC2')
-    or (N = 'arrow_TM')
-    or (N = 'arrow_voltmeter_24v')
-    or (N = 'arrow_voltmeter_110v')
-    // ALS-EN РёРЅРґРёРєР°С‚РѕСЂС‹ вЂ” DrawALSIndicator РІС‹Р±РёСЂР°РµС‚ РѕРґРёРЅ РїРѕ СЃРёРіРЅР°Р»Сѓ
-    or (Pos(AnsiString('indicator_LS_'), N) = 1);
+    or (N = 'display_BLOK') // DrawBLOCK supplies the live surface
+    or (N = 'arrow_TM');
+
+
 end;
 
-// РћРїСЂРµРґРµР»СЏРµРј С‚РёРї СЌР»РµРјРµРЅС‚Р° РїРѕ РїСЂРµС„РёРєСЃСѓ РёРјРµРЅРё.
+// Определяем тип элемента по префиксу имени.
 function NewCabItemTypeFromName(const N: AnsiString): TNewCabItemType;
 begin
   if Pos(AnsiString('button_'), N) = 1 then Result := nciButton
@@ -1350,11 +1450,12 @@ begin
   else if Pos(AnsiString('toggle_'), N) = 1  then Result := nciToggle
   else if Pos(AnsiString('dimmer_'), N) = 1  then Result := nciDimmer
   else if Pos(AnsiString('azv_'), N) = 1     then Result := nciAzv
+  else if Pos('cap_',N)=1 then Result:=nciToggle
   else if Pos(AnsiString('key_'), N) = 1     then Result := nciKey
   else Result := nciGeneric;
 end;
 
-// РџР°СЂСЃРёРј СЃС‚СЂРѕРєСѓ "key: value" РІРѕР·РІСЂР°С‰Р°РµРј value (СЃ РїРѕРґСЂРµР·Р°РЅРёРµРј РїСЂРѕР±РµР»РѕРІ).
+// Парсим строку "key: value" возвращаем value (с подрезанием пробелов).
 function ExtractAfterColon(const Line: AnsiString): AnsiString;
 var
   p: Integer;
@@ -1368,7 +1469,7 @@ begin
     SetLength(Result, Length(Result) - 1);
 end;
 
-// "1.2345" в†’ 1.2345 (РІСЃРµРіРґР° С‚РѕС‡РєР° РєР°Рє СЂР°Р·РґРµР»РёС‚РµР»СЊ, РєР°Рє РІ objects_data.txt).
+// "1.2345" > 1.2345 (всегда точка как разделитель, как в objects_data.txt).
 function ParseFloatDot(const S: AnsiString): Single;
 var
   fs: TFormatSettings;
@@ -1382,9 +1483,9 @@ begin
   Result := StrToFloatDef(string(S), 0.0, fs);
 end;
 
-// РџСЂРѕС‡РёС‚Р°С‚СЊ UTF-8/ASCII С‚РµРєСЃС‚РѕРІС‹Р№ С„Р°Р№Р» С†РµР»РёРєРѕРј РІ AnsiString вЂ” Р±Р°Р№С‚-РІ-Р±Р°Р№С‚.
-// objects_data.txt РїРѕСЃР»Рµ latinization СЂСѓСЃСЃРєРёС… РёРјС‘РЅ СЃРѕСЃС‚РѕРёС‚ С‚РѕР»СЊРєРѕ РёР· ASCII,
-// С‚Р°Рє С‡С‚Рѕ AnsiString СЃСЂР°РІРЅРµРЅРёСЏ СЂР°Р±РѕС‚Р°СЋС‚ РЅР°РїСЂСЏРјСѓСЋ.
+// Прочитать UTF-8/ASCII текстовый файл целиком в AnsiString — байт-в-байт.
+// objects_data.txt после latinization русских имён состоит только из ASCII,
+// так что AnsiString сравнения работают напрямую.
 function LoadTextFileBytes(const FileName: string): AnsiString;
 var
   fs: TFileStream;
@@ -1403,7 +1504,7 @@ begin
   end;
 end;
 
-// Р Р°Р·Р±РёРµРЅРёРµ СЃРѕРґРµСЂР¶РёРјРѕРіРѕ objects_data.txt РЅР° СЃС‚СЂРѕРєРё РїРѕ CR/LF.
+// Разбиение содержимого objects_data.txt на строки по CR/LF.
 procedure SplitLinesAnsi(const S: AnsiString; out Lines: array of AnsiString;
                          var LinesCount: Integer);
 var
@@ -1434,12 +1535,12 @@ begin
   end;
 end;
 
-// РџСЂРµРѕР±СЂР°Р·РѕРІР°РЅРёРµ UTF-8 (РєР°Рє Р»РµР¶РёС‚ РІ objects_data.txt) РІ С‚РµРєСѓС‰СѓСЋ СЃРёСЃС‚РµРјРЅСѓСЋ ANSI
-// РєРѕРґРёСЂРѕРІРєСѓ (Win-1251 РґР»СЏ СЂСѓСЃСЃРєРѕР№ Р»РѕРєР°Р»Рё). Р­С‚Рѕ РЅСѓР¶РЅРѕ РїРѕС‚РѕРјСѓ С‡С‚Рѕ С„Р°Р№Р»РѕРІС‹Рµ
-// РёРјРµРЅР° РєРёСЂРёР»Р»РёС†РµР№ РЅР° NTFS РїРёС€СѓС‚СЃСЏ С‡РµСЂРµР· UTF-16, Рё РїСЂРё РґРѕСЃС‚СѓРїРµ С‡РµСЂРµР· ANSI API
-// (Delphi 2007 string = AnsiString) Windows РєРѕРЅРІРµСЂС‚РёСЂСѓРµС‚ С‡РµСЂРµР· С‚РµРєСѓС‰РёР№
-// codepage. Р•СЃР»Рё РѕСЃС‚Р°РІРёС‚СЊ UTF-8 Р±Р°Р№С‚С‹ вЂ” `FileExists` / `LoadModel` РЅРµ РЅР°Р№РґСѓС‚
-// С„Р°Р№Р» СЃ СЂСѓСЃСЃРєРёРј РёРјРµРЅРµРј.
+// Преобразование UTF-8 (как лежит в objects_data.txt) в текущую системную ANSI
+// кодировку (Win-1251 для русской локали). Это нужно потому что файловые
+// имена кириллицей на NTFS пишутся через UTF-16, и при доступе через ANSI API
+// (Delphi 2007 string = AnsiString) Windows конвертирует через текущий
+// codepage. Если оставить UTF-8 байты — `FileExists` / `LoadModel` не найдут
+// файл с русским именем.
 function Utf8ToAnsiCp(const s: AnsiString): AnsiString;
 var
   ws: WideString;
@@ -1450,9 +1551,9 @@ begin
     Exit;
   end;
   ws := UTF8Decode(s);
-  // Р•СЃР»Рё СЃС‚СЂРѕРєР° РЅРµ РІР°Р»РёРґРЅС‹Р№ UTF-8 (РЅР°РїСЂРёРјРµСЂ, С‡РёСЃС‚Рѕ ASCII СЃ РѕРґРЅРёРј
-  // hi-bit Р±Р°Р№С‚РѕРј), UTF8Decode РІРµСЂРЅС‘С‚ ''. РўРѕРіРґР° РѕСЃС‚Р°РІР»СЏРµРј РѕСЂРёРіРёРЅР°Р» вЂ”
-  // РѕРЅ СѓР¶Рµ РІ Win-1251 / ASCII.
+  // Если строка не валидный UTF-8 (например, чисто ASCII с одним
+  // hi-bit байтом), UTF8Decode вернёт ''. Тогда оставляем оригинал —
+  // он уже в Win-1251 / ASCII.
   if ws = '' then
   begin
     Result := s;
@@ -1461,8 +1562,8 @@ begin
   Result := AnsiString(ws);
 end;
 
-// Р¤РёРЅР°Р»РёР·РёСЂСѓРµС‚ СЂР°РЅРµРµ РЅР°РєРѕРїР»РµРЅРЅС‹Р№ Р±Р»РѕРє (curName/...) Рё РґРѕР±Р°РІР»СЏРµС‚ РµРіРѕ РІ NewCabItems
-// РµСЃР»Рё РёРјСЏ РІР°Р»РёРґРЅРѕРµ Рё РЅРµ РїРѕРјРµС‡РµРЅРѕ РєР°Рє "РѕР±СЂР°Р±Р°С‚С‹РІР°РµС‚СЃСЏ РёР·РІРЅРµ".
+// Финализирует ранее накопленный блок (curName/...) и добавляет его в NewCabItems
+// если имя валидное и не помечено как "обрабатывается извне".
 procedure FlushNewCabBlock(const curName: AnsiString;
                            const curMatFolder: AnsiString;
                            curX, curY, curZ: Single;
@@ -1475,7 +1576,7 @@ begin
   if curName = '' then Exit;
   if curMatFolder = '' then Exit;
 
-  // UTF-8 в†’ Win-1251 РґР»СЏ СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚Рё СЃ FindFirst/FileExists/LoadModel.
+  // UTF-8 > Win-1251 для совместимости с FindFirst/FileExists/LoadModel.
   nameAnsi   := Utf8ToAnsiCp(curName);
   folderAnsi := Utf8ToAnsiCp(curMatFolder);
 
@@ -1496,13 +1597,13 @@ begin
   NewCabItems[High(NewCabItems)] := cur;
 end;
 
-// РџР°СЂСЃРёРј objects_data.txt Рё Р·Р°РїРѕР»РЅСЏРµРј NewCabItems. РџРѕР»СЏ name + material_folder
-// + x/y/z РѕР±СЏР·Р°С‚РµР»СЊРЅС‹; original_name / texture / bmp_tex РїСЂРѕСЃС‚Рѕ РёРіРЅРѕСЂРёСЂСѓРµРј
-// (РѕРЅРё РґР»СЏ РёРЅС„РѕСЂРјР°С†РёРё Blender-СЌРєСЃРїРѕСЂС‚Р°).
+// Парсим objects_data.txt и заполняем NewCabItems. Поля name + material_folder
+// + x/y/z обязательны; original_name / texture / bmp_tex просто игнорируем
+// (они для информации Blender-экспорта).
 //
-// РџРђР РЎРРќР“ РќР• Р—РђР’РРЎРРў РћРў РџРЈРЎРўР«РҐ РЎРўР РћРљ РјРµР¶РґСѓ Р±Р»РѕРєР°РјРё вЂ” РјРѕР№ SplitLinesAnsi РЅРµ
-// СЌРјРёС‚РёС‚ РёС… (CRLF С‚СЂР°РєС‚СѓРµС‚СЃСЏ РєР°Рє РѕРґРёРЅ СЂР°Р·РґРµР»РёС‚РµР»СЊ). РџРѕСЌС‚РѕРјСѓ С„РёРєСЃРёСЂСѓРµРј Р±Р»РѕРє
-// РїСЂРё Р’РЎРўР Р•Р§Р• СЃР»РµРґСѓСЋС‰РµРіРѕ "name:" вЂ” СЌС‚Рѕ РЅР°РґС‘Р¶РЅРµРµ.
+// ПАРСИНГ НЕ ЗАВИСИТ ОТ ПУСТЫХ СТРОК между блоками — мой SplitLinesAnsi не
+// эмитит их (CRLF трактуется как один разделитель). Поэтому фиксируем блок
+// при ВСТРЕЧЕ следующего "name:" — это надёжнее.
 procedure LoadNewCabObjectsData(const FileName: string);
 var
   raw: AnsiString;
@@ -1538,7 +1639,7 @@ begin
 
     if key = 'name' then
     begin
-      // РџРµСЂРµРґ РЅР°С‡Р°Р»РѕРј РЅРѕРІРѕРіРѕ Р±Р»РѕРєР° вЂ” С„РёРЅР°Р»РёР·РёСЂСѓРµРј РїСЂРµРґС‹РґСѓС‰РёР№.
+      // Перед началом нового блока — финализируем предыдущий.
       FlushNewCabBlock(curName, curMatFolder, curX, curY, curZ, curHas);
 
       curName       := val;
@@ -1554,18 +1655,18 @@ begin
       curY := ParseFloatDot(val)
     else if key = 'z' then
       curZ := ParseFloatDot(val);
-    // 'original_name', 'texture', 'bmp_tex' вЂ” РёРіРЅРѕСЂРёСЂСѓРµРј
+    // 'original_name', 'texture', 'bmp_tex' — игнорируем
   end;
 
-  // Р¤РёРЅР°Р»РёР·РёСЂСѓРµРј РїРѕСЃР»РµРґРЅРёР№ Р±Р»РѕРє (РїРѕСЃР»Рµ РїРѕСЃР»РµРґРЅРµРіРѕ "name:" РЅРµС‚ СЃР»РµРґСѓСЋС‰РµРіРѕ).
+  // Финализируем последний блок (после последнего "name:" нет следующего).
   FlushNewCabBlock(curName, curMatFolder, curX, curY, curZ, curHas);
 end;
 
-// РџРѕРёСЃРє/Р·Р°РіСЂСѓР·РєР° С‚РµРєСЃС‚СѓСЂС‹ РІ СѓРєР°Р·Р°РЅРЅРѕР№ РїР°РїРєРµ РјР°С‚РµСЂРёР°Р»Р°. РўР°Рє РєР°Рє РёРјРµРЅР° .bmp
-// РІ РєР°Р¶РґРѕР№ РїР°РїРєРµ СЂР°Р·РЅС‹Рµ (ra3_8_RGBA.bmp, ra3_11_RGBA.bmp, display_MFDU_RGBA.bmp,
-// Рё С‚.Рґ.), РёС‰РµРј РџР•Р Р’Р«Р™ .bmp/.jpg/.png РІ РїР°РїРєРµ С‡РµСЂРµР· FindFirst. РљСЌС€РёСЂСѓРµРј
-// СЂРµР·СѓР»СЊС‚Р°С‚ РІ NewCabFolderTex, С‡С‚РѕР±С‹ РЅРµ РІС‹Р·С‹РІР°С‚СЊ LoadTextureFromFile РјРЅРѕРіРѕ СЂР°Р·
-// РґР»СЏ РѕРґРЅРѕР№ Рё С‚РѕР№ Р¶Рµ РїР°РїРєРё.
+// Поиск/загрузка текстуры в указанной папке материала. Так как имена .bmp
+// в каждой папке разные (ra3_8_RGBA.bmp, ra3_11_RGBA.bmp, display_MFDU_RGBA.bmp,
+// и т.д.), ищем ПЕРВЫЙ .bmp/.jpg/.png в папке через FindFirst. Кэшируем
+// результат в NewCabFolderTex, чтобы не вызывать LoadTextureFromFile много раз
+// для одной и той же папки.
 function GetOrLoadFolderTex(const BasePath: string;
                             const Folder: AnsiString): Integer;
 var
@@ -1575,7 +1676,7 @@ var
   patterns: array[0..3] of string;
   k: Integer;
 begin
-  // РџРѕРёСЃРє РІ РєСЌС€Рµ
+  // Поиск в кэше
   for i := 0 to High(NewCabFolderTex) do
     if NewCabFolderTex[i].Folder = Folder then
     begin
@@ -1596,7 +1697,7 @@ begin
     if FindFirst(matPath + patterns[k], faAnyFile, sr) = 0 then
     begin
       try
-        Result := LoadTextureFromFile(matPath + sr.Name, 0, -1);
+        Result := PLoad(matPath + sr.Name, 0, -1);
       finally
         FindClose(sr);
       end;
@@ -1604,13 +1705,13 @@ begin
     end;
   end;
 
-  // Р’ РєСЌС€ вЂ” РґР°Р¶Рµ РµСЃР»Рё 0 (С‡С‚РѕР±С‹ РЅРµ РїС‹С‚Р°С‚СЊСЃСЏ РіСЂСѓР·РёС‚СЊ РјРЅРѕРіРѕ СЂР°Р· РґР»СЏ РїР°РїРєРё Р±РµР· bmp).
+  // В кэш — даже если 0 (чтобы не пытаться грузить много раз для папки без bmp).
   SetLength(NewCabFolderTex, Length(NewCabFolderTex) + 1);
   NewCabFolderTex[High(NewCabFolderTex)].Folder := Folder;
   NewCabFolderTex[High(NewCabFolderTex)].TexID  := Result;
 end;
 
-// РџСЂРѕРІРµСЂРєР°: РµСЃС‚СЊ Р»Рё СѓР¶Рµ NewCabItems СЃ С‚Р°РєРёРј (Folder, Name).
+// Проверка: есть ли уже NewCabItems с таким (Folder, Name).
 function FindNewCabItemIdx(const Folder, Name: AnsiString): Integer;
 var
   i: Integer;
@@ -1624,10 +1725,10 @@ begin
     end;
 end;
 
-// РџСЂРѕСЃС‚РѕР№ Р»РѕРіРіРµСЂ РґР»СЏ РґРёР°РіРЅРѕСЃС‚РёРєРё newcab. РџРёС€РµС‚ РІ C:\ZDSimulator55.008new\newcab.log.
+// Простой логгер для диагностики newcab. Пишет в newcab.log.
 procedure NewCabLog(const Msg: AnsiString);
 const
-  LogPath = 'C:\ZDSimulator55.008new\newcab.log';
+  LogPath = 'newcab.log';
 var
   fs: TFileStream;
   full: AnsiString;
@@ -1646,10 +1747,12 @@ begin
       fs.Free;
     end;
   except
-    // log РЅРµ РєСЂРёС‚РёС‡РµРЅ
+    // log не критичен
   end;
 end;
 
+var Captured:Integer=-1;
+{$I RA3Pick.inc}
 procedure InitNewCabRA3;
 const
   BasePath = 'C:\ZDSimulator55.008new\ra3\newcab\';
@@ -1666,27 +1769,28 @@ begin
   if RA3_NewCabInitialized then Exit;
   RA3_NewCabInitialized := True;
 
-  if FileExists('C:\ZDSimulator55.008new\newcab.log') then
-    DeleteFile('C:\ZDSimulator55.008new\newcab.log');
+  if FileExists('newcab.log') then
+    DeleteFile('newcab.log');
 
   NewCabLog('=== InitNewCabRA3 start ===');
   NewCabLog(AnsiString('BasePath: ') + AnsiString(BasePath));
 
   if not DirectoryExists(BasePath) then
   begin
-    NewCabLog('!! BasePath does NOT exist вЂ” abort.');
+    NewCabLog('!! BasePath does NOT exist — abort.');
     Exit;
   end;
 
   SetLength(NewCabItems, 0);
   SetLength(NewCabFolderTex, 0);
 
-  // 1) РџР°СЂСЃРёРј РєРѕРѕСЂРґРёРЅР°С‚С‹ + С‚РёРїС‹ + РїР°РїРєСѓ РјР°С‚РµСЂРёР°Р»Р° РёР· objects_data.txt
+  // 1) Парсим координаты + типы + папку материала из objects_data.txt
   LoadNewCabObjectsData(BasePath + 'objects_data.txt');
   NewCabLog(AnsiString('After parse objects_data.txt: NewCabItems = ')
             + AnsiString(IntToStr(Length(NewCabItems))));
 
-  // 2) Р”Р»СЏ РєР°Р¶РґРѕРіРѕ item РіСЂСѓР·РёРј .dmd Рё С‚РµРєСЃС‚СѓСЂСѓ (РїРѕ РёРјРµРЅРё РїР°РїРєРё).
+  SetLength(PickMeshes,Length(NewCabItems));
+  // 2) Для каждого item грузим .dmd и текстуру (по имени папки).
   loadedCount := 0;
   for i := 0 to High(NewCabItems) do
   begin
@@ -1695,7 +1799,9 @@ begin
     if FileExists(modelPath) then
     begin
       NewCabItems[i].ModelID := LoadModel(modelPath, 0, False);
-      if NewCabItems[i].ModelID <> 0 then Inc(loadedCount);
+      if NewCabItems[i].ItemType<>nciGeneric then
+        ReadPickMesh(PickMeshes[i],NewCabItems[i].Name,modelPath);
+      if NewCabItems[i].ModelID <> 0 then Inc(loadedCount) else NewCabLog('RA3 unavailable: '+NewCabItems[i].Name);
     end
     else
     begin
@@ -1711,8 +1817,8 @@ begin
             + AnsiString(IntToStr(Length(NewCabItems))));
   withCoordsCount := Length(NewCabItems);
 
-  // 3) Р”РћРџРћР›РќРРўР•Р›Р¬РќРћ вЂ” РѕР±С…РѕРґРёРј Р’РЎР• РїРѕРґРєР°С‚Р°Р»РѕРіРё newcab Рё РіСЂСѓР·РёРј .dmd
-  //    РєРѕС‚РѕСЂС‹С… РЅРµС‚ РІ objects_data.txt (Р±РµР· РєРѕРѕСЂРґРёРЅР°С‚, hover РґР»СЏ РЅРёС… РЅРµ СЂР°Р±РѕС‚Р°РµС‚).
+  // 3) ДОПОЛНИТЕЛЬНО — обходим ВСЕ подкаталоги newcab и грузим .dmd
+  //    которых нет в objects_data.txt (без координат, hover для них не работает).
   if FindFirst(BasePath + '*', faDirectory, srDir) = 0 then
   begin
     try
@@ -1758,11 +1864,13 @@ begin
     end;
   end;
 
-  // Р¤РёРЅР°Р»СЊРЅР°СЏ СЃС‚Р°С‚РёСЃС‚РёРєР°.
+  // Финальная статистика.
   totalCount := Length(NewCabItems);
+  SetLength(PickMeshes,totalCount);
+  ReadMovingMeshes;
   loadedCount := 0;
   for i := 0 to High(NewCabItems) do
-    if NewCabItems[i].ModelID <> 0 then Inc(loadedCount);
+    if NewCabItems[i].ModelID <> 0 then Inc(loadedCount) else NewCabLog('RA3 unavailable: '+NewCabItems[i].Name);
 
   NewCabLog(AnsiString('=== Final stats ==='));
   NewCabLog(AnsiString('Items total:        ') + AnsiString(IntToStr(totalCount)));
@@ -1786,15 +1894,46 @@ begin
     NewCabLog(AnsiString('  folder="') + NewCabFolderTex[i].Folder
               + AnsiString('" texID=') + AnsiString(IntToStr(NewCabFolderTex[i].TexID)));
 
-  // РРЅРёС†РёР°Р»РёР·РёСЂСѓРµРј РјР°СЃСЃРёРІ СЃРѕСЃС‚РѕСЏРЅРёР№ 3-РїРѕР·РёС†РёРѕРЅРЅС‹С… С‚СѓРјР±Р»РµСЂРѕРІ
+  // Инициализируем массив состояний 3-позиционных тумблеров
   SetLength(Toggle3State, Length(NewCabItems));
   for i := 0 to High(Toggle3State) do
+  begin
     Toggle3State[i] := 0;
+    if NewCabItems[i].ItemType = nciAzv then NewCabItems[i].Toggled := True;
+    if NewCabItems[i].ItemType = nciDimmer then Toggle3State[i] := 100;
+  end;
 end;
 
 procedure DrawTelega;
+var k:Integer;
 begin
-  DrawSimpleModel(TelegaMotorID, 0, 0, 0, TelegaTextureID);
+  if GearDetail<>0 then begin SetTexture(ShaftTexture);DrawMotion(7,GearDetail) end;
+  for k:=0 to 1 do if (GearDetail<>0) and (ShaftMesh[k]<>0) then begin
+    glPushMatrix;
+    PivotTruck(0,0);
+    if k=0 then begin
+      glTranslatef(0,5.070125,0.921788);
+      glRotatef(-3.336*CarRotation(0),0,1,0)
+    end else begin
+      glTranslatef(0,7.284867,0.657199);
+      glRotatef(1.2*CarRotation(0),0,1,0)
+    end;
+    if ShaftTexture<>0 then SetTexture(ShaftTexture);
+    PDraw(ShaftMesh[k],0,False);
+    glPopMatrix
+  end;
+  if SplitFrame(0) then DrawTruckFrames(0,TelegaTextureID) else DrawSimpleModel(TelegaMotorID, 0, 0, 0, TelegaTextureID);
+  glPushMatrix;try BodyPose;
+  if tailPass then begin
+    DrawSimpleModel(GearModels[5],-StepR,0,0,GearTex[4]);
+    DrawSimpleModel(GearModels[6],StepL,0,0,GearTex[4])
+  end else begin
+    DrawSimpleModel(GearModels[5],-StepL,0,0,GearTex[4]);
+    DrawSimpleModel(GearModels[6],StepR,0,0,GearTex[4])
+  end;
+  DrawSimpleModel(GearModels[7],-LocoLeftDoorXOut,0,0,GearTex[5]);
+  DrawSimpleModel(GearModels[8],LocoRightDoorXOut,0,0,GearTex[5]);
+  finally glPopMatrix end;
 end;
 
 procedure DrawWheels;
@@ -1810,145 +1949,96 @@ begin
   Y[2] := -6.64924;
   Y[3] := -8.79924;
 
-  WheelRotation := WheelRotation + StrToFloatDef(GetSpeed, 0) * 0.05;
-
   for i := 0 to 3 do
   begin
     if WheelModelIDs[i] = 0 then Continue;
 
     BeginObj3D;
 
-    Position3D(X, Y[i], Z);
-    RotateX(WheelRotation);
+    PositionAxle(0,i,X,Y[i],Z);
+    RotateX(CarRotation(i));
 
     if TelegaTextureID <> 0 then
       SetTexture(TelegaTextureID);
 
-    DrawModel(WheelModelIDs[i], 0, False);
+    PDraw(WheelModelIDs[i], 0, False);
 
     EndObj3D;
   end;
 end;
 
-// РЁР°Рі Р°РЅРёРјР°С†РёРё Р»РѕРєРѕРјРѕС‚РёРІРЅС‹С… РґРІРµСЂРµР№. Р›РѕРіРёРєР° 1-РІ-1 РєР°Рє Сѓ РІР°РіРѕРЅРЅРѕР№
+// Шаг анимации локомотивных дверей. Логика 1-в-1 как у вагонной
 // (LeftForwardOffset/LeftDoorOffset / DoorForwardOffset/RightDoorOffset),
-// С‚РѕР»СЊРєРѕ РїРµСЂРµРјРµРЅРЅС‹Рµ СЃ РїСЂРµС„РёРєСЃРѕРј Loco Рё С€Р°Рі ~3.3Г— РјРµРґР»РµРЅРЅРµРµ.
+// только переменные с префиксом Loco и шаг ~3.3? медленнее.
 //
-// Р’С‹Р·С‹РІР°РµС‚СЃСЏ РёР· DrawLocoRA3 РєР°Р¶РґС‹Р№ РєР°РґСЂ, С‡С‚РѕР±С‹ Р°РЅРёРјР°С†РёСЏ РЅРµ Р·Р°РІРёСЃРµР»Р°
-// РѕС‚ С‚РѕРіРѕ СЂРёСЃСѓСЋС‚СЃСЏ Р»Рё РІР°РіРѕРЅС‹.
-procedure StepLocoDoorsAnim;
-begin
-  // в”Ђв”Ђ Р›Р•Р’РђРЇ РЎРўРћР РћРќРђ в”Ђв”Ђ
-  if LeftDoorsOpen then
-  begin
-    if LocoLeftDoorXOut < LOCO_DOOR_X_MAX then
-      LocoLeftDoorXOut := LocoLeftDoorXOut + LOCO_DOOR_STEP
-    else if LocoLeftDoorSide < LOCO_DOOR_SIDE_MAX then
-      LocoLeftDoorSide := LocoLeftDoorSide + LOCO_DOOR_STEP;
-  end
-  else
-  begin
-    if LocoLeftDoorSide > 0 then
-      LocoLeftDoorSide := LocoLeftDoorSide - LOCO_DOOR_STEP
-    else if LocoLeftDoorXOut > 0 then
-      LocoLeftDoorXOut := LocoLeftDoorXOut - LOCO_DOOR_STEP;
-  end;
+// Вызывается из DrawLocoRA3 каждый кадр, чтобы анимация не зависела
+// от того рисуются ли вагоны.
 
-  // в”Ђв”Ђ РџР РђР’РђРЇ РЎРўРћР РћРќРђ в”Ђв”Ђ
-  if RightDoorsOpen then
-  begin
-    if LocoRightDoorXOut < LOCO_DOOR_X_MAX then
-      LocoRightDoorXOut := LocoRightDoorXOut + LOCO_DOOR_STEP
-    else if LocoRightDoorSide < LOCO_DOOR_SIDE_MAX then
-      LocoRightDoorSide := LocoRightDoorSide + LOCO_DOOR_STEP;
-  end
-  else
-  begin
-    if LocoRightDoorSide > 0 then
-      LocoRightDoorSide := LocoRightDoorSide - LOCO_DOOR_STEP
-    else if LocoRightDoorXOut > 0 then
-      LocoRightDoorXOut := LocoRightDoorXOut - LOCO_DOOR_STEP;
-  end;
-end;
-
-// Р’РЅРµС€РЅРёР№ РєСѓР·РѕРІ (KUZOVVNESH) СЃ РІСЃС‚СЂРѕРµРЅРЅС‹Рј РїРёРІРѕС‚РѕРј РёР· 3DS Max:
-//   X = 0.000004, Y = -1.19806, Z = 2.36327
 procedure DrawKuzovVnesh;
 begin
   if KuzovVneshModelID = 0 then Exit;
   BeginObj3D;
     Position3D(0.000004, -1.19806, 2.36327);
     if KuzovVneshTextureID <> 0 then SetTexture(KuzovVneshTextureID);
-    DrawModel(KuzovVneshModelID, 0, False);
+    DrawMotion(1,KuzovVneshModelID);
   EndObj3D;
 end;
 
-// РџР°СЃСЃР°Р¶РёСЂСЃРєРёРµ РґРІРµСЂРё (РґРІСѓС…СЃС‚РІРѕСЂС‡Р°С‚С‹Рµ СЃРґРІРёР¶РЅС‹Рµ, Р°РЅРёРјР°С†РёСЏ РєР°Рє Сѓ РІР°РіРѕРЅРѕРІ).
-//   passdoor_ll/lr вЂ” РјРѕРґРµР»СЊРЅР°СЏ "Р»РµРІР°СЏ" СЃС‚РѕСЂРѕРЅР°  (X = -0.107493)
-//   passdoor_rl/rr вЂ” РјРѕРґРµР»СЊРЅР°СЏ "РїСЂР°РІР°СЏ" СЃС‚РѕСЂРѕРЅР° (X = +0.107493)
+// Пассажирские двери (двухстворчатые сдвижные, анимация как у вагонов).
+//   passdoor_ll/lr — модельная "левая" сторона  (X = -0.107493)
+//   passdoor_rl/rr — модельная "правая" сторона (X = +0.107493)
 //
-// Р’РђР–РќРћ: Сѓ РІР°РіРѕРЅРѕРІ LeftDoorsOpen РѕС‚РєСЂС‹РІР°РµС‚ doors РЅР° X=+1.54 (С„РёР·РёС‡РµСЃРєРёР№ +X),
-// Р° Сѓ Р»РѕРєРѕРјРѕС‚РёРІР° РјРѕРґРµР»СЊРЅР°СЏ "ll/lr" вЂ” РЅР° X=-0.107 (С„РёР·РёС‡РµСЃРєРёР№ -X). Р§С‚РѕР±С‹
-// РєР»Р°РІРёС€Р° T (LeftDoorsOpen) РѕС‚РєСЂС‹РІР°Р»Р° С‚Сѓ Р¶Рµ С„РёР·РёС‡РµСЃРєСѓСЋ СЃС‚РѕСЂРѕРЅСѓ С‡С‚Рѕ Сѓ РІР°РіРѕРЅРѕРІ,
-// РЎР’РђРџРђР•Рњ РїСЂРёРІСЏР·РєСѓ:
-//   LeftDoorsOpen  (T) в†’ passdoor_rl/rr (С„РёР·РёС‡РµСЃРєРёР№ +X = wagon left)
-//   RightDoorsOpen (Y) в†’ passdoor_ll/lr (С„РёР·РёС‡РµСЃРєРёР№ -X = wagon right)
-//
-// РџРѕСЌС‚РѕРјСѓ ll/lr РёСЃРїРѕР»СЊР·СѓСЋС‚ LocoRightDoor*, Р° rl/rr РёСЃРїРѕР»СЊР·СѓСЋС‚ LocoLeftDoor*.
+// Local left is -X. DrawTailCab reverses sides once for the rear motor car.
 procedure DrawPassDoors;
 begin
   if PassDoorTextureID <> 0 then SetTexture(PassDoorTextureID);
 
-  // в”Ђв”Ђ passdoor_ll/lr (X=-0.107, С„РёР·РёС‡РµСЃРєРёР№ -X = wagon "right") в”Ђв”Ђ
-  // РђРЅРёРјРёСЂСѓРµС‚СЃСЏ С‡РµСЂРµР· LocoRightDoor* (RightDoorsOpen / РєР»Р°РІРёС€Р° Y).
-  // ll в†’ +Y (РІРЅСѓС‚СЂРµРЅРЅРёР№ РјРµС€ Сѓ ll СЃРјРµС‰С‘РЅ РІ -Y, РїРѕСЌС‚РѕРјСѓ РїСЂРё РћРўРљР Р«РўРР
-  // РЅСѓР¶РЅРѕ С‚РѕР»РєР°С‚СЊ РїРёРІРѕС‚ РІ +Y, С‡С‚РѕР±С‹ СЃС‚РІРѕСЂРєР° СѓС€Р»Р° РѕС‚ С†РµРЅС‚СЂР°).
-  // lr в†’ -Y (СЃРёРјРјРµС‚СЂРёС‡РЅРѕ).
+  // ll > +Y (внутренний меш у ll смещён в -Y, поэтому при ОТКРЫТИИ
+  // нужно толкать пивот в +Y, чтобы створка ушла от центра).
+  // lr > -Y (симметрично).
   if PassDoorLLModelID <> 0 then
   begin
     BeginObj3D;
-      Position3D(-0.107493 - LocoRightDoorXOut,
-                 -0.000001 + LocoRightDoorSide,
+      Position3D(-0.107493 - LocoLeftDoorXOut,
+                 -0.000001 + LocoLeftDoorSide,
                  -1.26512);
       if PassDoorTextureID <> 0 then SetTexture(PassDoorTextureID);
-      DrawModel(PassDoorLLModelID, 0, False);
+      PDraw(PassDoorLLModelID, 0, False);
     EndObj3D;
   end;
 
   if PassDoorLRModelID <> 0 then
   begin
     BeginObj3D;
-      Position3D(-0.107493 - LocoRightDoorXOut,
-                 -0.000001 - LocoRightDoorSide,
-                 -1.26512);
-      if PassDoorTextureID <> 0 then SetTexture(PassDoorTextureID);
-      DrawModel(PassDoorLRModelID, 0, False);
-    EndObj3D;
-  end;
-
-  // в”Ђв”Ђ passdoor_rl/rr (X=+0.107, С„РёР·РёС‡РµСЃРєРёР№ +X = wagon "left") в”Ђв”Ђ
-  // РђРЅРёРјРёСЂСѓРµС‚СЃСЏ С‡РµСЂРµР· LocoLeftDoor* (LeftDoorsOpen / РєР»Р°РІРёС€Р° T).
-  // РЈ СЌС‚РѕР№ СЃС‚РѕСЂРѕРЅС‹ РјРµС€ РїРѕР»РѕРІРёРЅРѕРє РѕСЂРёРµРЅС‚РёСЂРѕРІР°РЅ РїСЂРѕС‚РёРІРѕРїРѕР»РѕР¶РЅРѕ ll/lr,
-  // РїРѕСЌС‚РѕРјСѓ Р·РЅР°РєРё Y С‚РѕР¶Рµ РїСЂРѕС‚РёРІРѕРїРѕР»РѕР¶РЅС‹Рµ (rl в†’ -Y, rr в†’ +Y РїСЂРё РћРўРљР Р«РўРР).
-  if PassDoorRLModelID <> 0 then
-  begin
-    BeginObj3D;
-      Position3D(0.107493 + LocoLeftDoorXOut,
+      Position3D(-0.107493 - LocoLeftDoorXOut,
                  -0.000001 - LocoLeftDoorSide,
                  -1.26512);
       if PassDoorTextureID <> 0 then SetTexture(PassDoorTextureID);
-      DrawModel(PassDoorRLModelID, 0, False);
+      PDraw(PassDoorLRModelID, 0, False);
+    EndObj3D;
+  end;
+
+  // У этой стороны меш половинок ориентирован противоположно ll/lr,
+  // поэтому знаки Y тоже противоположные (rl > -Y, rr > +Y при ОТКРЫТИИ).
+  if PassDoorRLModelID <> 0 then
+  begin
+    BeginObj3D;
+      Position3D(0.107493 + LocoRightDoorXOut,
+                 -0.000001 - LocoRightDoorSide,
+                 -1.26512);
+      if PassDoorTextureID <> 0 then SetTexture(PassDoorTextureID);
+      PDraw(PassDoorRLModelID, 0, False);
     EndObj3D;
   end;
 
   if PassDoorRRModelID <> 0 then
   begin
     BeginObj3D;
-      Position3D(0.107493 + LocoLeftDoorXOut,
-                 -0.000001 + LocoLeftDoorSide,
+      Position3D(0.107493 + LocoRightDoorXOut,
+                 -0.000001 + LocoRightDoorSide,
                  -1.26512);
       if PassDoorTextureID <> 0 then SetTexture(PassDoorTextureID);
-      DrawModel(PassDoorRRModelID, 0, False);
+      PDraw(PassDoorRRModelID, 0, False);
     EndObj3D;
   end;
 end;
@@ -1957,13 +2047,9 @@ procedure DrawLocoRA3;
 var
   i: Integer;
 begin
-  // РЁР°Рі Р°РЅРёРјР°С†РёРё Р»РѕРєРѕРјРѕС‚РёРІРЅС‹С… РґРІРµСЂРµР№ (РЅРµР·Р°РІРёСЃРёРјРѕ РѕС‚ РІР°РіРѕРЅРѕРІ).
-  StepLocoDoorsAnim;
+  // Шаг анимации локомотивных дверей (независимо от вагонов).
 
-  // РІСЂР°С‰РµРЅРёРµ РѕС‚ СЃРєРѕСЂРѕСЃС‚Рё
-  WheelRotation := WheelRotation + StrToFloat(GetSpeed) * 0.05;
-
-  // РЎРЅР°С‡Р°Р»Р° РІСЃС‘ С‡С‚Рѕ РЅР° (0,0,0) вЂ” main.dmd РєРѕСЂРїСѓСЃР°, РґРёСЃРїР»РµРё, РїСЂРѕС‡РµРµ
+  // Сначала всё что на (0,0,0) — main.dmd корпуса, дисплеи, прочее
   for i := 0 to High(LocoModelIDs) do
   begin
     if LocoModelIDs[i] = 0 then
@@ -1977,14 +2063,21 @@ begin
     if LocoTextureIDs[i] <> 0 then
       SetTexture(LocoTextureIDs[i]);
 
-    DrawModel(LocoModelIDs[i], 0, False);
+    if BodyTags[i]<>7 then DrawMotion(BodyTags[i],LocoModelIDs[i]);
 
     EndObj3D;
   end;
 
-  // Р—Р°С‚РµРј РјРѕРґРµР»Рё СЃ СЏРІРЅС‹РјРё РїРёРІРѕС‚Р°РјРё
+  // Затем модели с явными пивотами
+  DrawAuxiliary(False);
   DrawKuzovVnesh;
   DrawPassDoors;
+  ExhaustSocket;
+  if not InnerHead then begin
+    if SignPower then DrawFrontSign;
+    if tailPass then LampGlows(rearFlags,lighting[0]*Ord(Network.CabIndex<>0))
+    else LampGlows(frontFlags,lighting[0]*Ord(Network.CabIndex=0))
+  end;
 end;
 
 procedure DrawCabRA3;
@@ -2003,171 +2096,719 @@ begin
     if CabTextureIDs[i] <> 0 then
       SetTexture(CabTextureIDs[i]);
 
-    DrawModel(CabModelIDs[i], 0, False);
+    PDraw(CabModelIDs[i], 0, False);
 
     EndObj3D;
   end;
 end;
 
 // ============================================================================
-// NEWCAB вЂ” hover (hit-test 2D) + click + СЂРµРЅРґРµСЂ
+// NEWCAB — hover (hit-test 2D) + click + рендер
 // ============================================================================
 
-// Hit-test: РєСѓСЂСЃРѕСЂ РІ РєСЂСѓРіРµ СЂР°РґРёСѓСЃР° NEWCAB_HOVER_RADIUS_PX РѕС‚ 2D-РїСЂРѕРµРєС†РёРё X,Y,Z.
-// РўРѕР»СЊРєРѕ РёРЅС‚РµСЂР°РєС‚РёРІРЅС‹Рµ С‚РёРїС‹ (button/toggle/dimmer/azv/key) РїРѕРїР°РґР°СЋС‚ РїРѕРґ hover вЂ”
-// generic РѕР±СЉРµРєС‚С‹ (СЃС‚СЂРµР»РєРё, РєСЂРµСЃР»Р°, РёРЅРґРёРєР°С‚РѕСЂС‹) РЅРµ Р±РµСЂСѓС‚ СЃРѕР±С‹С‚РёСЏ РјС‹С€Рё.
-procedure UpdateNewCabHover;
+// Логика ЛКМ: на rising-edge меняем состояние/инициируем press.
 var
-  i, px, py, dx, dy, r2: Integer;
-  v: TVertex;
-  p: TPoint;
-  bestIdx: Integer;
-  bestDist2: Integer;
-  d2: Integer;
-begin
-  HoveredNewCabIdx := -1;
+  LastAirTrace: Cardinal;
+  AirTraceInterval: Cardinal = 500;
+  NeedNeutral: Boolean;
+  LastTraceLine: string;
+  LastPanelStatus: Integer = -1;
+  EPKSelected: Boolean;
+  SpeedSetting: Integer;
+  BoardOn, Parked, Emergency, ValveOpen, DisplayPower, StepsOn, MirrorHeat: Boolean;
 
-  // Hover СЂР°Р±РѕС‚Р°РµС‚ С‚РѕР»СЊРєРѕ РєРѕРіРґР° RA3HoverMode РІРєР»СЋС‡С‘РЅ (РєР°Рє Сѓ controller_driver).
-  if not HoverMode then
+  LastLeft, LastRight: Boolean;
+  LastKeys: array[0..255] of Boolean;
+  CabDir: Integer;
+  LastKnobX, LastKnobY: Single;
+  KnobStart, KnobStep: Integer;
+  CabMessage: string;
+  MessageUntil, ConfirmUntil: Cardinal;
+  ScreenLight: Single = 1;
+  Breakers: array[1..31] of Boolean;
+
+procedure NotifyCab(const Msg: string);
+begin
+  CabMessage := Msg;
+  MessageUntil := GetTickCount + 3000;
+end;
+
+function Edge(Key: Char): Boolean;
+var down: Boolean;
+begin
+  
+  down := (GetAsyncKeyState(Ord(Key)) <> 0) and CabFocused;
+  Result := down and not LastKeys[Ord(Key)] and not FreecamOwnsKey(Ord(Key));
+  LastKeys[Ord(Key)] := down;
+end;
+
+procedure SetCabDirection(dir: Integer);
+begin
+  if (Abs(ReadSpeedKPH) >= 0.04) or (GetRRSHandlePos <> 0) then
   begin
-    for i := 0 to High(NewCabItems) do
-      NewCabItems[i].Hovered := False;
+    NotifyCab('Реверс: остановитесь, КМ в ноль');
     Exit;
   end;
+  if dir > 1 then dir := 1;
+  if dir < -1 then dir := -1;
+  CabDir := dir;
+  NewCabLog(Format('dir=%d',[dir]));
+end;
 
-  px := Round(MoveXcoord);
-  py := Round(MoveYcoord);
-  r2 := NEWCAB_HOVER_RADIUS_PX * NEWCAB_HOVER_RADIUS_PX;
+{$I RA3MPSU.inc}
+{$I RA3Audio.inc}
 
-  bestIdx := -1;
-  bestDist2 := MaxInt;
+function ControlGuard(const name:string):Boolean;
+var cap:string;i:Integer;
+begin
+  Result:=True;
+  if (name<>'button_transition') and (name<>'button_recharge') and
+     (name<>'button_emergency_management') then Exit;
+  cap:='cap_'+Copy(name,8,Length(name));
+  for i:=0 to High(NewCabItems) do if NewCabItems[i].Name=cap then begin
+    Result:=NewCabItems[i].Toggled and (Abs(NewCabItems[i].SwitchAngle)>75);
+    if not Result then NotifyCab('Сначала откройте защитную крышку');
+    Exit
+  end
+end;
 
-  // РС‰РµРј Р‘Р›РР–РђР™РЁРР™ Рє РєСѓСЂСЃРѕСЂСѓ РёРЅС‚РµСЂР°РєС‚РёРІРЅС‹Р№ РѕР±СЉРµРєС‚ вЂ” РёРЅР°С‡Рµ РЅР° РїР»РѕС‚РЅС‹С… СЃРєРѕРїР»РµРЅРёСЏС…
-  // РєРЅРѕРїРѕРє (РєР°Рє РђР—Р’) hover Р±СѓРґРµС‚ В«РїСЂС‹РіР°С‚СЊВ» РїРѕ РёРЅРґРµРєСЃСѓ.
-  for i := 0 to High(NewCabItems) do
+procedure CabCommand(const N: string);
+begin
+  NewCabLog('Command '+N);
+  AudibleButton(N);
+  if not BoardOn and ((N='button_microphone') or (N='button_start_recording') or (N='button_replay')) then
+    NotifyCab('Включите бортовую сеть');
+  if (N='button_boardnet_on') and not BoardOn then BoardOn:=Breakers[19];
+  if N = 'button_emergency_stop' then
   begin
-    NewCabItems[i].Hovered := False;
-    if NewCabItems[i].ModelID = 0 then Continue;
-
-    case NewCabItems[i].ItemType of
-      nciButton, nciToggle, nciDimmer, nciAzv, nciKey: ;
-    else
-      Continue;  // generic РЅРµ РёРЅС‚РµСЂР°РєС‚РёРІРµРЅ
-    end;
-
-    v.X := NewCabItems[i].X;
-    v.Y := NewCabItems[i].Y;
-    v.Z := NewCabItems[i].Z;
-    p := Get2DPos(v);
-    // Get2DPos РІРѕР·РІСЂР°С‰Р°РµС‚ (-1,-1) РµСЃР»Рё С‚РѕС‡РєР° РїРѕР·Р°РґРё РєР°РјРµСЂС‹ вЂ” РїСЂРѕРїСѓСЃРєР°РµРј.
-    if (p.X < 0) or (p.Y < 0) then Continue;
-
-    dx := p.X - px;
-    dy := p.Y - py;
-    d2 := dx*dx + dy*dy;
-    if (d2 < r2) and (d2 < bestDist2) then
-    begin
-      bestDist2 := d2;
-      bestIdx := i;
-    end;
+    Emergency := True;
+    ConfirmUntil := 0;
+    RequestDiesel(False);
   end;
-
-  if bestIdx >= 0 then
+  if not BoardOn then Exit;
+  if ChangingEnds then Exit;
+  if N='button_emergency_management' then begin ReserveCommand(4);Exit end;
+  if (N='button_microphone') or (N='button_replay') or (N='button_start_recording') then begin
+    if not PAEnabled then NotifyCab('Включите «Микрофон RA-3» в меню локомотива')
+    else if not PAHasPower then NotifyCab('Нет питания ЦИК. Проверьте АЗВ 17 и 18')
+    else if not AudioOK then NotifyCab('Недоступен звуковой выход РА-3')
+    else if N<>'button_microphone' then begin
+      if N='button_replay' then PAReplay else PAArm;
+      NotifyCab(PAStatus)
+    end;
+    Exit
+  end;
+  if N='button_transition' then ReserveCommand(1);
+  if N='button_recharge' then ReserveCommand(2);
+  if N='button_windscreen_washers' then WasherUntil:=GetTickCount+2500;
+  if N='buttonindicator_maintaining_speed' then begin
+    if HoldSpeed then HoldSpeed:=False
+    else if (GetRRSHandlePos=0) and (Abs(ReadSpeedKPH)>=1) and not CabTractionLock and (Air.Handle=0) then begin
+      if SpeedSetting=0 then SpeedSetting:=Round(Abs(ReadSpeedKPH));
+      HoldSpeed:=True;
+    end else NotifyCab('Удержание требует движения, отпуска и КМ в нуле');
+  end;
+  if (N='button_plus') and (SpeedSetting<120) then Inc(SpeedSetting);
+  if (N='button_minus') and (SpeedSetting>0) then Dec(SpeedSetting);
+  if N='button_speed_selection' then begin
+    SpeedSetting:=Round(Abs(ReadSpeedKPH));
+    if SpeedSetting>120 then SpeedSetting:=120;
+  end;
+  if N = 'buttonindicator_mirror_heating' then MirrorHeat := not MirrorHeat;
+  if not Breakers[28] or not ControlAlive then Exit;
+  if not EmergencyKey and ((SkifStage<>skReady) or (BusFault<>'')) then Exit;
+  if EmergencyKey and (Pos('passdoors',N)>0) then NewCabLog('BUD '+N);
+  if N = 'buttonindicator_steps' then StepsOn := not StepsOn;
+  if N = 'buttonindicator_close_passdoorsl' then begin if CabSign>0 then LeftDoorsOpen:=False else RightDoorsOpen:=False end;
+  if N = 'buttonindicator_close_passdoorsr' then begin if CabSign>0 then RightDoorsOpen:=False else LeftDoorsOpen:=False end;
+  if Abs(ReadSpeedKPH) < 0.5 then
   begin
-    NewCabItems[bestIdx].Hovered := True;
-    HoveredNewCabIdx := bestIdx;
+    if N = 'buttonindicator_open_passdoorsl' then begin if CabSign>0 then LeftDoorsOpen:=True else RightDoorsOpen:=True end;
+    if N = 'buttonindicator_open_passdoorsr' then begin if CabSign>0 then RightDoorsOpen:=True else LeftDoorsOpen:=True end;
   end;
 end;
 
-// Р›РѕРіРёРєР° Р›РљРњ: РЅР° rising-edge РјРµРЅСЏРµРј СЃРѕСЃС‚РѕСЏРЅРёРµ/РёРЅРёС†РёРёСЂСѓРµРј press.
+var HWasDown:Boolean;
+    pendingShift:array[0..255] of Boolean;
+    lastChord:array[0..255] of Cardinal;
+// A click on the cab valve must also reach the route's key consumer.
+var RouteEPKAt,RouteDemandAt,RouteTripAt:Cardinal;
+    RouteEPKOn:Boolean;
+function RA3KeyForRoute(key:Integer;pressed:Boolean):Boolean;
+begin
+ if FreecamOwnsKey(key) then begin Result:=False;Exit end;
+ // The stock vigilance input is Z. Space and the 3D RB handles also feed it.
+ if key=90 then begin Result:=pressed or ((RBWindow<>0) and not UpperRB) or IsKeyDownEx(VK_SPACE);Exit end;
+ if key=77 then begin Result:=pressed or ((RBWindow<>0) and UpperRB);Exit end;
+ // The RA3 uses N for coasting. Send native N/Shift+N only when
+ // the valve actually changes state, including mouse and keyboard toggles.
+ Result:=pressed;
+ if key=78 then Result:=False;
+ if (RouteEPKAt<>0) and (Cardinal(GetTickCount-RouteEPKAt)<180) then begin
+   if key=78 then Result:=True;
+   if key=VK_SHIFT then Result:=RouteEPKOn
+ end
+end;
+procedure RA3ShiftKey(k:Integer);
+begin
+ if k in [78,76,86,74,71,220,72,75] then pendingShift[k]:=True
+end;
+var CtrlKDown:Boolean;
+function ShiftEdge(c:Char):Boolean;
+var k:Integer;nowTick:Cardinal;
+begin
+ k:=Ord(c);nowTick:=GetTickCount;
+ Result:=Edge(c) and IsKeyDownEx(VK_SHIFT);
+ Result:=CabFocused and (Result or pendingShift[k]);
+ pendingShift[k]:=False;
+ if Result and (nowTick>=lastChord[k]) and (nowTick-lastChord[k]<125) then Result:=False;
+ if Result then begin lastChord[k]:=nowTick;NewCabLog('Shift+'+c) end
+end;
+var
+  CabMouseOwned:array[1..2] of Boolean;
+  PanelHovered:Boolean;
+  PointerFrame:Cardinal;
+
+function RA3ControlUnderPointer:Boolean;
+begin
+  Result:=(Cardinal(GetTickCount-PointerFrame)<250) and IsRA3Active and CabFocused and
+    ((HoveredNewCabIdx>=0) or (Captured>=0) or HoveredController or HoveredBrake or
+     HoveredRB or HoveredRBS or HoveredRBP or DraggingBrake or DraggingController or PanelHovered);
+end;
+
+var RightX,RightY,RightItem:Integer;
+    RightPanel,RightBrake,RightTap,BrakeTap:Boolean;
+
+procedure RA3CancelMouse;
+begin
+  CabMouseOwned[1]:=False;CabMouseOwned[2]:=False;
+  RightTap:=False;BrakeTap:=False;Captured:=-1;
+  DraggingController:=False;DraggingBrake:=False
+end;
+
+procedure RA3RightMotion(x,y:Integer);
+begin
+  // Once a drag starts, crossing or returning to a control cannot re-arm a tap.
+  if CabMouseOwned[2] and ((Abs(x-RightX)>4) or (Abs(y-RightY)>4)) then
+    CabMouseOwned[2]:=False
+end;
+
+procedure RA3MouseEdge(button:Integer;down:Boolean);
+begin
+  if button=1 then begin
+    CabMouseOwned[1]:=down and RA3ControlUnderPointer;
+    if down then begin CabMouseOwned[2]:=False;RightTap:=False end;
+    Exit
+  end;
+  if not down then begin
+    RightTap:=CabMouseOwned[2] and CabFocused;
+    CabMouseOwned[2]:=False;
+    Exit
+  end;
+  RightTap:=False;CabMouseOwned[2]:=False;
+  if not RA3ControlUnderPointer or IsKeyDownEx(VK_LBUTTON) then Exit;
+  RightX:=Round(MoveXcoord);RightY:=Round(MoveYcoord);
+  RightItem:=HoveredNewCabIdx;
+  RightBrake:=(RightItem<0) and HoveredBrake;
+  RightPanel:=(RightItem<0) and not RightBrake and PanelHovered;
+  CabMouseOwned[2]:=RightBrake or RightPanel;
+  if (RightItem>=0) and (RightItem<Length(NewCabItems)) then
+    with NewCabItems[RightItem] do
+      CabMouseOwned[2]:=(ItemType in [nciToggle,nciAzv,nciKey]) or
+        (Name='button_emergency_stop')
+end;
+
+function RA3OwnsMouse(button:Integer):Boolean;
+begin
+  Result:=CabMouseOwned[button];
+end;
+
+var LastPointerTrace:Cardinal;
+    PrevPointerLine:string;
+    PrevMouseMask:Integer=-1;
+procedure TraceCabPointer;
+var i,mask:Integer;v:TVertex;pt:TPoint;s:string;
+begin
+ if (AirTraceInterval<>100) or (ZDSVersion<>55) then Exit;
+ mask:=Ord(LastLeft)+2*Ord(LastRight);
+ if (mask=PrevMouseMask) and (GetTickCount-LastPointerTrace<250) then Exit;
+ LastPointerTrace:=GetTickCount;PrevMouseMask:=mask;
+ s:=Format('pointer fov=%.4f/%.4f look=%.4f/%.4f buttons=%d owned=%d',[PDouble($7FDA18)^,PDouble($7FDA20)^,PSingle($9004398)^,PSingle($900439C)^,mask,Ord(CabMouseOwned[1])+2*Ord(CabMouseOwned[2])]);
+ i:=HoveredNewCabIdx;
+ if i>=0 then s:=s+Format(' hover=%s state=%d/%d',[NewCabItems[i].Name,Ord(NewCabItems[i].Toggled),Toggle3State[i]]);
+ for i:=0 to High(NewCabItems) do with NewCabItems[i] do
+  if (Name='toggle_cabin_lighting') or (Name='toggle_searchlight') or (Name='toggle_direction_of_movement') or (Name='toggle_remote_control_lighting_M') then begin
+    v.x:=x;v.y:=y;v.z:=BaseZ;pt:=Get2DPos(v);
+    s:=s+Format(' %s=%d,%d',[Name,pt.x,pt.y])
+  end;
+ if s<>PrevPointerLine then begin PrevPointerLine:=s;NewCabLog(s) end
+end;
+var LastSalonMode:Integer;
+procedure SwitchSalon(Enabled:Boolean);
+begin
+ if Enabled then begin
+   if SalonMode=3 then SalonMode:=LastSalonMode
+ end else begin
+   if SalonMode<>3 then LastSalonMode:=SalonMode;
+   SalonMode:=3
+ end
+end;
 procedure UpdateNewCabClicks;
 var
-  i: Integer;
-  lb: Boolean;
-  animSpec: TNewCabAnimSpec;
+  i, k, step, count, mx,my: Integer;
+  lb, rb, click: Boolean;
+  N: string;
+  spec: TNewCabAnimSpec;
 begin
   lb := IsKeyDownEx(VK_LBUTTON);
+  LastRight:=IsKeyDownEx(VK_RBUTTON);
+  PointerFrame:=GetTickCount;
+  PanelHovered:=DisplayPower and PanelHit(mx,my);
+  if lb and not LastLeft and RA3ControlUnderPointer then CabMouseOwned[1]:=True;
+  // Only release over the original control commits an RMB action.
+  rb:=RightTap and not lb and CabFocused and (RightItem=HoveredNewCabIdx)
+    and ((RightItem>=0) or (RightPanel and PanelHovered));
+  BrakeTap:=RightTap and not lb and CabFocused and RightBrake and HoveredBrake
+    and (HoveredNewCabIdx<0);
+  RightTap:=False;
+  click:=(lb and not LastLeft) or rb;
+  if not lb then Captured:=-1;
+  if click and not DraggingController and not DraggingBrake then
+  begin
+    Captured := HoveredNewCabIdx;
+    if (Captured>=0) and not ControlGuard(NewCabItems[Captured].Name) then begin
+      Captured:=-1;click:=False;rb:=False
+    end;
+    LastKnobX := MoveXcoord;
+    LastKnobY := MoveYcoord;
+    KnobStep := 0;
+    if Captured>=0 then begin
+      KnobStart := Toggle3State[Captured];
+      if NewCabItems[Captured].Name='toggle_direction_of_movement' then KnobStart:=CabDir+1;
+    end;
+  end;
 
+  LastLeft := lb;
+
+  step := 1;
+  if rb then step := -1;
+  CabSand := False;
+  TakeHeld:=False;StartHeld:=False;StopHeld:=False;OffHeld:=False;
+  if ShiftEdge('E') and not ChangingEnds then
+    for i:=0 to High(NewCabItems) do if NewCabItems[i].Name='key_emergency_management' then
+      NewCabItems[i].Toggled:=not NewCabItems[i].Toggled;
+  if ShiftEdge('F') then
+    for i:=0 to High(NewCabItems) do if NewCabItems[i].Name='toggle_glass_heating' then begin
+      NewCabItems[i].Toggled:=not GlassHeat;Toggle3State[i]:=Ord(not GlassHeat)
+    end;
+  if DisplayPower and click and PanelHovered and (Captured<0) and not ChangingEnds then DeskSound(cBeep,0.082);
+  if EmergencyKey then begin
+    if Edge(Char(VK_NUMPAD4)) then ReserveCommand(4);
+    if Edge(Char(VK_NUMPAD5)) then ReserveCommand(5);
+  end else
+  if DisplayPower and (SkifStage<>skReady) then
+    SkifInput(click and (Captured<0) and PanelHovered,rb,mx,my)
+  else if DisplayPower and not ChangingEnds then begin
+    if PanelPage=1 then begin
+      if Edge(Char(VK_LEFT)) then DiagCar:=(DiagCar+BrakeCarCount-1) mod BrakeCarCount;
+      if Edge(Char(VK_RIGHT)) then DiagCar:=(DiagCar+1) mod BrakeCarCount
+    end;
+    for k:=0 to 9 do if Edge(Char(VK_NUMPAD0+k)) then PanelKey(k);
+    if (PanelPage=5) and PVUOpen then begin
+      if Edge('V') then PVUSelect;
+      if PVUEditing then begin
+        if Edge(Char(VK_LEFT)) then PVUColumn:=1;
+        if Edge(Char(VK_RIGHT)) then PVUColumn:=2;
+        if Edge(Char(VK_RETURN)) then PVUCommit
+      end
+    end;
+    if Edge('M') and ((RouteDemandAt=0) or (Cardinal(GetTickCount-RouteDemandAt)>250)) and not Network.VigilancePending and not Network.OverspeedWarn then SetPage((PanelPage+1) mod 10);
+    if Edge('B') or ((PanelPage<>0) and Edge('C')) then SetPage(0);
+    if PanelPage in [7,9] then begin
+      if Edge(Char(VK_UP)) then PanelStep(-1);
+      if Edge(Char(VK_DOWN)) then PanelStep(1)
+    end;
+    if (PanelPage=3) and not IsKeyDownEx(VK_SHIFT) and not IsKeyDownEx(VK_CONTROL) and Edge('K') then SelectPack((PackChoice+1) mod 3);
+    if click and (Captured<0) and PanelHovered then begin
+      if rb then SetPage(0)
+      else if my>=525 then begin
+        if mx>=720 then SetPage(0)
+        else if PanelPage=3 then begin
+          if mx<160 then PanelKey(1) else if mx<320 then PanelKey(3)
+          else if mx<480 then PanelKey(2) else if EngineTab<>2 then PanelKey(7)
+          else if (EngineTab=2) and (mx<720) then PanelKey(4+(mx-480) div 120)
+        end else if (PanelPage=5) and PVUOpen then begin
+          if mx<160 then PVUSelect else if mx<320 then PVUCommit
+        end else if (PanelPage in [7,9]) and (mx>=560) then PanelStep(2*Ord(mx>=640)-1)
+        else if (PanelPage=7) and (mx<480) then PanelKey(1+mx div 240)
+        else if not (PanelPage in [7,9]) then SetPage(1+mx div 80)
+      end else if (PanelPage=8) and ReservePage and (my>=157) and (my<457) then begin
+        ReserveCommand(1+(my-157) div 50)
+      end else if (PanelPage=1) and (my>=57) and (my<520) then begin
+        DiagCar:=(DiagCar+1) mod BrakeCarCount
+      end else if (PanelPage=5) and PVUOpen then begin
+        if (my>=199) and (my<291) and (mx>=176) and (mx<624) then begin
+          if not PVUEditing then PVUSelect;
+          PVUColumn:=1+Ord(mx>=400);PVUSelect
+        end
+      end else if PanelPage=9 then begin
+        if (my>=82) and (my<466) and (LogTop+(my-82) div 24<Length(History)) then
+          MoveLog(LogTop+(my-82) div 24-LogIndex)
+      end
+      else if PanelPage=3 then begin
+        if (EngineTab=3) and not FuelPage then begin if (my>=150) and (my<400) then begin
+          if mx<270 then SelectPack(0) else if mx<535 then SelectPack(1) else SelectPack(2);
+        end else if (my>=405) and (my<=472) then begin
+          if (mx>=7) and (mx<392) then PanelHold:=1
+          else if (mx>=406) and (mx<791) then PanelHold:=2 end
+        end;
+      end;
+    end;
+  end;
+  if ShiftEdge(Char(220)) then for i:=0 to High(NewCabItems) do
+    if NewCabItems[i].Name='toggle_lighting_salon' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
+  if ShiftEdge('J') then for i:=0 to High(NewCabItems) do
+    if NewCabItems[i].Name='toggle_maneuvering_warning_lights' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
+  if ShiftEdge('G') then for i:=0 to High(NewCabItems) do
+    if NewCabItems[i].Name='toggle_buffered_warning_lights' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
+  if ShiftEdge('K') then begin
+    for i:=0 to High(NewCabItems) do if (NewCabItems[i].Name='toggle_cabin_lighting') and (Toggle3State[i]<2) then Inc(Toggle3State[i])
+  end else if IsKeyDownEx(VK_CONTROL) and LastKeys[Ord('K')] and not CtrlKDown then begin
+    for i:=0 to High(NewCabItems) do if (NewCabItems[i].Name='toggle_cabin_lighting') and (Toggle3State[i]>0) then Dec(Toggle3State[i])
+  end;
+  CtrlKDown:=LastKeys[Ord('K')];
+  if ShiftEdge('L') then begin
+    for i:=0 to High(NewCabItems) do if NewCabItems[i].Name='toggle_remote_control_lighting_M' then NewCabItems[i].Toggled:=True
+  end else if IsKeyDownEx(VK_CONTROL) and LastKeys[Ord('L')] then
+    for i:=0 to High(NewCabItems) do if NewCabItems[i].Name='toggle_remote_control_lighting_M' then NewCabItems[i].Toggled:=False;
+  if ShiftEdge('V') then for i:=0 to High(NewCabItems) do
+    if NewCabItems[i].Name='toggle_cabin_lighting' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
+  if ShiftEdge('H') then begin
+    for i:=0 to High(NewCabItems) do if NewCabItems[i].Name='toggle_searchlight' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
+  end else if LastKeys[Ord('H')] and not IsKeyDownEx(VK_SHIFT) and not HWasDown then CabCommand('buttonindicator_maintaining_speed');
+  HWasDown:=LastKeys[Ord('H')];
+  if ShiftEdge('N') then for i:=0 to High(NewCabItems) do
+    if NewCabItems[i].Name='toggle_EPK' then NewCabItems[i].Toggled:=not NewCabItems[i].Toggled;
+  if IsKeyDownEx(VK_CONTROL) and IsKeyDownEx(VK_SHIFT) then begin
+    if Edge('6') then for i:=0 to High(NewCabItems) do
+      if NewCabItems[i].Name='toggle_windscreen_wipers' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
+    if Edge('7') and (Abs(ReadSpeedKPH)<0.5) then ServiceOpen[0]:=not ServiceOpen[0];
+    if Edge('8') and (Abs(ReadSpeedKPH)<0.5) then ServiceOpen[1]:=not ServiceOpen[1];
+    if Edge('9') then PassageOpen:=not PassageOpen;
+    if Edge('0') then WindowOpen:=not WindowOpen
+  end;
+  if ShiftEdge('R') then CabCommand('buttonindicator_steps');
+  if Edge(Char(VK_BACK)) then ValveOpen:=not IsKeyDownEx(VK_SHIFT);
+  if Edge('U') then CabCommand('button_boardnet_on');
+  if Edge('W') then SetCabDirection(CabDir + 1);
+  if Edge('S') then SetCabDirection(CabDir - 1);
   for i := 0 to High(NewCabItems) do
   begin
-    // press-target РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ = 0 (РІРµСЂРЅС‘С‚СЃСЏ РІ РёСЃС…РѕРґРЅРѕРµ)
+    N := NewCabItems[i].Name;
+    if N='key_emergency_management' then EmergencyKey:=NewCabItems[i].Toggled;
+    if (i=Captured) and lb then begin
+      if N='button_diesel_start' then StartHeld:=True;
+      if N='button_diesel_stop' then StopHeld:=True;
+      if N='button_boardnet_on' then TakeHeld:=True;
+      if N='button_boardnet_off' then OffHeld:=True
+    end;
     NewCabItems[i].PressTarget := 0;
-
-    if not NewCabItems[i].Hovered then
+    if i = Captured then
     begin
-      NewCabItems[i].LastLMB := lb;
-      Continue;
-    end;
-
-    case NewCabItems[i].ItemType of
-      nciButton, nciKey:
-        begin
-          // РЈРґРµСЂР¶РёРІР°РµРј РЅР°Р¶Р°С‚РёРµ РїРѕРєР° Р›РљРњ Р·Р°Р¶Р°С‚Р° РЅР°Рґ hovered.
-          if lb then NewCabItems[i].PressTarget := NEWCAB_PRESS_DEPTH;
-        end;
-
-      nciToggle, nciAzv:
-        begin
-          if lb and not NewCabItems[i].LastLMB then
+      case NewCabItems[i].ItemType of
+        nciButton:
           begin
-            // РњРЅРѕРіРѕРїРѕР·РёС†РёРѕРЅРЅС‹Рµ С‚СѓРјР±Р»РµСЂС‹: СЃРѕСЃС‚РѕСЏРЅРёРµ С…СЂР°РЅРёС‚СЃСЏ РѕС‚РґРµР»СЊРЅРѕ РѕС‚
-            // boolean Toggled (РїСЂРѕР¶РµРєС‚РѕСЂ, РІРµРЅС‚РёР»СЏС†РёСЏ, РЅР°РїСЂР°РІР»РµРЅРёРµ Рё С‚.Рї.).
-            animSpec := NewCabAnimSpec(NewCabItems[i].Name,
-                                       NewCabItems[i].ItemType);
-            if (i < Length(Toggle3State)) and (animSpec.ValueCount > 2) then
-              Toggle3State[i] := (Toggle3State[i] + 1) mod animSpec.ValueCount
-            else
-              NewCabItems[i].Toggled := not NewCabItems[i].Toggled;
+            if lb then NewCabItems[i].PressTarget := NEWCAB_PRESS_DEPTH;
+            if click and lb then CabCommand(N);
+            if rb and (N = 'button_emergency_stop') and (Abs(ReadSpeedKPH)<0.5)
+              and (GetRRSHandlePos=0) then Emergency := False;
+            if N = 'button_sand' then CabSand := lb;
           end;
-        end;
-
-      nciDimmer:
-        begin
-          // Р‘Р°Р·РѕРІР°СЏ РѕР±СЂР°С‚РЅР°СЏ СЃРІСЏР·СЊ вЂ” Р»С‘РіРєРѕРµ РїРѕРіСЂСѓР¶РµРЅРёРµ РїРѕРєР° drag.
-          if lb then NewCabItems[i].PressTarget := NEWCAB_PRESS_DEPTH * 0.5;
-        end;
+        nciToggle, nciKey, nciAzv:
+          begin
+            spec := NewCabAnimSpec(N, NewCabItems[i].ItemType);
+            count := spec.ValueCount;
+            if Abs(MoveXcoord-LastKnobX)>Abs(MoveYcoord-LastKnobY) then
+              k := Trunc((MoveXcoord-LastKnobX)/22)
+            else k := Trunc((LastKnobY-MoveYcoord)/22);
+            if click or (lb and (k<>KnobStep)) then
+            begin
+              KnobStep := k;
+              if click then k:=step;
+              if count>2 then
+              begin
+                // Left clicks follow the detents back from the end stop.
+                // Right click and drag remain direct commands.
+                if click and lb then begin
+                  if KnobStart=0 then NewCabItems[i].Returning:=False;
+                  if KnobStart=count-1 then NewCabItems[i].Returning:=True;
+                  if NewCabItems[i].Returning then k:=-1;
+                end;
+                k := KnobStart+k;
+                if k<0 then k:=0;
+                if k>=count then k:=count-1;
+                if N='toggle_direction_of_movement' then SetCabDirection(k-1)
+                else begin
+                  if (N='toggle_PZD') and (k<>Toggle3State[i]) then SelectPJD(k);
+                  Toggle3State[i]:=k
+                end;
+              end
+              else if click then NewCabItems[i].Toggled:=lb and not NewCabItems[i].Toggled
+              else if k<>0 then NewCabItems[i].Toggled:=k>0;
+              if N='toggle_climate_control_salon' then SwitchSalon(NewCabItems[i].Toggled);
+              if NewCabItems[i].ItemType=nciAzv then
+              begin
+                k:=StrToIntDef(Copy(N,5,Pos('_',Copy(N,5,100))-1),0);
+                if (k>=1) and (k<=31) then Breakers[k]:=NewCabItems[i].Toggled;
+              end;
+            end;
+          end;
+        nciDimmer:
+          begin
+            k := Toggle3State[i] + Round(MoveXcoord - LastKnobX);
+            if k < 0 then k := 0;
+            if k > 100 then k := 100;
+            Toggle3State[i] := k;
+            LastKnobX := MoveXcoord;
+            if N = 'dimmer_brightness_M' then ScreenLight := 0.15+0.0085*k;
+          end;
+      end;
     end;
+    if N='toggle_direction_of_movement' then Toggle3State[i]:=CabDir+1;
+    if (N='toggle_reserve') and (i=Captured) and click then BackupMode:=NewCabItems[i].Toggled;
 
-    NewCabItems[i].LastLMB := lb;
+    if N='toggle_climate_control_salon' then NewCabItems[i].Toggled:=SalonMode<>3;
+    if N='toggle_glass_heating' then GlassHeat:=NewCabItems[i].Toggled;
+    if N='toggle_ventilation_cabin' then Vent:=NewCabItems[i].Toggled or (Toggle3State[i]>0);
+    if N='toggle_conditioner_cabin' then Climate:=NewCabItems[i].Toggled or (Toggle3State[i]>0);
+    if N='toggle_heater_cabin' then begin HeatLevel:=Toggle3State[i];Heat:=HeatLevel>0 end;
+    if N='dimmer_temperature_cabin' then ClimateTarget:=16+0.14*Toggle3State[i];
+    if N='dimmer_brightness_MP' then PomLight:=0.15+0.0085*Toggle3State[i];
+    if N='toggle_EPK' then begin
+      if EPKSelected<>NewCabItems[i].Toggled then NewCabLog('EPK switch='+IntToStr(Ord(NewCabItems[i].Toggled)));
+      if EPKSelected<>NewCabItems[i].Toggled then
+        begin RouteEPKOn:=NewCabItems[i].Toggled;RouteEPKAt:=GetTickCount end;
+      EPKSelected:=NewCabItems[i].Toggled;
+      AnalogSignal[106]:=Ord(EPKSelected)
+    end;
+    if N='toggle_windscreen_wipers' then BladeSpeed:=Toggle3State[i]*Ord(BoardOn and Breakers[26]);
+    if N = 'toggle_parking_brake' then Parked := NewCabItems[i].Toggled;
+    if (N = 'button_emergency_stop') and Emergency then
+      NewCabItems[i].PressTarget := NEWCAB_PRESS_DEPTH;
   end;
+  if not Breakers[19] then BoardOn := False;
+  if not EmergencyKey and (GetRRSHandlePos <> 0) then ConfirmUntil := 0;
+  if not BoardOn or not Breakers[3] or (not Breakers[20] and not EmergencyKey) or Emergency then
+    RequestDiesel(False);
+  if not Breakers[5] or not Breakers[7] or (not EmergencyKey and (GetRRSHandlePos<>0)) then CancelStarting;
+  UpdateMP;
+  DeploySteps:=StepsOn and BoardOn and Breakers[28]; AnalogSignal[131] := Ord(DeploySteps);
+  AnalogSignal[178] := Ord(MirrorHeat and BoardOn and Breakers[25]);
+  AnalogSignal[SIGNAL_DOOR_L_WARN] := Ord(((LeftDoorsOpen and (CabSign>0)) or (RightDoorsOpen and (CabSign<0))) and BoardOn);
+  AnalogSignal[SIGNAL_DOOR_R_WARN] := Ord(((RightDoorsOpen and (CabSign>0)) or (LeftDoorsOpen and (CabSign<0))) and BoardOn);
+  AnalogSignal[126] := Ord((AnalogSignal[SIGNAL_DOOR_L_WARN]=0) and (((CabSign>0) and (DoorL=0) and (StepL=0)) or ((CabSign<0) and (DoorR=0) and (StepR=0))) and BoardOn and Breakers[28]);
+  AnalogSignal[135] := Ord((AnalogSignal[SIGNAL_DOOR_R_WARN]=0) and (((CabSign>0) and (DoorR=0) and (StepR=0)) or ((CabSign<0) and (DoorL=0) and (StepL=0))) and BoardOn and Breakers[28]);
+end;
+
+var LastSwitchTick: Cardinal;
+var
+  ENTable, ENCount: Integer;
+  ENStamp: Cardinal;
+  ENRoute, ENSequence: string;
+  ENFresh: Boolean;
+
+procedure SelectRA3EN(Table: Integer);
+begin
+  if (Table<0) or (Table>3) then Exit;
+  ENTable:=Table;
+  ENFresh:=False;
+  ENCount:=0;
+  ENSequence:='';
+  ENRoute:='';
+  als_en_state:=Table<>0;
+  statek137:=False;
+end;
+
+function RA3ENLabel: string;
+begin
+  Result:='';
+  if (ENTable=0) or not BoardOn or not Breakers[15] then Exit;
+  Result:=IntToStr(ENTable)+'ЕН';
+  if GetALS=5 then begin
+    if ENCount>0 then Result:=Result+'  '+IntToStr(ENCount)
+    else Result:=Result+'  -'
+  end
+end;
+
+function CountRA3EN(const Seq:string):Integer;
+var i:Integer;
+begin
+  Result:=0;
+  for i:=1 to Length(Seq) do begin
+    if not (Seq[i] in [#$C7,#$C6]) then Break;
+    Inc(Result);
+    if (Seq[i]=#$C6) or (Result=4) then Break
+  end
+end;
+
+procedure UpdateRA3EN;
+var tick:Cardinal;
+begin
+  if (ENTable=0) or not BoardOn or not Breakers[15] then begin
+    ENCount:=0;ENFresh:=False;ENSequence:='';Exit
+  end;
+  tick:=GetTickCount;
+  if ENFresh and (Cardinal(tick-ENStamp)<150) then Exit;
+  ENStamp:=tick;ENFresh:=True;
+  ENSequence:='';ENCount:=0;
+  try
+    if ENRoute='' then begin
+      ENRoute:=GetRouteName;
+      if (ENRoute='') or not DirectoryExists('routes\'+ENRoute) then ENRoute:=GetRoutePathFromSettings;
+      if ENRoute='' then Exit;
+      BoosterTrafficRuntime.InitializeTrafficLightSystemRuntime(ENRoute)
+    end;
+    ENSequence:=BoosterTrafficRuntime.GetSignalSequenceRuntime(_dlgAls);
+    ENCount:=CountRA3EN(ENSequence);
+  except
+    ENRoute:='';ENCount:=0;ENSequence:=''
+  end
+end;
+
+// Display order is top to bottom. Y has its own slot directly below G1.
+function LampCode:string;
+var i:Integer;
+begin
+  Result:='';
+  if not BoardOn or not Breakers[15] then Exit;
+  case GetALS of
+    0: if EPKSelected then Result:='W';
+    1: Result:='W';
+    2: Result:='R';
+    3: Result:='RY';
+    4: Result:='Y';
+    5: begin
+      Result:='G';
+      if (ENTable=0) or (ENCount<2) or (Length(ENSequence)<ENCount) then Exit;
+      if ENSequence[1]<>#$C7 then Exit;
+      for i:=2 to ENCount do
+        case ENSequence[i] of
+          #$C7: Result:=Result+'G';
+          #$C6: begin Result:=Result+'Y';Break end;
+          else Break
+        end
+    end
+  end
+end;
+
+function LampVisible(const Name,Code:string):Boolean;
+var slot:string; k:Integer;
+begin
+  Result:=False;
+  if Code='' then Exit;
+  slot:=Copy(Name,Length('indicator_LS_')+1,3);
+  k:=Pos('_',slot);
+  if k>0 then SetLength(slot,k-1);
+  if Code[1]<>'G' then begin Result:=slot=Code;Exit end;
+  if slot='Y' then begin Result:=Code[Length(Code)]='Y';Exit end;
+  if Length(slot)<>2 then Exit;
+  if (slot[1]<>'G') or not (slot[2] in ['1'..'4']) then Exit;
+  k:=Ord(slot[2])-Ord('0');
+  if k<=Length(Code) then Result:=Code[k]='G'
+end;
+
+function ENPattern:string;
+var i:Integer;code:string;
+begin
+  code:=LampCode;Result:='';
+  for i:=1 to Length(code) do
+    if code[i]='G' then Result:=Result+#$C7
+    else if code[i]='Y' then Result:=Result+#$C6
+end;
+
+{$I SignalCheck.inc}
+// The supplied DMD is the flat top face only (radius 12.563 mm).
+// Its original height is the bottom stop. Leave the bezel fixed.
+procedure DrawMicSleeve;
+const sides=30;
+var i:Integer;oldProgram:GLint;x,y,shade:Single;
+begin
+  glGetIntegerv(GL_CURRENT_PROGRAM,@oldProgram);
+  glPushAttrib(GL_ENABLE_BIT or GL_CURRENT_BIT or GL_LIGHTING_BIT);
+  try
+    glUseProgram(0);glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);
+    glDisable(GL_ALPHA_TEST);glDisable(GL_CULL_FACE);glShadeModel(GL_SMOOTH);
+    glBegin(GL_QUAD_STRIP);
+    for i:=0 to sides do begin
+      x:=Cos(i*2*Pi/sides);y:=Sin(i*2*Pi/sides);
+      shade:=0.085-0.032*x-0.010*y;
+      glColor3f(0.026,0.026,0.029);
+      glVertex3f(0.01256*x,0.01256*y,0.00055-MicTravel);
+      glColor3f(shade,shade,1.08*shade);
+      glVertex3f(0.01256*x,0.01256*y,0.000647)
+    end;
+    glEnd;
+    // Small illuminated mark, visible even with PBR and hover enabled.
+    if PAWaiting or PAOnAir then begin
+      if PAOnAir then glColor3f(0.22,0.94,0.43) else glColor3f(1,0.64,0.12);
+      glBegin(GL_TRIANGLE_FAN);
+      glVertex3f(0,0,0.00085);
+      for i:=0 to 16 do glVertex3f(0.00185*Cos(i*Pi/8),0.00185*Sin(i*Pi/8),0.00085);
+      glEnd
+    end
+  finally glPopAttrib;glUseProgram(oldProgram) end
 end;
 
 procedure DrawNewCabRA3;
 var
+  lights:string;
   i: Integer;
   z, animValue: Single;
   sigVal: Single;
   animSpec: TNewCabAnimSpec;
   itemTransform: TNewCabTransform;
+  tick: Cardinal;
+  dt: Single;
 begin
-  // .dmd РѕР±СЉРµРєС‚С‹ РІ newcab СЌРєСЃРїРѕСЂС‚РёСЂРѕРІР°РЅС‹ СЃ Р›РћРљРђР›Р¬РќР«Рњ РїРёРІРѕС‚РѕРј РІ С†РµРЅС‚СЂРµ РєР°Р¶РґРѕРіРѕ
-  // РѕР±СЉРµРєС‚Р° вЂ” РєРѕРѕСЂРґРёРЅР°С‚С‹ РїРёРІРѕС‚Р° (X,Y,Z) Р¶РёРІСѓС‚ РІ objects_data.txt. РџРѕСЌС‚РѕРјСѓ
-  // СЂРёСЃСѓРµРј РєР°Р¶РґС‹Р№ РѕР±СЉРµРєС‚ РІ Position3D(X, Y, Z) РёР· РµРіРѕ Р·Р°РїРёСЃРё. Р­С‚Рѕ СЂР°Р±РѕС‚Р°РµС‚
-  // РєР°Рє Сѓ Р»РѕРєРѕРјРѕС‚РёРІР° (DrawArrow / KuzovVnesh / passdoors) Рё РІ РѕС‚Р»РёС‡РёРµ РѕС‚
-  // old cab/main.dmd РіРґРµ РїРёРІРѕС‚ Р·Р°РїРµС‡С‘РЅ РІ (0,0,0).
+  tick := GetTickCount;
+  lights:=LampCode;
+  dt := (tick-LastSwitchTick)*0.001;
+  LastSwitchTick := tick;
+  if dt>0.2 then dt:=0.2;
+  // .dmd объекты в newcab экспортированы с ЛОКАЛЬНЫМ пивотом в центре каждого
+  // объекта — координаты пивота (X,Y,Z) живут в objects_data.txt. Поэтому
+  // рисуем каждый объект в Position3D(X, Y, Z) из его записи. Это работает
+  // как у локомотива (DrawArrow / KuzovVnesh / passdoors) и в отличие от
+  // old cab/main.dmd где пивот запечён в (0,0,0).
   for i := 0 to High(NewCabItems) do
   begin
     if NewCabItems[i].ModelID = 0 then Continue;
 
-    // РђРЅРёРјР°С†РёСЏ press: PressOffset в†’ PressTarget. PressOffset РїСЂРёРјРµРЅСЏРµС‚СЃСЏ
-    // РєР°Рє РЅРµР±РѕР»СЊС€РѕР№ dz СЃРґРІРёРі вЂ” РєРѕРЅРєСЂРµС‚РЅР°СЏ РЅР°Р¶Р°С‚Р°СЏ РєРЅРѕРїРєР° РІРёР·СѓР°Р»СЊРЅРѕ РїСЂРёСЃРµРґР°РµС‚.
+    if (Pos('indicator_LS_',NewCabItems[i].Name)=1) and
+       not LampVisible(NewCabItems[i].Name,lights) then Continue;
+    // Анимация press: PressOffset > PressTarget. PressOffset применяется
+    // как небольшой dz сдвиг — конкретная нажатая кнопка визуально приседает.
     NewCabItems[i].PressOffset := NewCabItems[i].PressOffset
       + (NewCabItems[i].PressTarget - NewCabItems[i].PressOffset) * NEWCAB_PRESS_LERP;
 
+    if (pFrame mod 600=0) and renderPBR and (Pos('indicator_LS_',NewCabItems[i].Name)=1) and diagnose then
+      NewCabLog('ALS draw '+NewCabItems[i].Name);
     animSpec := NewCabAnimSpec(NewCabItems[i].Name, NewCabItems[i].ItemType);
-    itemTransform := NewCabTransform(NewCabItems[i].Name,
-                                     NewCabItems[i].ItemType);
+    FillChar(itemTransform,SizeOf(itemTransform),0);
     animValue := NewCabAnimValue(animSpec, NewCabItems[i], i);
+    if (NewCabItems[i].ItemType in [nciToggle,nciAzv,nciKey,nciDimmer]) or
+       (Pos('arrow_voltmeter_',NewCabItems[i].Name)=1) then
+      animValue := LerpTo(NewCabItems[i].SwitchAngle,animValue,26,dt);
     if animSpec.Mode = ncamNone then
       z := NewCabItems[i].BaseZ + NewCabItems[i].PressOffset
     else
       z := NewCabItems[i].BaseZ;
 
-    // РџРѕРґСЃРІРµС‚РєР° РёРЅРґРёРєР°С‚РѕСЂРѕРІ (buttonindicator_*) РѕС‚ Р°РЅР°Р»РѕРіРѕРІС‹С… СЃРёРіРЅР°Р»РѕРІ
+    // Подсветка индикаторов (buttonindicator_*) от аналоговых сигналов
     sigVal := 0;
     if Copy(string(NewCabItems[i].Name), 1, 16) = 'buttonindicator_' then
     begin
-      // РС‰РµРј СЃРёРіРЅР°Р» РїРѕ РёРјРµРЅРё
+      // Ищем сигнал по имени
       if NewCabItems[i].Name = 'buttonindicator_open_passdoorsl' then
         sigVal := AnalogSignal[SIGNAL_DOOR_L_WARN]
       else if NewCabItems[i].Name = 'buttonindicator_open_passdoorsr' then
@@ -2183,28 +2824,66 @@ begin
       else if NewCabItems[i].Name = 'buttonindicator_mirror_heating' then
         sigVal := AnalogSignal[178];
 
-      // Р•СЃР»Рё СЃРёРіРЅР°Р» > 0 вЂ” РёРЅРґРёРєР°С‚РѕСЂ РіРѕСЂРёС‚ Р·РµР»С‘РЅС‹Рј
+      // Если сигнал > 0 — индикатор горит зелёным
       if sigVal > 0.5 then
         glColor4f(0, 1, 0, 1)
       else
         glColor4f(0.3, 0.3, 0.3, 1);
     end
-    else if NewCabItems[i].Hovered then
-      glColor4f(1, 1, 0, 1)
+    else if (NewCabItems[i].Name='button_microphone') and PAOnAir then glColor4f(0.22,1,0.41,1)
+    else if (NewCabItems[i].Name='button_start_recording') and PAArmed then glColor4f(1,0.24,0.12,1)
+    else if (NewCabItems[i].Name='button_replay') and PAPlaying then glColor4f(0.28,0.74,1,1)
+    else if Pos('indicator_',NewCabItems[i].Name)=1 then begin
+      if Pos('indicator_LS_',NewCabItems[i].Name)=1 then sigVal:=1
+      else if NewCabItems[i].Name='indicator_KDL' then sigVal:=AnalogSignal[126]
+      else if NewCabItems[i].Name='indicator_KDP' then sigVal:=AnalogSignal[135]
+      else if NewCabItems[i].Name='indicator_parking_brake' then sigVal:=Ord(Parked)
+      else if NewCabItems[i].Name='indicator_active cabin' then sigVal:=Ord(ControlAlive and not ChangingEnds)
+      else if NewCabItems[i].Name='indicator_battery' then sigVal:=Ord(Nodes[Network.CabIndex].I110>0)
+      else if NewCabItems[i].Name='indicator_overheating_axle_boxes' then sigVal:=Ord(AxleAlarm)
+      else if NewCabItems[i].Name='indicator_alarm' then sigVal:=Ord(FireAlarm or AxleAlarm or Emergency or Air.Emergency or Packs[1].Overheat or Packs[2].Overheat or Packs[1].PressureTrip or Packs[2].PressureTrip or ((SkifStage=skReady) and (StartBlock<>'') and (GetRRSHandlePos=0)))
+      else if NewCabItems[i].Name='indicator_anxiety' then sigVal:=Ord(Air.Main<5.5)
+      else if NewCabItems[i].Name='indicator_SOT' then sigVal:=Ord(Air.FrontTC<0.25)
+      else if NewCabItems[i].Name='indicator_SOTH' then sigVal:=Ord(Air.RearTC<0.25);
+      if BoardOn and (sigVal>0) then glColor4f(1,1,1,1) else glColor4f(0.085,0.085,0.085,1)
+    end
+
     else
       glColor4f(1, 1, 1, 1);
 
+    if Pos('indicator_LS_',NewCabItems[i].Name)=1 then begin
+      if Pos('_MP',NewCabItems[i].Name)>0 then glColor4f(PomLight,PomLight,PomLight,1) else glColor4f(ScreenLight,ScreenLight,ScreenLight,1);
+    end;
     BeginObj3D;
       Position3D(NewCabItems[i].X, NewCabItems[i].Y, z);
 
-      // РЎРЅР°С‡Р°Р»Р° Р±Р°Р·РѕРІР°СЏ РѕСЂРёРµРЅС‚Р°С†РёСЏ/pivot РєРѕРЅРєСЂРµС‚РЅРѕР№ РјРѕРґРµР»Рё, Р·Р°С‚РµРј РѕСЃСЊ Рё
-      // РІРµР»РёС‡РёРЅР° РёР· XML RA-3.
+      // Сначала базовая ориентация/pivot конкретной модели, затем ось и
+      // величина из XML RA-3.
+      OrientCabPart(NewCabItems[i].Name);
       ApplyNewCabAnim(animSpec, animValue, itemTransform);
+      if NewCabItems[i].Name='button_microphone' then DrawMicSleeve;
 
-      if NewCabItems[i].TextureID <> 0 then
+      if (NewCabItems[i].Name = 'display_MFDU') and (MFDUTexture <> 0) then
+      begin
+        glPushAttrib(GL_LIGHTING_BIT or GL_CURRENT_BIT);
+        glDisable(GL_LIGHTING);
+        BindMFDU;
+      end
+      else if NewCabItems[i].TextureID <> 0 then
         SetTexture(NewCabItems[i].TextureID);
 
-      DrawModel(NewCabItems[i].ModelID, 0, False);
+      if (Pos('indicator_',NewCabItems[i].Name)=1) or (Pos('buttonindicator_',NewCabItems[i].Name)=1) then begin
+        glPushAttrib(GL_ENABLE_BIT or GL_POLYGON_BIT);
+        glDisable(GL_LIGHTING);glDisable(GL_CULL_FACE);
+        glEnable(GL_POLYGON_OFFSET_FILL);glPolygonOffset(-1,-1);
+        DrawModel(NewCabItems[i].ModelID,0,False);glPopAttrib
+      end else PDraw(NewCabItems[i].ModelID,0,False);
+      if (NewCabItems[i].Name='display_MFDU') and (MFDUTexture<>0) then glPopAttrib;
+      if NewCabItems[i].ItemType<>nciGeneric then begin
+        LerpTo(PickMeshes[i].glow,Ord(HoverMode and NewCabItems[i].Hovered),35,dt);
+        if PickPreview=i then HighlightControl(NewCabItems[i].ModelID,1,False)
+        else if HoverMode then HighlightControl(NewCabItems[i].ModelID,PickMeshes[i].glow,Captured=i)
+      end;
     EndObj3D;
   end;
   glColor4f(1, 1, 1, 1);
@@ -2212,7 +2891,8 @@ end;
 
 function IsKeyDown(Key: Integer): Boolean;
 begin
-  Result := (GetAsyncKeyState(Key) and $8000) <> 0;
+  
+  Result := CabFocused and ((GetAsyncKeyState(Key) and $8000) <> 0);
 end;
 
 
@@ -2220,148 +2900,75 @@ var
   lastX: Single;
   MouseDeltaAccum: Single;
   MouseAccum: Single;
-  // Р—Р°РїРѕРјРёРЅР°РµРј РїРѕСЃР»РµРґРЅРёР№ Р·Р°РїРёСЃР°РЅРЅС‹Р№ РЅР°РјРё РІ РїР°РјСЏС‚СЊ Р±Р°Р№С‚ РєРѕРЅС‚СЂРѕР»Р»РµСЂР° вЂ”
-  // РµСЃР»Рё РІ РїР°РјСЏС‚Рё РѕРЅ СЃС‚Р°Р» РґСЂСѓРіРёРј, Р·РЅР°С‡РёС‚ РёРіСЂР° (native input) РёР·РјРµРЅРёР»Р° РµРіРѕ,
-  // Рё РјС‹ РґРѕР»Р¶РЅС‹ СЃРёРЅС…СЂРѕРЅРёР·РёСЂРѕРІР°С‚СЊ РЅР°С€ РІРёР·СѓР°Р»СЊРЅС‹Р№ СѓРіРѕР» СЃ РЅРёРј.
-  LastWrittenCtrlByte: Byte = 0;
-  LastWrittenKranByte: Byte = 0;
-
-var
-  ADDR_KONTROLLER_BYTE: Cardinal = $091D5B05;  // byte 0..5 / 251..255 (С‚СЏРіР°/С‚РѕСЂРјРѕР·)
-  ADDR_KRAN395_BYTE   : Cardinal = $090043A0;  // byte РїРѕР·РёС†РёРё РєСЂР°РЅР° 395
-
-// РџСЂРµРѕР±СЂР°Р·РѕРІР°РЅРёРµ СѓРіР»Р° РІРёР·СѓР°Р»СЊРЅРѕРіРѕ С‚СЏРіРѕРІРѕРіРѕ РєРѕРЅС‚СЂРѕР»Р»РµСЂР° (-59В°..+59В°) РІ Р±Р°Р№С‚
-// С€С‚Р°С‚РЅРѕРіРѕ РєРѕРЅС‚СЂРѕР»Р»РµСЂР° ZDsim (0..5 РґР»СЏ С‚СЏРіРё, 251..255 РґР»СЏ С‚РѕСЂРјРѕР·Р°).
-//
-// РџРѕР»РЅС‹Р№ РґРёР°РїР°Р·РѕРЅ В±59В° С‚РµРїРµСЂСЊ СЂР°РІРЅРѕРјРµСЂРЅРѕ РїРѕРєСЂС‹РІР°РµС‚ 5 РїРѕР·РёС†РёР№ ZDsim:
-//   РјС‘СЂС‚РІР°СЏ Р·РѕРЅР° В±4В°       = byte 0 (РЅРµР№С‚СЂР°Р»СЊ)
-//   В±4..16В°                = byte 1 / 255  (С†РµРЅС‚СЂ 10В°)
-//   В±16..28В°               = byte 2 / 254  (С†РµРЅС‚СЂ 22В°)
-//   В±28..40В°               = byte 3 / 253  (С†РµРЅС‚СЂ 34В°)
-//   В±40..52В°               = byte 4 / 252  (С†РµРЅС‚СЂ 46В°)
-//   В±52..59В°               = byte 5 / 251  (С†РµРЅС‚СЂ 58В°)
-//
-// РЁР°РіРё РІ UpdateControllerAndDraw СѓРјРµРЅСЊС€РµРЅС‹ РІ 3 СЂР°Р·Р° (5В° / 1В°) вЂ” РЅРѕ РјС‘СЂС‚РІР°СЏ Р·РѕРЅР°
-// С‚РѕР¶Рµ СѓРјРµРЅСЊС€РµРЅР° СЃ 7.5В° РґРѕ 4В°, РїРѕСЌС‚РѕРјСѓ РїРµСЂРІС‹Р№ РїСЂС‹Р¶РѕРє 5В° РіР°СЂР°РЅС‚РёСЂРѕРІР°РЅРЅРѕ РґР°С‘С‚
-// byte=1 (РІС‹С…РѕРґ РёР· РЅРµР№С‚СЂР°Р»Рё РІ РїРµСЂРІСѓСЋ РїРѕР·РёС†РёСЋ).
-function ControllerAngleToByte(angle: Single): Byte;
-var
-  pos: Integer;
-begin
-  // РњС‘СЂС‚РІР°СЏ Р·РѕРЅР° В±4В° (РЅРµР№С‚СЂР°Р»СЊ).
-  if Abs(angle) < 4.0 then
-  begin
-    Result := 0;
-    Exit;
-  end;
-  // |angle|=10В° в†’ pos=1, |angle|=58В° в†’ pos=5
-  pos := 1 + Round((Abs(angle) - 4.0) / 12.0);
-  if pos < 1 then pos := 1;
-  if pos > 5 then pos := 5;
-  if angle > 0 then Result := pos
-  else Result := 256 - pos;  // -1=>255, -5=>251
-end;
-
-// РћР±СЂР°С‚РЅРѕРµ РїСЂРµРѕР±СЂР°Р·РѕРІР°РЅРёРµ: byte в†’ СѓРіРѕР». РСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РїСЂРё СЃРёРЅС…СЂРѕРЅРёР·Р°С†РёРё
-// РЅР°С€РµРіРѕ visual angle СЃ С‚РµРј С‡С‚Рѕ РёРіСЂР° СЃР°РјР° РїРѕСЃС‚Р°РІРёР»Р° РІ РїР°РјСЏС‚СЊ.
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ С†РµРЅС‚СЂ СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓСЋС‰РµРіРѕ РґРёР°РїР°Р·РѕРЅР°.
-function ControllerByteToAngle(b: Byte): Single;
-begin
-  case b of
-    0:        Result := 0.0;
-    1..5:     Result := 10.0 + (b - 1) * 12.0;        // 1в†’10, 5в†’58
-    251..255: Result := -(10.0 + (255 - b) * 12.0);   // 255в†’-10, 251в†’-58
-  else
-    Result := 0.0;
-  end;
-end;
-
-// Р‘РµР·РѕРїР°СЃРЅРѕРµ С‡С‚РµРЅРёРµ Р±Р°Р№С‚Р° РїРѕ Р°Р±СЃРѕР»СЋС‚РЅРѕРјСѓ Р°РґСЂРµСЃСѓ (try/except).
-function ReadByteSafe(addr: Cardinal; def: Byte): Byte;
-begin
-  try
-    Result := PByte(addr)^;
-  except
-    Result := def;
-  end;
-end;
-
-// Р‘РµР·РѕРїР°СЃРЅР°СЏ Р·Р°РїРёСЃСЊ Р±Р°Р№С‚Р°.
-procedure WriteByteSafe(addr: Cardinal; value: Byte);
-begin
-  try
-    PByte(addr)^ := value;
-  except
-  end;
-end;
+  LastValvePosition: Byte = 0;
 
 // ============================================================================
-// РљРћРќРўР РћР›Р›Р•Р  Р Рђ-3 вЂ” РїРѕСЂС‚РёСЂРѕРІР°РЅ 1:1 РёР· RRS v4.0.5 trac-controller.{cpp,h}
-// (Р°РІС‚РѕСЂ Р”РјРёС‚СЂРёР№ РџСЂРёС‚С‹РєРёРЅ, https://gitlab.com/maisvendoo/ra3).
+// КОНТРОЛЛЕР РА-3 — портирован 1:1 из RRS v4.0.5 trac-controller.{cpp,h}
+// (автор Дмитрий Притыкин, https://gitlab.com/maisvendoo/ra3).
 //
-// Р­С‚Рѕ state-РјР°С€РёРЅР°, РЅРµ "СѓРіРѕР» РїСЂС‹Р¶РєР°РјРё". РЎРѕСЃС‚РѕСЏРЅРёСЏ mode_pos:
-//   0  вЂ” РІС‹Р±РµРі (РЅРµР№С‚СЂР°Р»СЊ)
-//   1  вЂ” С‚СЏРіР°,  trac_level  СЂР°СЃС‚С‘С‚ РѕС‚ 0 РґРѕ RRS_TRAC_MAX
-//  -1  вЂ” С‚РѕСЂРјРѕР·, brake_level СЂР°СЃС‚С‘С‚ РѕС‚ 0 РґРѕ RRS_BRAKE_MAX
-//  -2  вЂ” СЌРєСЃС‚СЂРµРЅРЅРѕРµ С‚РѕСЂРјРѕР¶РµРЅРёРµ
+// Это state-машина, не "угол прыжками". Состояния mode_pos:
+//   0  — выбег (нейтраль)
+//   1  — тяга,  trac_level  растёт от 0 до RRS_TRAC_MAX
+//  -1  — тормоз, brake_level растёт от 0 до RRS_BRAKE_MAX
+//  -2  — экстренное торможение
 //
-// РђР»РіРѕСЂРёС‚Рј РєР»Р°РІРёС€ A/D СЂРѕРІРЅРѕ РєР°Рє РІ trac-controller.cpp::stepKeysControl:
-//   вЂў Ctrl+D = РјРѕРјРµРЅС‚Р°Р»СЊРЅС‹Р№ СЃР±СЂРѕСЃ РІ РІС‹Р±РµРі (РїСЂРёРѕСЂРёС‚РµС‚РЅР°СЏ РїСЂРѕРІРµСЂРєР°, РЅРµ
-//     РєРѕРЅС„Р»РёРєС‚СѓРµС‚ СЃ РѕР±С‹С‡РЅС‹Рј D РїРѕС‚РѕРјСѓ С‡С‚Рѕ РёРґС‘С‚ РџР•Р Р’РћР™).
-//   вЂў mode_pos=0:    rising-edge A/D РїРµСЂРµРІРѕРґСЏС‚ РІ СЂРµР¶РёРј, СЃС‚Р°РІСЏС‚ С„Р»Р°Рі traction
-//                    /brake = false (Р±Р»РѕРєРёСЂРѕРІРєР° РЅРµРїСЂРµСЂС‹РІРЅРѕРіРѕ СѓРїСЂР°РІР»РµРЅРёСЏ РґРѕ
-//                    РѕС‚РїСѓСЃРєР°РЅРёСЏ РєР»Р°РІРёС€Рё Рё РїРѕРІС‚РѕСЂРЅРѕРіРѕ РЅР°Р¶Р°С‚РёСЏ).
-//   вЂў mode_pos=1:    A СЃ traction=true в†’ +1 С€Р°Рі trac_level РєР°Р¶РґС‹Рµ
-//                    HANDLE_MOTION_TIME СЃРµРє (СЃ Shift Г— HANDLE_HIGH_SPEED_COEFF).
-//                    D в†’ -1 С€Р°Рі trac_level (РёР»Рё РІРѕР·РІСЂР°С‚ РІ РІС‹Р±РµРі РїСЂРё 0).
-//   вЂў mode_pos=-1:   D СЃ brake=true в†’ +1 brake_level. A в†’ -1 brake_level
-//                    (РёР»Рё РІРѕР·РІСЂР°С‚ РІ РІС‹Р±РµРі РїСЂРё 0). brake_level=90 + РЅРѕРІРѕРµ
-//                    РЅР°Р¶Р°С‚РёРµ D в†’ РїРµСЂРµС…РѕРґ РІ СЌРєСЃС‚СЂРµРЅРЅРѕРµ (-2).
-//   вЂў mode_pos=-2:   A в†’ РІРѕР·РІСЂР°С‚ РІ -1 СЃ brake_level=90.
+// Алгоритм клавиш A/D ровно как в trac-controller.cpp::stepKeysControl:
+//   • Ctrl+D = моментальный сброс в выбег (приоритетная проверка, не
+//     конфликтует с обычным D потому что идёт ПЕРВОЙ).
+//   • mode_pos=0:    rising-edge A/D переводят в режим, ставят флаг traction
+//                    /brake = false (блокировка непрерывного управления до
+//                    отпускания клавиши и повторного нажатия).
+//   • mode_pos=1:    A с traction=true > +1 шаг trac_level каждые
+//                    HANDLE_MOTION_TIME сек (с Shift ? HANDLE_HIGH_SPEED_COEFF).
+//                    D > -1 шаг trac_level (или возврат в выбег при 0).
+//   • mode_pos=-1:   D с brake=true > +1 brake_level. A > -1 brake_level
+//                    (или возврат в выбег при 0). brake_level=90 + новое
+//                    нажатие D > переход в экстренное (-2).
+//   • mode_pos=-2:   A > возврат в -1 с brake_level=90.
 //
-// РџР°СЂР°РјРµС‚СЂС‹ РёР· cfg/vehicles/ra3-head/trac-controller.xml: "0.1 8 10 10 8.0e-2"
-//   handle_motion_time      = 0.1 СЃРµРє (1 С€Р°Рі level)
-//   handle_high_speed_coeff = 8       (РјРЅРѕР¶РёС‚РµР»СЊ РїСЂРё Shift)
-//   trac_min                = 10      (% вЂ” РјРёРЅРёРјСѓРј РїСЂРё РІРєР»СЋС‡РµРЅРёРё С‚СЏРіРё)
+// Параметры из cfg/vehicles/ra3-head/trac-controller.xml: "0.1 8 10 10 8.0e-2"
+//   handle_motion_time      = 0.1 сек (1 шаг level)
+//   handle_high_speed_coeff = 8       (множитель при Shift)
+//   trac_min                = 10      (% — минимум при включении тяги)
 //   brake_min               = 10
 //
-// Р’РёР·СѓР°Р»СЊРЅС‹Р№ СѓРіРѕР» ControllerAngle РІС‹С‡РёСЃР»СЏРµС‚СЃСЏ РєР°Рє
-//   handle_pos = (mode_pos*10 + trac_level - brake_level) / 100  в€€ [-1.1, +1]
-//   ControllerAngle = handle_pos * 59В°                            в€€ [-65, +59]В°
-// Рё РїРµСЂРµРґР°С‘С‚СЃСЏ РІ С„РёР·РёРєСѓ С‡РµСЂРµР· SetVirtualController(handle_pos * 5).
+// Визуальный угол ControllerAngle вычисляется как
+//   handle_pos = (mode_pos*10 + trac_level - brake_level) / 100  ? [-1.1, +1]
+//   ControllerAngle = handle_pos * 59°                            ? [-65, +59]°
+// и передаётся в физику через SetVirtualController(handle_pos * 5).
 // ============================================================================
 const
-  HANDLE_MOTION_TIME      : Single = 0.1;     // СЃРµРє РЅР° 1 С€Р°Рі level
-  HANDLE_HIGH_SPEED_COEFF : Integer = 8;      // Shift Г— 8
+  HANDLE_MOTION_TIME      : Single = 0.1;     // сек на 1 шаг level
+  HANDLE_HIGH_SPEED_COEFF : Integer = 8;      // Shift ? 8
   RRS_TRAC_MIN            : Integer = 10;     // %
   RRS_BRAKE_MIN           : Integer = 10;
   RRS_TRAC_MAX            : Integer = 90;     // 100 - trac_min
   RRS_BRAKE_MAX           : Integer = 90;     // 100 - brake_min
 
 var
-  // RRS state-РјР°С€РёРЅР° (СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓРµС‚ trac-controller.h:60-77)
+  // RRS state-машина (соответствует trac-controller.h:60-77)
   RRS_mode_pos          : Integer = 0;       // 0 / 1 / -1 / -2
   RRS_mode_pos_old      : Integer = 0;
   RRS_trac_level        : Integer = 0;       // 0..90
   RRS_brake_level       : Integer = 0;       // 0..90
-  RRS_traction          : Boolean = False;   // СЂР°Р·СЂРµС€РµРЅРёРµ РЅРµРїСЂРµСЂС‹РІРЅРѕРіРѕ СѓРїСЂР°РІР»РµРЅРёСЏ РІ С‚СЏРіРµ
-  RRS_brake             : Boolean = False;   // СЂР°Р·СЂРµС€РµРЅРёРµ РЅРµРїСЂРµСЂС‹РІРЅРѕРіРѕ СѓРїСЂР°РІР»РµРЅРёСЏ РІ С‚РѕСЂРјРѕР·Рµ
+  RRS_traction          : Boolean = False;   // разрешение непрерывного управления в тяге
+  RRS_brake             : Boolean = False;   // разрешение непрерывного управления в тормозе
   RRS_old_a_key         : Boolean = False;
   RRS_old_d_key         : Boolean = False;
-  RRS_handle_motion_speed: Integer = 0;      // В±1, В±8
-  RRS_motion_timer_acc  : Single  = 0.0;     // Р°РєРєСѓРјСѓР»СЏС‚РѕСЂ РґР»СЏ С€Р°РіР° С‡РµСЂРµР· HANDLE_MOTION_TIME
+  RRS_handle_motion_speed: Integer = 0;      // ±1, ±8
+  RRS_motion_timer_acc  : Single  = 0.0;     // аккумулятор для шага через HANDLE_MOTION_TIME
 
   CtrlLastUpdateTick    : Cardinal = 0;
 
-// РџСѓР±Р»РёС‡РЅС‹Р№ РіРµС‚С‚РµСЂ handle_pos РёР· RRS state-РјР°С€РёРЅС‹ (СЃРј. interface).
-// Р­С‚Рѕ С‚Рѕ СЃР°РјРѕРµ, С‡С‚Рѕ RRS РІРѕР·РІСЂР°С‰Р°РµС‚ РёР· TracController::getHandlePosition().
+// Публичный геттер handle_pos из RRS state-машины (см. interface).
+// Это то самое, что RRS возвращает из TracController::getHandlePosition().
 function GetRRSHandlePos: Single;
 begin
   Result := (RRS_mode_pos * 10 + RRS_trac_level - RRS_brake_level) / 100.0;
 end;
 
-// РЁР°Рі СѓСЂРѕРІРЅСЏ вЂ” РІС‹Р·С‹РІР°РµС‚СЃСЏ РєР°Р¶РґС‹Рµ HANDLE_MOTION_TIME СЃРµРє.
-// РЎРѕРѕС‚РІРµС‚СЃС‚РІСѓРµС‚ RRS slotTracLevelProcess + slotBrakeLevelProcess:
+// Шаг уровня — вызывается каждые HANDLE_MOTION_TIME сек.
+// Соответствует RRS slotTracLevelProcess + slotBrakeLevelProcess:
 //   trac_level  += handle_motion_speed * mode_pos
 //   brake_level += handle_motion_speed * mode_pos
 procedure StepRRSLevels;
@@ -2380,43 +2987,12 @@ begin
   end;
 end;
 
-// РљРѕРіРґР° native input ZDsim РёР·РјРµРЅРёР» byte (С‡РµСЂРµР· С€С‚Р°С‚РЅС‹Рµ РєР»Р°РІРёС€Рё РёРіСЂС‹) вЂ”
-// СЃРёРЅС…СЂРѕРЅРёР·РёСЂСѓРµРј РЅР°С€Сѓ RRS-РјР°С€РёРЅСѓ СЃ СЌС‚РёРј byte.
-procedure SyncFromZDsimByte(b: Byte);
-begin
-  case b of
-    0:
-      begin
-        RRS_mode_pos := 0;
-        RRS_trac_level := 0;
-        RRS_brake_level := 0;
-        RRS_traction := False;
-        RRS_brake := False;
-      end;
-    1..5:
-      begin
-        RRS_mode_pos := 1;
-        RRS_brake_level := 0;
-        // byte 1=РЅР°С‡Р°Р»Рѕ, byte 5=РјР°РєСЃ в†’ trac_level РѕС‚ 0 РґРѕ RRS_TRAC_MAX
-        RRS_trac_level := Round((b - 1) * RRS_TRAC_MAX / 4.0);
-        RRS_traction := True;
-      end;
-    251..255:
-      begin
-        RRS_mode_pos := -1;
-        RRS_trac_level := 0;
-        RRS_brake_level := Round((255 - b) * RRS_BRAKE_MAX / 4.0);
-        RRS_brake := True;
-      end;
-  end;
-end;
-
 procedure UpdateControllerAndDraw;
 var
   lbNow: Boolean;
   aKey, dKey, shiftKey, ctrlKey: Boolean;
   deltaPx: Single;
-  curMemByte, newByte: Byte;
+
   now: Cardinal;
   dtSec: Single;
   handle_pos_norm: Single;
@@ -2431,25 +3007,15 @@ begin
   if dtSec > 0.1 then dtSec := 0.1;
   CtrlLastUpdateTick := now;
 
-  // в”Ђв”Ђ РќРђРЁ РљРћРќРўР РћР›Р›Р•Р  вЂ” Р•Р”РРќРћР›РР§РќР«Р™ РҐРћР—РЇРРќ BYTE в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  // РњС‹ РќР• СЃРёРЅС…СЂРѕРЅРёР·РёСЂСѓРµРј RRS-РјР°С€РёРЅСѓ РёР· byte. ZDsim native input РїСЂРё РЅРµ-
-  // РЅРµР№С‚СЂР°Р»СЊРЅРѕРј СЂРµРІРµСЂСЃРµ РїРёС€РµС‚ РІ СЌС‚РѕС‚ byte РџРћР›РќР«РњР РїРѕР·РёС†РёСЏРјРё (1,2,3...) вЂ•
-  // РµСЃР»Рё РјС‹ Р±СѓРґРµРј РїРѕРґС‚СЏРіРёРІР°С‚СЊ РЅР°С€Рµ mode_pos+trac_level РёР· РµРіРѕ Р±Р°Р№С‚Р°, С‚Рѕ
-  // RRS-РїР»Р°РІРЅС‹Р№ РЅР°Р±РѕСЂ РїРѕ 0.1В°/100РјСЃ РїСЂРµРІСЂР°С‚РёС‚СЃСЏ РІ СЃРєР°С‡РєГє РїРѕ 22% СѓСЂРѕРІРЅСЏ.
-  // РџРѕСЌС‚РѕРјСѓ: С‡РёС‚Р°РµРј byte, РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµРј, РґР°Р»РµРµ РЅР°С€ state РїРµСЂРµР·Р°РїРёСЃС‹РІР°РµС‚
-  // byte РІ РєРѕРЅС†Рµ С„СѓРЅРєС†РёРё (СЌС‚Рѕ Рё РµСЃС‚СЊ РµРґРёРЅСЃС‚РІРµРЅРЅС‹Р№ РїСѓС‚СЊ РѕР±РЅРѕРІР»РµРЅРёСЏ byte).
-  curMemByte := ReadByteSafe(ADDR_KONTROLLER_BYTE, 0);
-  // (resync РѕС‚РєР»СЋС‡С‘РЅ вЂ” РѕСЃС‚Р°РІР»СЏРµРј РїРµСЂРµРјРµРЅРЅСѓСЋ РґР»СЏ СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚Рё РґРёР°РіРЅРѕСЃС‚РёРєРё)
-  if curMemByte = $FF then ;  // РїРѕРґР°РІР»РµРЅРёРµ warning РѕР± unused
-
   lbNow := IsKeyDownEx(VK_LBUTTON);
 
   // =========================
   // DRAG START/STOP
   // =========================
-  if HoveredController and lbNow and not LastLButtonState then
+  if (Captured < 0) and HoveredController and lbNow and not LastLButtonState then
   begin
     DraggingController := True;
+    MouseAccum := 0;
     DragStartX := MoveXcoord;
   end;
 
@@ -2459,32 +3025,32 @@ begin
   LastLButtonState := lbNow;
 
   // =========================
-  // KEYBOARD вЂ” RRS trac-controller.cpp::stepKeysControl 1:1
+  // KEYBOARD — RRS trac-controller.cpp::stepKeysControl 1:1
   // =========================
-  aKey     := IsKeyDown(Ord('A'));
-  dKey     := IsKeyDown(Ord('D'));
+  aKey     := IsKeyDownEx(Ord('A'));
+  dKey     := IsKeyDownEx(Ord('D'));
   shiftKey := IsKeyDown(VK_SHIFT);
   ctrlKey  := IsKeyDown(VK_CONTROL);
 
-  // РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РјРѕС‚РѕСЂ РЅРµ РґРІРёРіР°РµС‚СЃСЏ (РµСЃР»Рё РЅРёС‡РµРіРѕ РЅРµ РЅР°Р¶Р°С‚Рѕ)
+  // По умолчанию мотор не двигается (если ничего не нажато)
   RRS_handle_motion_speed := 0;
 
-  // в”Ђв”Ђ Ctrl+D = РјРѕРјРµРЅС‚Р°Р»СЊРЅС‹Р№ СЃР±СЂРѕСЃ РІ РІС‹Р±РµРі (RRS:71) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  // Р­С‚Р° РїСЂРѕРІРµСЂРєР° РР”РЃРў РџР•Р Р’РћР™ вЂ” Рё РїРѕС‚РѕРјСѓ Ctrl+D РЅРµ РєРѕРЅС„Р»РёРєС‚СѓРµС‚ СЃ РѕР±С‹С‡РЅС‹Рј
-  // D. РљРѕРіРґР° Р·Р°Р¶Р°С‚ Ctrl, РѕР±С‹С‡РЅР°СЏ РІРµС‚РєР° РѕР±СЂР°Р±РѕС‚РєРё D РЅРµ РІС‹РїРѕР»РЅСЏРµС‚СЃСЏ.
+  // -- Ctrl+D = моментальный сброс в выбег (RRS:71) ---------------------
+  // Эта проверка ИДЁТ ПЕРВОЙ — и потому Ctrl+D не конфликтует с обычным
+  // D. Когда зажат Ctrl, обычная ветка обработки D не выполняется.
   if ctrlKey and dKey then
   begin
     RRS_mode_pos := 0;
     RRS_handle_motion_speed := 0;
     RRS_brake := False; RRS_brake_level := 0;
     RRS_traction := False; RRS_trac_level := 0;
-    RRS_old_a_key := True;  // Р±Р»РѕРєРёСЂСѓРµРј РЅРµРїСЂРµСЂС‹РІРЅРѕРµ СѓРїСЂР°РІР»РµРЅРёРµ РґРѕ РѕС‚РїСѓСЃРєР°РЅРёСЏ
+    RRS_old_a_key := True;  // блокируем непрерывное управление до отпускания
     RRS_old_d_key := True;
   end
   else if RRS_mode_pos = -2 then
   begin
-    // в”Ђв”Ђ Р­РєСЃС‚СЂРµРЅРЅРѕРµ С‚РѕСЂРјРѕР¶РµРЅРёРµ (RRS:81) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-    // Р’РѕР·РІСЂР°С‚ РІ РјР°РєСЃРёРјР°Р»СЊРЅС‹Р№ СѓСЂРѕРІРµРЅСЊ С‚РѕСЂРјРѕР¶РµРЅРёСЏ РїРѕ РЅР°Р¶Р°С‚РёСЋ A
+    // -- Экстренное торможение (RRS:81) ---------------------------------
+    // Возврат в максимальный уровень торможения по нажатию A
     if aKey then
     begin
       RRS_mode_pos := -1;
@@ -2493,13 +3059,13 @@ begin
   end
   else if RRS_mode_pos = 0 then
   begin
-    // в”Ђв”Ђ РљРѕРЅС‚СЂРѕР»Р»РµСЂ РІ РІС‹Р±РµРіРµ (RRS:90) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+    // -- Контроллер в выбеге (RRS:90) -----------------------------------
     RRS_trac_level := 0;
     RRS_brake_level := 0;
     if dKey and not RRS_old_d_key then
     begin
       RRS_mode_pos := -1;
-      RRS_brake := False;  // Р±Р»РѕРєРёСЂСѓРµРј РЅРµРїСЂРµСЂС‹РІРЅРѕРµ РґРѕ 2-РіРѕ РЅР°Р¶Р°С‚РёСЏ
+      RRS_brake := False;  // блокируем непрерывное до 2-го нажатия
     end;
     if aKey and not RRS_old_a_key then
     begin
@@ -2509,11 +3075,11 @@ begin
   end
   else if RRS_mode_pos = -1 then
   begin
-    // в”Ђв”Ђ РљРѕРЅС‚СЂРѕР»Р»РµСЂ РІ С‚РѕСЂРјРѕР¶РµРЅРёРё (RRS:104) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+    // -- Контроллер в торможении (RRS:104) ------------------------------
     RRS_traction := False;
     if aKey then
     begin
-      // Р’РѕР·РІСЂР°С‚ РІ РІС‹Р±РµРі РїСЂРё brake_level=0
+      // Возврат в выбег при brake_level=0
       if RRS_brake_level = 0 then
       begin
         RRS_mode_pos := 0;
@@ -2535,21 +3101,21 @@ begin
       end
       else
         RRS_handle_motion_speed := 0;
-      // РџРѕСЃР»Рµ РјР°РєСЃРёРјР°Р»СЊРЅРѕРіРѕ СѓСЂРѕРІРЅСЏ С‚РѕСЂРјРѕР¶РµРЅРёСЏ РїРµСЂРµС…РѕРґ РІ СЌРєСЃС‚СЂРµРЅРЅРѕРµ
-      // (С‚РѕР»СЊРєРѕ РЅРѕРІС‹Рј РЅР°Р¶Р°С‚РёРµРј РєР»Р°РІРёС€Рё)
+      // После максимального уровня торможения переход в экстренное
+      // (только новым нажатием клавиши)
       if (RRS_brake_level = 90) and not RRS_old_d_key then
         RRS_mode_pos := -2;
     end
     else
-      RRS_brake := True;  // СЂР°Р·СЂРµС€Р°РµРј РїРѕСЃР»Рµ РѕС‚РїСѓСЃРєР°РЅРёСЏ РєР»Р°РІРёС€Рё
+      RRS_brake := True;  // разрешаем после отпускания клавиши
   end
   else if RRS_mode_pos = 1 then
   begin
-    // в”Ђв”Ђ РљРѕРЅС‚СЂРѕР»Р»РµСЂ РІ С‚СЏРіРµ (RRS:139) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+    // -- Контроллер в тяге (RRS:139) ------------------------------------
     RRS_brake := False;
     if dKey then
     begin
-      // Р’РѕР·РІСЂР°С‚ РІ РІС‹Р±РµРі РїСЂРё trac_level=0
+      // Возврат в выбег при trac_level=0
       if RRS_trac_level = 0 then
       begin
         RRS_mode_pos := 0;
@@ -2573,14 +3139,14 @@ begin
         RRS_handle_motion_speed := 0;
     end
     else
-      RRS_traction := True;  // СЂР°Р·СЂРµС€Р°РµРј РїРѕСЃР»Рµ РѕС‚РїСѓСЃРєР°РЅРёСЏ РєР»Р°РІРёС€Рё
+      RRS_traction := True;  // разрешаем после отпускания клавиши
   end;
 
   RRS_old_a_key := aKey;
   RRS_old_d_key := dKey;
 
-  // в”Ђв”Ђ N = Р°РІР°СЂРёР№РЅС‹Р№ СЃР±СЂРѕСЃ РІ РІС‹Р±РµРі (РЅР°С€Р° РґРѕР±Р°РІРєР° РґР»СЏ СѓРґРѕР±СЃС‚РІР°) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  if IsKeyDown(Ord('N')) and not LastNState then
+  // -- N = аварийный сброс в выбег (наша добавка для удобства) ----------
+  if IsKeyDown(Ord('N')) and not LastNState and not IsKeyDown(VK_SHIFT) then
   begin
     RRS_mode_pos := 0;
     RRS_handle_motion_speed := 0;
@@ -2589,8 +3155,8 @@ begin
   end;
   LastNState := IsKeyDown(Ord('N'));
 
-  // в”Ђв”Ђ РўРђР™РњР•Р : РєР°Р¶РґС‹Рµ HANDLE_MOTION_TIME СЃРµРє в†’ 1 С€Р°Рі level в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  // Р­РєРІРёРІР°Р»РµРЅС‚ tracTimer/brakeTimer РІ RRS (timeout=0.1).
+  // -- ТАЙМЕР: каждые HANDLE_MOTION_TIME сек > 1 шаг level --------------
+  // Эквивалент tracTimer/brakeTimer в RRS (timeout=0.1).
   RRS_motion_timer_acc := RRS_motion_timer_acc + dtSec;
   while RRS_motion_timer_acc >= HANDLE_MOTION_TIME do
   begin
@@ -2601,17 +3167,17 @@ begin
   RRS_mode_pos_old := RRS_mode_pos;
 
   // =========================
-  // MOUSE DRAG вЂ” РїРµСЂРµРІРµРґРµРЅРѕ РЅР° RRS-state
-  // 1 С€Р°Рі drag (DRAG_PX_PER_STEP РїРёРєСЃРµР»РµР№) = 1 РµРґРёРЅРёС†Р° level (РёР»Рё
-  // РїРµСЂРµС…РѕРґ СЂРµР¶РёРјР° 0в†’1/-1).
+  // MOUSE DRAG — переведено на RRS-state
+  // 1 шаг drag (DRAG_PX_PER_STEP пикселей) = 1 единица level (или
+  // переход режима 0>1/-1).
   // =========================
   if DraggingController then
   begin
     deltaPx := MoveXcoord - DragStartX;
     DragStartX := MoveXcoord;
-    MouseAccum := MouseAccum + deltaPx;
+    MouseAccum := MouseAccum + deltaPx * DRAG_PX_PER_STEP / 2.0;
 
-    // РІРїСЂР°РІРѕ (С‚СЏРіР°)
+    // вправо (тяга)
     while MouseAccum >= DRAG_PX_PER_STEP do
     begin
       if RRS_mode_pos = 0 then
@@ -2639,7 +3205,7 @@ begin
       MouseAccum := MouseAccum - DRAG_PX_PER_STEP;
     end;
 
-    // РІР»РµРІРѕ (С‚РѕСЂРјРѕР·)
+    // влево (тормоз)
     while MouseAccum <= -DRAG_PX_PER_STEP do
     begin
       if RRS_mode_pos = 0 then
@@ -2663,18 +3229,13 @@ begin
     end;
   end;
 
-  // в”Ђв”Ђ Р’Р«Р§РРЎР›Р•РќРР• РЈР“Р›Рђ РР— handle_pos в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  // RRS handle_pos = (mode_pos*10 + trac_level - brake_level)/100  в€€ [-1.1, +1]
-  // РњР°РїРїРёРј РІ РІРёР·СѓР°Р»СЊРЅС‹Рµ В±59В° (РґР»СЏ СЌРєСЃС‚СЂРµРЅРЅРѕРіРѕ РґРѕРїСѓСЃРєР°РµРј -65В° Р·СЂРёС‚РµР»СЊРЅРѕ).
+  // -- ВЫЧИСЛЕНИЕ УГЛА ИЗ handle_pos ------------------------------------
+  // RRS handle_pos = (mode_pos*10 + trac_level - brake_level)/100  ? [-1.1, +1]
+  // Маппим в визуальные ±59° (для экстренного допускаем -65° зрительно).
   handle_pos_norm := (RRS_mode_pos * 10 + RRS_trac_level - RRS_brake_level) / 100.0;
   ControllerAngle := handle_pos_norm * 59.0;
   if ControllerAngle > 59  then ControllerAngle := 59;
   if ControllerAngle < -65 then ControllerAngle := -65;
-
-  // в”Ђв”Ђ Р—РђРџРРЎР¬ Р’ ZDsim BYTE-РљРћРќРўР РћР›Р›Р•Р  в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  newByte := ControllerAngleToByte(ControllerAngle);
-  WriteByteSafe(ADDR_KONTROLLER_BYTE, newByte);
-  LastWrittenCtrlByte := newByte;
 
   // =========================
   // DRAW
@@ -2687,146 +3248,135 @@ begin
     if ControllerTextureID <> 0 then
       SetTexture(ControllerTextureID);
 
-    if HoveredController then
-      glColor4f(1,1,0,1)
-    else
-      glColor4f(1,1,1,1);
-
-    DrawModel(ControllerModelID, 0, False);
+    glColor4f(1,1,1,1);
+    PDraw(ControllerModelID,0,False);
+    if HoverMode and (HoveredController or DraggingController) then HighlightControl(ControllerModelID,1,DraggingController);
 
   EndObj3D;
 end;
 
-
-
-
-// РњР°РїРїРёРЅРі 3-РїРѕР·РёС†РёРѕРЅРЅРѕРіРѕ РІРёР·СѓР°Р»СЊРЅРѕРіРѕ С‚РѕСЂРјРѕР·РЅРѕРіРѕ РєСЂР°РЅР° в†’ byte KRAN395.
-// Р РµР°Р»СЊРЅС‹Р№ РєСЂР°РЅ РјР°С€РёРЅРёСЃС‚Р° 395 РёРјРµРµС‚ 7 РїРѕР·РёС†РёР№ (I..VI + V_A), РЅРѕ РЅР°С€Р°
-// СѓРїСЂРѕС‰С‘РЅРЅР°СЏ РјРѕРґРµР»СЊ РґР°С‘С‚ С‚РѕР»СЊРєРѕ 3:
-//   Pos=0 (РѕС‚РїСѓСЃРє)     в†’ byte 2 (II вЂ” РїРѕРµР·РґРЅРѕРµ, С‚РѕСЂРјРѕР· РѕС‚РїСѓС‰РµРЅ)
-//   Pos=1 (РїРµСЂРµРєСЂС‹С€Р°)  в†’ byte 4 (IV вЂ” РїРµСЂРµРєСЂС‹С€Р° СЃ РїРёС‚Р°РЅРёРµРј)
-//   Pos=2 (С‚РѕСЂРјРѕР¶РµРЅРёРµ) в†’ byte 5 (V вЂ” СЃР»СѓР¶РµР±РЅРѕРµ С‚РѕСЂРјРѕР¶РµРЅРёРµ)
-function BrakePosToKran395Byte(pos: Integer): Byte;
+function BrakeDetent(start,delta:Integer):Integer;
 begin
-  case pos of
-    0: Result := 2;  // II вЂ” РїРѕРµР·РґРЅРѕРµ
-    1: Result := 4;  // IV вЂ” РїРµСЂРµРєСЂС‹С€Р° СЃ РїРёС‚Р°РЅРёРµРј
-    2: Result := 5;  // V вЂ” СЃР»СѓР¶РµР±РЅРѕРµ С‚РѕСЂРјРѕР¶РµРЅРёРµ
-  else
-    Result := 2;
-  end;
+  Result:=start+delta;
+  if Result<0 then Result:=0;
+  if Result>2 then Result:=2;
 end;
 
-// РћР±СЂР°С‚РЅРѕРµ: byte KRAN395 в†’ РЅР°С€Р° 3-РїРѕР·РёС†РёРѕРЅРЅР°СЏ РјРѕРґРµР»СЊ.
-// РџРѕРєСЂС‹РІР°РµРј РІСЃРµ РІРѕР·РјРѕР¶РЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РѕС‚ ZDsim.
-function Kran395ByteToBrakePos(b: Byte): Integer;
+{$I RA3Track.inc}
+procedure CheckCabProtection;
+var pss,ack:Boolean;limit:Integer;
 begin
-  case b of
-    1, 2:        Result := 0;  // I (Р·Р°СЂСЏРґРєР°), II (РїРѕРµР·РґРЅРѕРµ) в†’ РѕС‚РїСѓСЃРє
-    3, 4:        Result := 1;  // III, IV (РїРµСЂРµРєСЂС‹С€Р°) в†’ РїРµСЂРµРєСЂС‹С€Р°
-    5, 6, 50:    Result := 2;  // V (СЃР»СѓР¶РµР±РЅРѕРµ), VI (СЌРєСЃС‚СЂ.) в†’ С‚РѕСЂРјРѕР¶РµРЅРёРµ
-  else
-    Result := 0;
+  pss:=False;limit:=0;
+  if (ZDSVersion=55) and BoardOn and Breakers[15] then begin
+    // Use the simulator vigilance notification. The legacy PSS byte varies with motion.
+    if GetALS>0 then limit:=GetLimitSpeedValue
   end;
+  pss:=pss or RoutePSS or ((RouteDemandAt<>0) and (Cardinal(GetTickCount-RouteDemandAt)<250));
+  ack:=IsKeyDownEx(VK_SPACE) or IsKeyDownEx(90) or IsKeyDownEx(77) or (RBWindow<>0);
+  Network.BlockPower:=BoardOn and Breakers[15];Network.BlockArmed:=EPKSelected;
+  Network.BlockPSS:=pss;Network.BlockRB:=ack;Network.BlockLimit:=limit
+end;
+procedure UpdateBrakeHandle;
+var
+  incKey,decKey,lb,rb:Boolean;
+  delta:Single;
+  cmd:Byte;
+begin
+
+  lb:=IsKeyDownEx(VK_LBUTTON);
+  rb:=BrakeTap;BrakeTap:=False;
+  // The keyboard tap can begin and end between two rendered frames.
+  incKey:=Edge(Char($DE));
+  decKey:=Edge(Char($BA));
+  if not DraggingController and (Captured<0) and HoveredBrake then
+  begin
+    if lb and not LastBrakeLButtonState then
+    begin
+      DraggingBrake:=True;
+      BrakeMoved:=False;
+      DragBrakeStartX:=MoveXcoord;
+      DragBrakeStartY:=MoveYcoord;
+      DragBrakeStartPos:=BrakeControllerPos;
+    end;
+    if rb and not lb then
+      BrakeControllerPos:=BrakeDetent(BrakeControllerPos,-1);
+  end;
+  if DraggingBrake then
+  begin
+    delta:=MoveYcoord-DragBrakeStartY;
+    if Abs(MoveXcoord-DragBrakeStartX)>Abs(delta) then delta:=MoveXcoord-DragBrakeStartX;
+    if Abs(delta)>=22 then BrakeMoved:=True;
+    if BrakeMoved then BrakeControllerPos:=BrakeDetent(DragBrakeStartPos,Trunc(delta/22));
+    if not lb then begin
+      if not BrakeMoved and CabFocused then
+        BrakeControllerPos:=BrakeDetent(DragBrakeStartPos,1);
+      DraggingBrake:=False;
+    end;
+  end else begin
+    if incKey and not LastBrakeIncKey then BrakeControllerPos:=BrakeDetent(BrakeControllerPos,1);
+    if decKey and not LastBrakeDecKey then BrakeControllerPos:=BrakeDetent(BrakeControllerPos,-1);
+  end;
+  LastBrakeIncKey:=incKey;
+  LastBrakeDecKey:=decKey;
+  LastBrakeLButtonState:=lb;
+
+  CabTractionLock:=CabTractionLock or DoorsUnsafe or LeftDoorsOpen or RightDoorsOpen or (DoorL+DoorR+StepL+StepR>0);
+  if GetRRSHandlePos<=0 then NeedNeutral:=False
+  else if CabTractionLock or (BrakeControllerPos=2) or Emergency or Parked or LeftDoorsOpen or
+    RightDoorsOpen or (DieselState<>dsRunning) then NeedNeutral:=True;
+  CabTractionLock:=CabTractionLock or NeedNeutral;
+  Air.Handle:=BrakeControllerPos;
+  if FirstBreak>=0 then CabTractionLock:=True;
+  CheckCabProtection;
+  UpdateEPK(EPKSelected,Nodes[Network.CabIndex].EPKTrip or
+    ((RouteTripAt<>0) and (Cardinal(GetTickCount-RouteTripAt)<250)),GetRRSHandlePos=0,ReadSpeedKPH);
+  if Network.EPKLatched then CabTractionLock:=True;
+  Air.Emergency:=Network.EPKLatched or (FirstBreak>=0) or ValveOpen or Emergency or (RRS_mode_pos=-2);
+  Air.Parked:=Parked;
+  Network.Configured:=True;Network.Board:=BoardOn;
+  Network.Purge:=not EmergencyKey and (SkifStage=skBoot);
+  Network.CabHVAC:=Vent or Heat or Climate;
+  Network.SalonHVAC:=ControlAlive and not EmergencyKey and (SalonMode<>3);
+  Network.Lighting:=AnalogSignal[SIGNAL_SALON_LIGHT]>0;
+  Network.Fuel:=Breakers[7];Network.Starter:=Breakers[5];
+  Network.Gen:=Breakers[6];Network.HighBus:=Breakers[11];
+  Network.LowBus:=Breakers[14];Network.Controls:=Breakers[20];
+  Air.Powered:=BoardOn and (DieselState=dsRunning);
+  cmd:=BrakeControllerPos+1;
+  if LastValvePosition<>cmd then
+  begin
+    NewCabLog(Format('Brake pos=%d TM=%.3f TC=%.3f',
+      [BrakeControllerPos+1,GetPressureTMf,GetPressureTCf]));
+    if (LastValvePosition<>0) and not Emergency then
+      case BrakeControllerPos of
+        0: NotifyCab('Кран  1/3  Отпуск');
+        1: NotifyCab('Кран  2/3  Перекрыша');
+        2: NotifyCab('Кран  3/3  Торможение');
+      end;
+  end;
+  LastValvePosition:=cmd;
 end;
 
 procedure DrawControllerBraking;
-const
-  VK_OEM_SEMICOLON = $BA;
-  VK_OEM_QUOTE     = $DE;
-var
-  incKey, decKey, lbNow: Boolean;
-  deltaPx: Single;
-  newPos: Integer;
-  v1, v2: TVertex;
-  p1, p2: TPoint;
-  curKranByte, newKranByte: Byte;
 begin
-  if ControllerBrakingModelID = 0 then Exit;
-
-  // в”Ђв”Ђ РЎРРќРҐР РћРќРР—РђР¦РРЇ РЎ KRAN395 BYTE в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  // Р•СЃР»Рё РёРіСЂР°/native input РёР·РјРµРЅРёР»Рё РєСЂР°РЅРѕРІС‹Р№ Р±Р°Р№С‚ вЂ” РѕР±РЅРѕРІР»СЏРµРј РІРёР·СѓР°Р».
-  curKranByte := ReadByteSafe(ADDR_KRAN395_BYTE, 2);
-  if curKranByte <> LastWrittenKranByte then
-    BrakeControllerPos := Kran395ByteToBrakePos(curKranByte);
-
-  lbNow := IsKeyDownEx(VK_LBUTTON);
-
-  // РЅР°С‡Р°Р»Рѕ drag
-  if HoveredBrake and lbNow and not LastBrakeLButtonState then
-  begin
-    DraggingBrake := True;
-    DragBrakeStartX := MoveXcoord;
-    DragBrakeStartPos := BrakeControllerPos;
-  end;
-
-  // РєРѕРЅРµС† drag
-  if DraggingBrake and not lbNow then
-    DraggingBrake := False;
-
-  LastBrakeLButtonState := lbNow;
-
-  if DraggingBrake then
-  begin
-    deltaPx := DragBrakeStartX - MoveXcoord;
-
-    // Р”Р»СЏ С‚РѕСЂРјРѕР·РЅРѕРіРѕ "СѓРІРµР»РёС‡РµРЅРёРµ" РЅР°РїСЂР°РІР»РµРЅРѕ РІ +Y (С‚.Рє. РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ RotateX(-angle))
-    v1.X := BRAKE_POS_X;
-    v1.Y := BRAKE_POS_Y;
-    v1.Z := BRAKE_POS_Z + 0.2;
-    v2.X := BRAKE_POS_X;
-    v2.Y := BRAKE_POS_Y + 0.1;
-    v2.Z := BRAKE_POS_Z + 0.2;
-    p1 := Get2DPos(v1);
-    p2 := Get2DPos(v2);
-    if p2.X < p1.X then
-      deltaPx := -deltaPx;
-
-    newPos := DragBrakeStartPos + Trunc(deltaPx / DRAG_PX_PER_STEP);
-    if newPos < 0 then newPos := 0
-    else if newPos > 2 then newPos := 2;
-    BrakeControllerPos := newPos;
-  end
-  else
-  begin
-    // РєР»Р°РІРёС€Рё: ; = РѕС‚РїСѓСЃРє, ' = С‚РѕСЂРјРѕР¶РµРЅРёРµ
-    incKey := IsKeyDown(VK_OEM_QUOTE);
-    decKey := IsKeyDown(VK_OEM_SEMICOLON);
-    if incKey and not LastBrakeIncKey then
-      if BrakeControllerPos < 2 then Inc(BrakeControllerPos);
-    if decKey and not LastBrakeDecKey then
-      if BrakeControllerPos > 0 then Dec(BrakeControllerPos);
-    LastBrakeIncKey := incKey;
-    LastBrakeDecKey := decKey;
-  end;
-
-  // в”Ђв”Ђ Р—РђРџРРЎР¬ Р’ KRAN395 BYTE в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  // РџСЂРµРѕР±СЂР°Р·СѓРµРј 3-РїРѕР·РёС†РёРѕРЅРЅС‹Р№ РІРёР·СѓР°Р» в†’ byte (2/4/5) Рё РїРёС€РµРј РІ РїР°РјСЏС‚СЊ РёРіСЂС‹.
-  // Р—Р°РїРѕРјРёРЅР°РµРј С‡С‚Рѕ Р·Р°РїРёСЃР°Р»Рё РґР»СЏ РїРѕСЃР»РµРґСѓСЋС‰РµР№ РґРµС‚РµРєС†РёРё native РёР·РјРµРЅРµРЅРёР№.
-  newKranByte := BrakePosToKran395Byte(BrakeControllerPos);
-  WriteByteSafe(ADDR_KRAN395_BYTE, newKranByte);
-  LastWrittenKranByte := newKranByte;
-
-  BrakeTargetAngle := BrakeControllerPos * 30.0;
-  BrakeControllerAngle := BrakeControllerAngle + (BrakeTargetAngle - BrakeControllerAngle) * 0.15;
-
+  if ControllerBrakingModelID=0 then Exit;
+  BrakeTargetAngle:=BrakeControllerPos*30.0;
+  BrakeControllerAngle:=BrakeTargetAngle;
   BeginObj3D;
   Position3D(BRAKE_POS_X, BRAKE_POS_Y, BRAKE_POS_Z);
   RotateX(-BrakeControllerAngle);
   if ControllerTextureID <> 0 then
     SetTexture(ControllerTextureID);
-  if HoveredBrake then
-    glColor4f(1.0, 1.0, 0.0, 1.0)
-  else
-    glColor4f(1.0, 1.0, 1.0, 1.0);
-  DrawModel(ControllerBrakingModelID, 0, False);
+  glColor4f(1,1,1,1);
+  PDraw(ControllerBrakingModelID,0,False);
+  if HoverMode and (HoveredBrake or DraggingBrake) then HighlightControl(ControllerBrakingModelID,1,DraggingBrake);
   EndObj3D;
 end;
 
 procedure DrawButtons;
 begin
   // =========================
-  // РџР РЈР–РРќРђ (РІР°Р¶РЅРѕ!)
+  // ПРУЖИНА (важно!)
   // =========================
   RB_Offset := RB_Offset + (RB_Target - RB_Offset) * 0.25;
   RBS_Offset := RBS_Offset + (RBS_Target - RBS_Offset) * 0.25;
@@ -2834,10 +3384,7 @@ begin
   // =========================
   // RB
   // =========================
-  if HoveredRB then
-    glColor4f(1, 1, 0, 1)
-  else
-    glColor4f(1, 1, 1, 1);
+  glColor4f(1,1,1,1);
 
   DrawSimpleModel(
     ButtonRBModelID,
@@ -2847,21 +3394,19 @@ begin
   );
 
   // =========================
-  // RBP (Р±РµР· Р»РѕРіРёРєРё вЂ” РєР°Рє Сѓ С‚РµР±СЏ Р±С‹Р»Рѕ)
+  RBP_Offset:=RBP_Offset+(RBP_Target-RBP_Offset)*0.25;
+  glColor4f(1,1,1,1);
   // =========================
   DrawSimpleModel(
     ButtonRBPModelID,
-    -1.18603, 10.4965, 2.62716,
+    RBP_X, RBP_Y, RBP_Z+RBP_Offset,
     ControllerTextureID
   );
 
   // =========================
   // RBS
   // =========================
-  if HoveredRBS then
-    glColor4f(1, 1, 0, 1)
-  else
-    glColor4f(1, 1, 1, 1);
+  glColor4f(1,1,1,1);
 
   DrawSimpleModel(
     ButtonRBSModelID,
@@ -2872,94 +3417,61 @@ begin
 end;
 
 
-procedure DrawALSIndicator;
-const
-  IND_X: Single = 0.353528;
-  IND_Y: Single = 10.7587;
-  IND_Z: Single = 2.73252;
-var
-  alsValue: Byte;
-  modelID: Integer;
-  visibleCount: Integer;
-begin
-  alsValue := GetALS;
-  modelID := 0;
-
-  if alsValue = 5 then
-  begin
-    // Green: show ALS-EN block count (G1..G4) if ALS-EN active
-    if not GetAlsEnState then Exit;
-    visibleCount := GetAlsEnVisibleSignalCount;
-    if visibleCount <= 0 then Exit;
-    if visibleCount >= 5 then
-      modelID := IndicatorG4ModelID
-    else
-      case visibleCount of
-        1: modelID := IndicatorG1ModelID;
-        2: modelID := IndicatorG2ModelID;
-        3: modelID := IndicatorG3ModelID;
-      end;
-  end
-  else
-  begin
-    case alsValue of
-      1: modelID := IndicatorW_M_ModelID;   // White
-      2: modelID := IndicatorR_M_ModelID;   // Red
-      3: modelID := IndicatorRY_M_ModelID;  // РљР–
-      4: modelID := IndicatorY_M_ModelID;   // Yellow
-      5: modelID := IndicatorG4ModelID;
-    else
-      Exit;
-    end;
-  end;
-
-  DrawSimpleModel(modelID, IND_X, IND_Y, IND_Z, ALSTextureID);
-end;
-
 procedure DrawArrow(ModelID: Integer; x, y, z, angle: Single);
 begin
   if ModelID = 0 then Exit;
 
   BeginObj3D;
     Position3D(x, y, z);
-    // RA-3 XML uses axis 0 -1 0 for these arrows.  DGLEngine's RotateY
-    // already applies the negative OpenGL Y axis, so the signal angle is
-    // passed without an extra sign inversion.
-    RotateY(angle);
+    // DMD needles lie in XY. Orient local Z along the dial normal
+    // (-0.32559, -0.80437, 0.49697), then rotate clockwise in its plane.
+    glRotatef(-22.036,0,0,1);
+    glRotatef(60.20,1,0,0);
+    if (ModelID = ArrowPMModelID) or (ModelID = ArrowTMModelID) then
+      glRotatef(7.5-angle,0,0,1)
+    else glRotatef(6.5-angle,0,0,1);
+    glColor4f(1,1,1,1);
     if ArrowTextureID <> 0 then
       SetTexture(ArrowTextureID)
     else
       SetTexture(ControllerTextureID);
-    DrawModel(ModelID, 0, False);
+    PDraw(ModelID, 0, False);
+  if HoverMode and (((ModelID=ButtonRBModelID) and HoveredRB and not HoveredRBP)
+     or ((ModelID=ButtonRBPModelID) and HoveredRBP) or ((ModelID=ButtonRBSModelID) and HoveredRBS)) then
+    HighlightControl(ModelID,1,IsKeyDownEx(VK_LBUTTON));
   EndObj3D;
 end;
 
-// Р’СЃРїРѕРјРѕРіР°С‚РµР»СЊРЅР°СЏ: РїР»Р°РІРЅРѕРµ РґРІРёР¶РµРЅРёРµ СЃС‚СЂРµР»РєРё
+// Вспомогательная: плавное движение стрелки
 var
   ArrowAngle_PM: Single = 0;
   ArrowAngle_BP: Single = 0;
   ArrowAngle_TC1: Single = 0;
   ArrowAngle_TC2: Single = 0;
-  ArrowAngle_V24: Single = 0;
-  ArrowAngle_V110: Single = 0;
+  LastGaugeTick: Cardinal;
+  GaugeLogged: Boolean;
 
 procedure DrawArrows;
 var
-  angle: Single;
-  pm, bp, tc1, tc2, v24, v110: Single;
-  dt: Single;
+  angle,pm,bp,tc1,tc2,dt: Single;
+  tick: Cardinal;
 begin
-  dt := 1.0 / 60.0; // РїСЂРёР±Р»РёР·РёС‚РµР»СЊРЅС‹Р№ dt
+  tick := GetTickCount;
+  dt := (tick-LastGaugeTick)*0.001;
+  if (LastGaugeTick=0) or (dt>0.15) then dt:=0.15;
+  LastGaugeTick := tick;
 
-  // Р§РёС‚Р°РµРј СЃРёРіРЅР°Р»С‹
+  // Читаем сигналы
   pm  := AnalogSignal[SIGNAL_ARROW_PM];
   bp  := AnalogSignal[SIGNAL_ARROW_BP];
   tc1 := AnalogSignal[SIGNAL_ARROW_BC_FWD];
   tc2 := AnalogSignal[SIGNAL_ARROW_BC_BWD];
-  v24 := AnalogSignal[SIGNAL_ARROW_VOLT_24V];
-  v110 := AnalogSignal[SIGNAL_ARROW_VOLT_110V];
-
-  // РРЅС‚РµСЂРїРѕР»РёСЂСѓРµРј С‡РµСЂРµР· KeyPoints
+  if not GaugeLogged and (bp>0) then
+  begin
+    NewCabLog(Format('Gauges MPa PM=%.3f TM=%.3f TC=%.3f',[pm*1.2,bp*1.2,tc1*0.6]));
+    GaugeLogged := True;
+  end;
+  // Интерполируем через KeyPoints
   angle := EvalAnim(AnimChannels[SIGNAL_ARROW_PM], pm);
   LerpTo(ArrowAngle_PM, angle, 10.0, dt);
 
@@ -2972,22 +3484,246 @@ begin
   angle := EvalAnim(AnimChannels[SIGNAL_ARROW_BC_BWD], tc2);
   LerpTo(ArrowAngle_TC2, angle, 10.0, dt);
 
-  angle := EvalAnim(AnimChannels[SIGNAL_ARROW_VOLT_24V], v24);
-  LerpTo(ArrowAngle_V24, angle, 10.0, dt);
+  DrawArrow(ArrowPMModelID,1.164639,10.638266,2.752211,ArrowAngle_PM);
+  DrawArrow(ArrowTMModelID,1.164639,10.638266,2.752211,ArrowAngle_BP);
+  DrawArrow(ArrowTC1ModelID,1.065274,10.679037,2.751722,ArrowAngle_TC1);
+  DrawArrow(ArrowTC2ModelID,1.065274,10.679037,2.751722,ArrowAngle_TC2);
+end;
 
-  angle := EvalAnim(AnimChannels[SIGNAL_ARROW_VOLT_110V], v110);
-  LerpTo(ArrowAngle_V110, angle, 10.0, dt);
+var
+  NativeHints: array[158..198] of string;
+  HintsLoaded: Boolean;
 
-  // Р РёСЃСѓРµРј СЃС‚СЂРµР»РєРё РІ РёС… РїРѕР·РёС†РёСЏС… РёР· objects_data.txt
-  // dial2 (1.1646, 10.6383, 2.7522) вЂ” РџРњ + РўРњ (РґРІСѓС…СЃС‚СЂРµР»РѕС‡РЅС‹Р№)
-  // Р—Р°РїР°СЃ: РµСЃР»Рё arrow_TM.dmd РЅРµС‚, РёСЃРїРѕР»СЊР·СѓРµРј ArrowPMModelID РєР°Рє fallback
-  DrawArrow(ArrowPMModelID, 1.16464, 10.6383, 2.75221, ArrowAngle_PM);
-  if ArrowTMModelID <> 0 then
-    DrawArrow(ArrowTMModelID, 1.16464, 10.6383, 2.75221, ArrowAngle_BP);
+procedure LoadNativeHints;
+var lines: TStringList; i,id,k: Integer; path,line: string;
+begin
+  HintsLoaded := True;
+  lines := TStringList.Create;
+  try
+    try
+      path := ExtractFilePath(ParamStr(0))+'lang\'+ExtractFileName(ReadSettingsValue('Lang'));
+      if not FileExists(path) then path := ExtractFilePath(ParamStr(0))+'lang\Russian.lng';
+      lines.LoadFromFile(path);
+      for i:=0 to lines.Count-1 do
+      begin
+        line:=lines[i];
+        k:=Pos('.',line);
+        if k<2 then Continue;
+        id:=StrToIntDef(Copy(line,1,k-1),0);
+        // Keep driving safety, vigilance and signalling warnings intact.
+        case id of
+          158,159,160..162,164..190,197,198:
+            NativeHints[id]:=Trim(Copy(line,k+1,MaxInt));
+        end;
+      end;
+    except
+      NewCabLog('Cannot read native hint labels');
+    end;
+  finally
+    lines.Free;
+  end;
+end;
 
-  // dial1 (1.0653, 10.6790, 2.7517) вЂ” РўР¦1 + РўР¦2 (РґРІСѓС…СЃС‚СЂРµР»РѕС‡РЅС‹Р№)
-  DrawArrow(ArrowTC1ModelID, 1.06527, 10.6790, 2.75172, ArrowAngle_TC1);
-  DrawArrow(ArrowTC2ModelID, 1.06527, 10.6790, 2.75172, ArrowAngle_TC2);
+function IsRA3NativeHint(const S: string): Boolean;
+var i: Integer; t: string;
+begin
+  Result:=False;
+  if (Length(S)<8) or not IsRA3Active then Exit;
+  if not HintsLoaded then LoadNativeHints;
+  t:=TrimLeft(S);
+  // Observe the route warnings without suppressing or replacing either message.
+  if (NativeHints[158]<>'') and (Pos(NativeHints[158],t)=1) then RouteDemandAt:=GetTickCount;
+  if (NativeHints[159]<>'') and (Pos(NativeHints[159],t)=1) then RouteTripAt:=GetTickCount;
+  for i:=160 to High(NativeHints) do
+    if (NativeHints[i]<>'') and (Pos(NativeHints[i],t)=1) then
+    begin
+      Result:=True;
+      Exit;
+    end;
+  Result:=(Pos('Поставьте кран 395',t)=1) or
+          (Pos('главный/быстродействующий выключен',t)=1) or
+          (Pos('Поднимите токопри',t)=1);
+end;
+
+function ControlCaption(const n:string):string;
+const az:array[1..31] of string=(
+ 'Подогрев ТФ1 МТУ','Подогрев ТФ2 МТУ','Управление МТУ','Питание ГМП','Стартер',
+ 'Генератор','Топливный насос','ПЖД 1','ПЖД 2','Торможение','110 В управления',
+ 'Потребители','МФДУ','24 В управления','БЛОК','КВАРЦ','ЦИК П','ЦИК Л',
+ 'Бортовая сеть','Цепи управления','Прожектор','Буферные фонари','Радиостанция',
+ 'Дополнительное оборудование','Обогрев зеркал','Стеклоочистители','Розетка 24 В',
+ 'Управление дверями','АСОТП','Резерв 1','Резерв 2');
+var k:Integer;
+begin
+ Result:='';
+ if Pos('azv_',n)=1 then begin
+   k:=StrToIntDef(Copy(n,5,Pos('_',Copy(n,5,100))-1),0);
+   if (k>=1) and (k<=31) then Result:='АЗВ '+IntToStr(k)+'   '+az[k];
+   Exit
+ end;
+ if n='buttonindicator_maintaining_speed' then Result:='Поддержание скорости';
+ if n='buttonindicator_open_passdoorsr' then Result:='Открыть правые двери [Y]';
+ if n='buttonindicator_close_passdoorsr' then Result:='Закрыть правые двери [Shift+Y]';
+ if n='buttonindicator_open_passdoorsl' then Result:='Открыть левые двери [T]';
+ if n='buttonindicator_close_passdoorsl' then Result:='Закрыть левые двери [Shift+T]';
+ if n='buttonindicator_steps' then Result:='Подножки [Shift+R]';
+ if n='buttonindicator_mirror_heating' then Result:='Обогрев зеркал';
+ if n='button_boardnet_off' then Result:='Отключить бортсеть [I]';
+ if n='button_boardnet_on' then Result:='Включить бортсеть [U]';
+ if n='button_emergency_stop' then Result:='Аварийный останов';
+ if n='button_minus' then Result:='Уменьшить заданную скорость';
+ if n='button_plus' then Result:='Увеличить заданную скорость';
+ if n='button_speed_selection' then Result:='Задать текущую скорость';
+ if n='button_diesel_start' then Result:='Пуск дизеля [P]';
+ if n='button_diesel_stop' then Result:='Остановка дизеля [O]';
+ if n='button_windscreen_washers' then Result:='Омыватель';
+ if n='button_whistle_M' then Result:='Свисток';
+ if n='button_whistle_MP' then Result:='Свисток помощника';
+ if n='button_emergency_management' then Result:='Аварийное управление';
+ if n='button_microphone' then Result:='Микрофон   Удерживайте 0,3 с';
+ if n='button_sand' then Result:='Подача песка';
+ if n='button_replay' then Result:='Повтор';
+ if n='button_start_recording' then Result:='Начать запись';
+ if n='button_typhon_M' then Result:='Тифон';
+ if n='button_typhon_MP' then Result:='Тифон помощника';
+ if n='button_transition' then Result:='Переход';
+ if n='button_recharge' then Result:='Подпитка';
+ if n='key_emergency_management' then Result:='Ключ аварийного управления [Shift+E]';
+ if n='dimmer_brightness_M' then Result:='Яркость дисплея машиниста';
+ if n='dimmer_brightness_MP' then Result:='Яркость БИЛ-ПОМ';
+ if n='dimmer_temperature_cabin' then Result:='Температура кабины';
+end;
+
+function SwitchName(const N:string):string;
+begin
+  Result := 'Переключатель';
+  if N='toggle_searchlight' then Result:='Прожектор'
+  else if N='toggle_direction_of_movement' then Result:='Реверсор'
+  else if N='toggle_parking_brake' then Result:='Стояночный тормоз'
+  else if N='toggle_lighting_salon' then Result:='Освещение салона'
+  else if N='cap_recharge' then Result:='Крышка подзарядки'
+  else if N='cap_transition' then Result:='Крышка перехода'
+  else if N='cap_emergency_management' then Result:='Крышка аварийного управления'
+  else if N='toggle_windscreen_wipers' then Result:='Стеклоочистители'
+  else if N='toggle_buffered_warning_lights' then Result:='Буферные фонари'
+  else if N='toggle_maneuvering_warning_lights' then Result:='Маневровые огни'
+  else if N='toggle_cabin_lighting' then Result:='Освещение кабины'
+  else if N='toggle_EPK' then Result:='ЭПК'
+  else if N='toggle_PZD' then Result:='Подогреватель'
+  else if N='toggle_glass_heating' then Result:='Обогрев стекла [Shift+F]'
+  else if N='toggle_heater_cabin' then Result:='Отопление кабины'
+  else if N='toggle_trolley_lighting' then Result:='Освещение тележек'
+  else if N='toggle_climate_control_salon' then Result:='Климат салона'
+  else if N='toggle_conditioner_cabin' then Result:='Кондиционер'
+  else if N='toggle_ventilation_cabin' then Result:='Вентиляция'
+  else if N='toggle_reserve' then Result:='Резерв'
+  else if Pos('toggle_remote_control_lighting_',N)=1 then Result:='Подсветка пульта';
+end;
+
+function RA3Prompt: string;
+const
+  direction: array[-1..1] of string = ('назад','нейтраль','вперёд');
+  beam: array[0..2] of string = ('выкл','тускло','ярко');
+var i,k,nPos: Integer; name, state: string;
+begin
+  Result:='';
+  if FirstBreak>=0 then Result:=Format('Разрыв СА-3 между вагонами %d и %d. Экстренное торможение',[FirstBreak+1,FirstBreak+2])
+  else if Network.EPKLatched then Result:='Сработал ЭПК. Остановка, ЭПК включён, контроллер в ноль'
+  else if Emergency then Result:='Экстренное торможение. Остановитесь, КМ в ноль, ПКМ по кнопке'
+  else if not Breakers[19] then Result:='Включите АЗВ 19 бортсети'
+  else if not BoardOn then Result:='Включите бортсеть [U]'
+  else if not ControlAlive then Result:='Проверьте питание 24/110 В и АЗВ 11, 14, 20'
+  else if not Breakers[13] then Result:='Включите АЗВ 13 МФДУ'
+  else if ChangingEnds then Result:='ПЕРЕХОД. Удерживайте U 1-2 с во второй кабине'
+  else if EmergencyKey then Result:='БУДо. Аварийное управление [Shift+E]. Перед пуском проверьте нейтраль'
+  else if SkifStage<>skReady then Result:=BootTip
+  else if not (Breakers[3] and Breakers[5] and Breakers[7] and Breakers[20]) then
+    Result:='Проверьте АЗВ 3, 5, 7 и 20'
+  else if DieselState=dsPriming then Result:='Подача топлива. Оставьте КМ в нуле'
+  else if DieselState=dsCranking then Result:='Работает стартер. Дождитесь запуска'
+  else if DieselState=dsOff then
+  begin
+    if GetRRSHandlePos<>0 then Result:='Установите КМ в ноль [Ctrl+D]'
+    else if StartBlock<>'' then Result:=StartBlock
+    else if GetDieselRPM>45 then Result:='Дождитесь остановки дизеля'
+    else if (ConfirmUntil<>0) and (Integer(ConfirmUntil-GetTickCount)>0) then
+      Result:='Повторите ПУСК [P]'
+    else Result:='ПУСК [P] дважды по 1-2 с, интервал до 5 с';
+  end
+  else if not EPKSelected then Result:='Включите ЭПК [Shift+N]'
+  else if not Breakers[28] then Result:='Включите АЗВ 28 контроля дверей'
+  else if not Breakers[4] then Result:='Включите АЗВ 4 гидропередачи'
+  else if LeftDoorsOpen or RightDoorsOpen then Result:='Закройте двери [Shift+T / Shift+Y]'
+  else if Parked then Result:='Отпустите стояночный тормоз'
+  else if (CabDir=0) and (GetRRSHandlePos<>0) then Result:='Перед выбором направления поставьте КМ в ноль [Ctrl+D]'
+  else if CabDir=0 then Result:='Выберите направление [W вперёд / S назад]'
+  else if NeedNeutral then Result:='Сбросьте КМ в ноль [Ctrl+D] перед набором тяги'
+  else if (Air.Handle<>0) and (CylinderMax>0.01) then Result:='Для отпуска переведите кран в положение 1'
+  else if HoldingBrake then Result:='Удержание. Для трогания задайте тягу [A]'
+  else if GetPressureTCf>0.25 then Result:='Тормозные цилиндры под давлением'
+  else if GetRRSHandlePos=0 then Result:='КМ в нуле. Тяга [A]  Тормоз [D]'
+  else Result:=Format('КМ %d%%   Выбег [Ctrl+D]',[Round(GetRRSHandlePos*100)]);
+  if (MessageUntil<>0) and (Integer(MessageUntil-GetTickCount)>0) then Result:=CabMessage;
+  i:=HoveredNewCabIdx;
+  if Captured>=0 then i:=Captured;
+  if (i>=0) and (i<Length(NewCabItems)) and (NewCabItems[i].ItemType<>nciToggle) then begin
+    name:=NewCabItems[i].Name;state:=ControlCaption(name);
+    if state<>'' then begin
+      case NewCabItems[i].ItemType of
+        nciDimmer:begin
+          if name='dimmer_temperature_cabin' then state:=state+Format('   %.1f °C',[ClimateTarget])
+          else state:=state+'   '+IntToStr(Toggle3State[i])+'%';
+          state:=state+'   ЛКМ + движение мыши'
+        end;
+        nciKey,nciAzv:if NewCabItems[i].Toggled then state:=state+'   вкл' else state:=state+'   выкл';
+        nciButton:begin
+          if name='button_sand' then state:=state+'   удерживайте ЛКМ'
+          else if name='buttonindicator_mirror_heating' then begin
+            if MirrorHeat then state:=state+'   вкл' else state:=state+'   выкл'
+          end
+        end
+      end;
+      Result:=state
+    end
+  end;
+  if (i>=0) and (i<Length(NewCabItems)) and (NewCabItems[i].ItemType=nciToggle) then
+  begin
+    name:=NewCabItems[i].Name;
+    nPos:=NewCabAnimSpec(name,nciToggle).ValueCount;
+    k:=Toggle3State[i];
+    if name='toggle_direction_of_movement' then state:=direction[CabDir]
+    else if name='toggle_searchlight' then state:=beam[k]
+    else if name='toggle_heater_cabin' then begin
+      case k of 0:state:='выкл';1:state:='ступень I';2:state:='ступень II' end
+    end
+    else if name='toggle_PZD' then begin
+      case k of 0:state:='выкл';1:state:='своя кабина';2:state:='обе головы' end
+    end
+    else if nPos>2 then state:=Format('%d из %d',[k+1,nPos])
+    else if NewCabItems[i].Toggled then state:='вкл' else state:='выкл';
+    if Pos('cap_',name)=1 then begin
+      if NewCabItems[i].Toggled then state:='открыта' else state:='закрыта'
+    end;
+    Result:=SwitchName(name)+'   '+state;
+    if nPos>2 then Result:=Result+'   ЛКМ шаг / ПКМ назад' else Result:=Result+'   ЛКМ переключить';
+  end;
+  if (HoveredBrake or DraggingBrake) and not Emergency and (RRS_mode_pos<>-2) then
+    case BrakeControllerPos of
+      0: Result:='Кран  1/3  Отпуск';
+      1: Result:='Кран  2/3  Перекрыша';
+      2: Result:='Кран  3/3  Торможение';
+    end;
+  if (i<0) and HoveredController then Result:=Format('Контроллер   %d%%   ЛКМ + движение мыши',[Round(GetRRSHandlePos*100)]);
+  if (i<0) and HoveredRB then Result:='Рукоятка бдительности [Пробел]';
+  if (i<0) and HoveredRBS then Result:='РБС [Пробел]';
+  if (i<0) and HoveredRBP then Result:='РБ помощника [Пробел]';
+  if (MessageUntil<>0) and (Integer(MessageUntil-GetTickCount)>0) then Result:=CabMessage;
+  if PAOnAir or PAWaiting or PAPlaying then Result:=PAStatus;
+  if AxleAlarm then Result:='Перегрев буксы';
+  if FireAlarm then Result:='АСОТП. Пожар';
+  if Emergency then Result:='Экстренное торможение. КМ в ноль, ПКМ по кнопке';
+  if FirstBreak>=0 then Result:=Format('Разрыв СА-3 между вагонами %d и %d. Экстренное торможение',[FirstBreak+1,FirstBreak+2]);
+  Result:='РА-3   '+Result;
 end;
 
 procedure InitRA3;
@@ -2996,21 +3732,104 @@ begin
   InitCabRA3;
   InitNewCabRA3;
   InitLocoRA3;
+  if diagnose and not RA3_WagonInitialized then PLog('start middle');
   InitWagonRA3;
   InitDynamicRA3;
   WriteRA3CameraInit;
 end;
 
-// Р¤Р»Р°Рі "РїСЂРµРґС‹РґСѓС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ IsRA3Active" вЂ” С‡С‚РѕР±С‹ РґРµС‚РµРєС‚РёСЂРѕРІР°С‚СЊ РјРѕРјРµРЅС‚
-// Р’РҐРћР”Рђ РІ Р Рђ-3 (False в†’ True). РќР° СЌС‚РѕРј РјРѕРјРµРЅС‚Рµ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё:
-//   1) РџРµСЂРµР·Р°РїСѓСЃРєР°РµРј РєР°РјРµСЂСѓ (CAM_INIT_X/Y/Z) РµСЃР»Рё РѕРїС†РёСЏ MainCamera РІ РєС„Рі
-//   2) Р’РєР»СЋС‡Р°РµРј Р Рђ-3 booster (РµСЃР»Рё РµС‰С‘ РЅРµ Р°РєС‚РёРІРµРЅ)
-// Р Р°РЅСЊС€Рµ СЌС‚Рѕ РґРµР»Р°Р»РѕСЃСЊ РІСЂСѓС‡РЅСѓСЋ С‡РµСЂРµР· Alt+Z вЂ” С‚РµРїРµСЂСЊ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё.
+// Флаг "предыдущее состояние IsRA3Active" — чтобы детектировать момент
+// ВХОДА в РА-3 (False > True). На этом моменте автоматически:
+//   1) Перезапускаем камеру (CAM_INIT_X/Y/Z) если опция MainCamera в кфг
+//   2) Включаем РА-3 booster (если ещё не активен)
+// Раньше это делалось вручную через Alt+Z — теперь автоматически.
 var
   RA3_PrevActive: Boolean = False;
 
-// РЎРёРЅС…СЂРѕРЅРёР·Р°С†РёСЏ СЃРѕСЃС‚РѕСЏРЅРёР№ С‚РѕРіРіР»РѕРІ newcab в†’ AnalogSignal
-// Р’С‹Р·С‹РІР°РµС‚СЃСЏ РєР°Р¶РґС‹Р№ РєР°РґСЂ РїРѕСЃР»Рµ UpdateNewCabClicks
+// Синхронизация состояний тогглов newcab > AnalogSignal
+// Вызывается каждый кадр после UpdateNewCabClicks
+{$I RA3MFDU.inc}
+{$I Destination.inc}
+procedure TraceAir;
+var line: string;
+begin
+  if (LastAirTrace=0) and (SysUtils.GetEnvironmentVariable('RA3_TRACE')='1') then AirTraceInterval:=100;
+  if GetTickCount-LastAirTrace<AirTraceInterval then Exit;
+  LastAirTrace:=GetTickCount;
+  line:=Format('pos=%d km=%.2f lock=%d v=%.3f zds=%.0f F=%.2f PM=%.2f TM=%.3f TC=%.3f/%.3f',
+    [Air.Handle+1,GetRRSHandlePos,Ord(CabTractionLock),ReadSpeedKPH,GetSpeedValue2,
+     GetLocSection36,Air.Main,Air.Pipe,CylinderMax,CylinderMin]);
+  line:=line+Format(' D1=%d/%d D2=%d/%d EPK=%d ALS=%s',
+    [Ord(Packs[1].DieselState),Round(PackRPM(1)),Ord(Packs[2].DieselState),Round(PackRPM(2)),Ord(EPKSelected),LampCode]);
+  if RA3NumberSelected then
+    line:=line+Format(' line=%.4f coord=%s',[ReadLineSpeed,GetCoordinatesFormatted]);
+  if AirTraceInterval=100 then line:=line+Format(' pk=%d grade=%.2f valve=%d',[GradePicket,RouteGrade,Ord(ValveOpen)]);
+  if (AirTraceInterval=100) and (TrainLast=2) then line:=line+Format(' cars=%.4f/%.4f/%.4f gaps=%.3f/%.3f sa3=%.2f/%.2f bogie=%.3f/%.3f/%.3f',[CarState[0].V,CarState[1].V,CarState[2].V,1000*(CarState[0].Travel-CarState[1].Travel),1000*(CarState[1].Travel-CarState[2].Travel),CarState[0].Joint,CarState[1].Joint,TruckYaw[0,0],TruckYaw[1,0],TruckYaw[2,0]]);
+  if (AirTraceInterval=100) and (TrainLast=2) then line:=line+Format(' bp=%.3f/%.3f/%.3f cyl=%.3f/%.3f/%.3f bus=%.2f/%.2f/%.2f gen=%.0f/%.0f',[Nodes[0].BP,Nodes[1].BP,Nodes[2].BP,Nodes[0].TC[1],Nodes[1].TC[0],Nodes[2].TC[0],Nodes[0].U110,Nodes[1].U110,Nodes[2].U110,Nodes[0].GenV,Nodes[2].GenV]);
+  if (AirTraceInterval=100) and (_addrLocoAngZ<>0) then line:=line+Format(' fit=%d/%d/%d x=%.3f/%.3f/%.3f yaw=%.3f/%.3f host=%.3f',[Ord(RailFit[0].Valid),Ord(RailFit[1].Valid),Ord(RailFit[2].Valid),RailFit[0].Bogie[0].Origin.X,RailFit[1].Lateral,RailFit[2].Lateral,RailFit[1].Heading,RailFit[2].Heading,PDouble(_addrLocoAngZ)^]);
+  if AirTraceInterval=100 then line:=line+Format(' fan=%.0f gear=%d',[FanRPM[0],GearDetail]);
+  if AirTraceInterval=100 then line:=line+Format(' anim=%.1f/%.1f/%.1f/%.1f/%.2f doors=%.2f/%.2f/%.2f volts=%.2f/%.2f',[ServiceAngle[0],ServiceAngle[1],PassageAngle,BladeAngle,WindowSlide,DoorMotion[0].l,DoorMotion[1].l,DoorMotion[2].l,Nodes[0].U24,Nodes[0].U110]);
+  if AirTraceInterval=100 then line:=line+Format(' parent=%.4f slope=%.4f dz=%.4f/%.4f',[RA3ParentPitch,RailFit[0].Slope,RailFit[1].Height,RailFit[2].Height]);
+  if AirTraceInterval=100 then line:=line+Format(' direct=%d linklost=%d sparefault=%d cab=%d',[Ord(Network.Direct),Ord(Nodes[Network.CabIndex].LinkLost),Ord(Nodes[Network.CabIndex].SpareFault),Network.CabIndex]);
+  if AirTraceInterval=100 then line:=line+Format(' axleSpanErrMM=%.2f/%.2f/%.2f',[RailFit[0].CheckMM,RailFit[1].CheckMM,RailFit[2].CheckMM]);
+  if AirTraceInterval=100 then line:=line+Format(' track=%.2f err=%.2f liveSeg=%d meshAxles=%d',[TrackM,Sqrt(TrackError),LiveIndex,MeshAxles]);
+  if (AirTraceInterval=100) and (TrainLast>=1) then with CarState[0] do
+    line:=line+Format(' slip=%.4f ax=%.4f/%.4f/%.4f/%.4f swayMM=%.3f rollDeg=%.4f pitchDeg=%.4f heaveMM=%.3f break=%d',[PeakSlip,Axle[0].Slip,Axle[1].Slip,Axle[2].Slip,Axle[3].Slip,1000*Sway.X,Roll.X*180/Pi,Pitch.X*180/Pi,1000*Heave.X,FirstBreak]);
+  if line<>LastTraceLine then NewCabLog('air '+IntToStr(LastAirTrace)+' '+line);
+  LastTraceLine:=line;
+end;
+
+procedure ResetPanelControls;
+var i: Integer;
+begin
+  PAStop(True);ResetAux;SignPower:=False;
+  RA3CancelMouse;PickPrevious:=-1;
+  FillChar(CarGrade,SizeOf(CarGrade),0);FillChar(TruckYaw,SizeOf(TruckYaw),0);
+  ProfileName:=''; SetLength(Pieces,0); RouteGrade:=0; ValveOpen:=False;
+  PanelPage:=0; PackChoice:=0; HoldSpeed:=False;
+  MPFault:=''; TempCab:=25.1;
+  EmergencyKey:=False;PrevKey:=False;GlassHeat:=False;
+  Desks[0].Saved:=False;Desks[1].Saved:=False;ChangingEnds:=False;TailKnown:=False;BackupMode:=False;ReservePage:=False;FuelPage:=False;
+  FillChar(HeatRequest,SizeOf(HeatRequest),0);ResetJournal;WasControlAlive:=False;SetSkif(skOff);
+  StartDown:=0;StopDown:=0;OffDown:=0;ControlAlive:=False;DisplayPower:=False;
+  FillChar(PrevRunning,SizeOf(PrevRunning),0);FillChar(PrevConverter,SizeOf(PrevConverter),0);
+  RouteDemandAt:=0;RouteTripAt:=0;RouteEPKAt:=0; EPKSelected:=False;ResetAir; Air.Active:=True; NeedNeutral:=False; BrakeControllerPos:=0;
+  SpeedSetting:=0; LastValvePosition:=0; DraggingBrake:=False;
+  StepsOn := True;
+  MirrorHeat := False;
+  LeftDoorsOpen := False;
+  RightDoorsOpen := False;
+  FillChar(FanRPM,SizeOf(FanRPM),0);
+  FillChar(DoorMotion,SizeOf(DoorMotion),0);
+  FillChar(ServiceOpen,SizeOf(ServiceOpen),0);FillChar(ServiceAngle,SizeOf(ServiceAngle),0);
+  WindowOpen:=False;WindowSlide:=0;PassageOpen:=False;PassageAngle:=0;
+  BladeSpeed:=0;BladePhase:=0;BladeAngle:=0;DoorsUnsafe:=False;
+  DoorL:=0;DoorR:=0;StepL:=0;StepR:=0;DeploySteps:=False;GearTick:=0;
+  ScreenLight := 1;
+  for i := 0 to High(NewCabItems) do begin
+    NewCabItems[i].Returning := False;
+    NewCabItems[i].Toggled := NewCabItems[i].ItemType=nciAzv;
+    Toggle3State[i] := 0;
+    if NewCabItems[i].ItemType=nciDimmer then Toggle3State[i] := 100;
+    if NewCabItems[i].Name='dimmer_temperature_cabin' then Toggle3State[i]:=36;
+  end;
+end;
+
+// MPSU bits: left white, right white, left red, upper red pair.
+function MarkerFlags(direction:Integer;tail:Boolean):Integer;
+begin
+ Result:=0;
+ if not BoardOn or not Breakers[22] or (bufferMode=0) then Exit;
+ if EmergencyKey and (tail or (direction=0)) then begin
+   if tail and (bufferMode=2) then Result:=12;
+   Exit
+ end;
+ if bufferMode=1 then begin
+   if direction=0 then Result:=12 else if direction>0 then Result:=2 else Result:=1;
+ end else if direction<1 then Result:=12
+ else if bufferPattern=1 then Result:=3
+ else if bufferPattern=2 then Result:=6
+end;
 procedure SyncToggleSignals;
 var
   i: Integer;
@@ -3019,24 +3838,47 @@ begin
   begin
     if NewCabItems[i].ItemType <> nciToggle then Continue;
 
-    // РЎРѕРїРѕСЃС‚Р°РІР»СЏРµРј РёРјСЏ С‚СѓРјР±Р»РµСЂР° СЃ СЃРёРіРЅР°Р»РѕРј
+    // Сопоставляем имя тумблера с сигналом
     if NewCabItems[i].Name = 'toggle_searchlight' then
     begin
-      // 3-РїРѕР·РёС†РёРѕРЅРЅС‹Р№: 0в†’0.0, 1в†’0.5, 2в†’1.0
+      // 3-позиционный: 0>0.0, 1>0.5, 2>1.0
       if i < Length(Toggle3State) then
         AnalogSignal[SIGNAL_SPOTLIGHT] := Toggle3State[i] * 0.5;
     end
+    else if NewCabItems[i].Name='toggle_maneuvering_warning_lights' then bufferMode:=Toggle3State[i]
+    else if NewCabItems[i].Name='toggle_buffered_warning_lights' then bufferPattern:=Toggle3State[i]
     else if NewCabItems[i].Name = 'toggle_lighting_salon' then
-      AnalogSignal[SIGNAL_SALON_LIGHT] := Ord(NewCabItems[i].Toggled)
+      AnalogSignal[SIGNAL_SALON_LIGHT] := Toggle3State[i]*0.5
     else if NewCabItems[i].Name = 'toggle_parking_brake' then
       AnalogSignal[130] := Ord(NewCabItems[i].Toggled)
     else if NewCabItems[i].Name = 'toggle_glass_heating' then
       AnalogSignal[64] := Ord(NewCabItems[i].Toggled)
     else if NewCabItems[i].Name = 'toggle_cabin_lighting' then
-      AnalogSignal[SIGNAL_CAB_LIGHT] := Ord(NewCabItems[i].Toggled)
+      AnalogSignal[SIGNAL_CAB_LIGHT] := Toggle3State[i]*0.5
+    else if NewCabItems[i].Name='toggle_remote_control_lighting_MP' then
+      AssistLamp:=Ord(NewCabItems[i].Toggled and BoardOn and Breakers[12])
+    else if NewCabItems[i].Name='toggle_trolley_lighting' then
+      TruckLamp:=Ord(NewCabItems[i].Toggled and BoardOn and Breakers[22])
     else if NewCabItems[i].Name = 'toggle_remote_control_lighting_M' then
       AnalogSignal[SIGNAL_PULT_LIGHT] := Ord(NewCabItems[i].Toggled);
   end;
+end;
+
+{$I ConsistCheck.inc}
+{$I ZoomCheck.inc}
+{$I RA3Glass.inc}
+procedure InspectDriver;
+var buf:Pointer;bytesNeeded:Integer;
+begin
+ bytesNeeded:=sceneW*sceneH*4;
+ if bytesNeeded<=0 then Exit;
+ GetMem(buf,bytesNeeded);
+ try
+  glReadPixels(0,0,sceneW,sceneH,GL_RGBA,GL_UNSIGNED_BYTE,buf);
+  with TFileStream.Create(PRoot+'driver.rgba',fmCreate) do
+  try WriteBuffer(buf^,bytesNeeded) finally Free end;
+  NewCabLog(Format('driver %d %d cam %.2f %.2f %.2f yaw %.2f',[sceneW,sceneH,PSingle(ADDR_CAM_X)^,PSingle(ADDR_CAM_Y)^,PSingle(ADDR_CAM_Z)^,PSingle($9004398)^]))
+ finally FreeMem(buf) end
 end;
 
 procedure DrawRA3;
@@ -3048,88 +3890,170 @@ begin
   justEntered := isActive and not RA3_PrevActive;
   RA3_PrevActive := isActive;
 
-  if not isActive then Exit;
+  if not isActive then begin if PAOnAir or PAPlaying or PAArmed or PAWaiting or (PARecorded>0) then PAStop(True);Exit end;
 
-  // в”Ђв”Ђ РђР’РўРћРРќРР¦РРђР›РР—РђР¦РРЇ РџР Р Р’РҐРћР”Р• Р’ Р Рђ-3 в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+  // -- АВТОИНИЦИАЛИЗАЦИЯ ПРИ ВХОДЕ В РА-3 -------------------------------
   if justEntered then
   begin
-    // 1) РџРµСЂРµР·Р°РїСѓСЃРє РѕСЃРЅРѕРІРЅРѕР№ РєР°РјРµСЂС‹ вЂ” С‚РѕР»СЊРєРѕ РµСЃР»Рё РѕРїС†РёСЏ MainCamera РІ РєС„Рі
-    //    РІРєР»СЋС‡РµРЅР°. РЎР±СЂР°СЃС‹РІР°РµРј С„Р»Р°Рі RA3_CameraWritten, С‡С‚РѕР±С‹ WriteRA3CameraInit
-    //    РІ InitRA3 (РІС‹Р·С‹РІР°РµС‚СЃСЏ РЅРёР¶Рµ) РїСЂРёРјРµРЅРёР»Р° CAM_INIT_X/Y/Z Р·Р°РЅРѕРІРѕ.
+    // 1) Перезапуск основной камеры — только если опция MainCamera в кфг
+    //    включена. Сбрасываем флаг RA3_CameraWritten, чтобы WriteRA3CameraInit
+    //    в InitRA3 (вызывается ниже) применила CAM_INIT_X/Y/Z заново.
     if Config_MainCamera then
       RA3_CameraWritten := False;
 
-    // 2) РђРІС‚РѕРјР°С‚РёС‡РµСЃРєРёР№ Р·Р°РїСѓСЃРє Р Рђ-3 Р±СѓСЃС‚РµСЂР°. ToggleRA3Booster РІРєР»СЋС‡Р°РµС‚ С„РёР·РёРєСѓ,
-    //    Р·Р°РїРёСЃСЊ РІ SilaTyagi Рё РґРµС„РѕР»С‚РЅС‹Рµ РЅР°СЃС‚СЂРѕР№РєРё (TractionScale=0.008,
-    //    SpeedLimit=120 РєРј/С‡). Р•СЃР»Рё СѓР¶Рµ Р±С‹Р» Р°РєС‚РёРІРµРЅ вЂ” РЅРµ С‚СЂРѕРіР°РµРј.
+    // 2) Автоматический запуск РА-3 бустера. ToggleRA3Booster включает физику,
+    //    запись в SilaTyagi и дефолтные настройки (TractionScale=0.008,
+    //    SpeedLimit=120 км/ч). Если уже был активен — не трогаем.
     if not IsRA3BoosterActive then
       ToggleRA3Booster;
   end;
 
   InitRA3;
-  UpdateHover;
-
-  // в”Ђв”Ђ РџР•Р Р•Р”РђР§Рђ RRS-STATE Р’ Р¤РР—РРљРЈ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
-  // Р¤РёР·РёРєР° Р Рђ-3 РїРѕР»СѓС‡Р°РµС‚ Р·РЅР°С‡РµРЅРёРµ РќРђРџР РЇРњРЈР® РёР· RRS state-РјР°С€РёРЅС‹
-  // (mode_pos + trac_level/brake_level), РјРёРЅСѓСЏ byte-РєРѕРЅС‚СЂРѕР»Р»РµСЂ ZDsim.
-  // GetRRSHandlePos = handle_pos в€€ [-1.1, +1.0] вЂ” С‚РѕР¶РґРµСЃС‚РІРѕ RRS
-  // TracController::getHandlePosition(). РЈРјРЅРѕР¶Р°РµРј РЅР° 5 С‡С‚РѕР±С‹ РїРѕРїР°СЃС‚СЊ РІ
-  // [-5.5, +5.0] вЂ” С„РѕСЂРјР°С‚ VirtualCtrlValue РІ RA3Physics (С‚Р°Рј MapController
-  // РґРµР»РёС‚ РѕР±СЂР°С‚РЅРѕ РЅР° 5 в†’ trac_level/brake_level РІ [0..1]).
-  //
-  // РЈСЃР»РѕРІРёРµ "С‚РѕР»СЊРєРѕ РµСЃР»Рё ControllerAngle > 0.5" Р±РѕР»СЊС€Рµ РЅРµ РЅСѓР¶РЅРѕ: РїСЂРё
-  // mode_pos=0 GetRRSHandlePos=0, С‡С‚Рѕ СЌРєРІРёРІР°Р»РµРЅС‚РЅРѕ РЅРµР№С‚СЂР°Р»Рё РІ С„РёР·РёРєРµ.
-  if IsRA3BoosterActive then
-    SetVirtualController(GetRRSHandlePos * 5.0)
-  else
-    ClearVirtualController;
-
-  StepRA3Physics;
-
-  // в”Ђв”Ђ Р—РђРџРћР›РќР•РќРР• РђРќРђР›РћР“РћР’Р«РҐ РЎРР“РќРђР›РћР’ в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ
+  if justEntered then
+  begin
+      FillChar(PaneReady,SizeOf(PaneReady),0);
+      FillChar(IcePane,SizeOf(IcePane),0);FillChar(FogPane,SizeOf(FogPane),0);
+      FillChar(GlassDust,SizeOf(GlassDust),0);FillChar(film,SizeOf(film),0);
+      filmTime:=WeatherSeconds;water:=0;LastIceReport:=0;
+      InitRA3Physics;
+    LastPanelStatus := -1;
+    FillChar(Breakers, SizeOf(Breakers), 1);
+    ResetPanelControls;
+    FillChar(Exhaust,SizeOf(Exhaust),0);ExhaustStamp:=WeatherSeconds;
+    FillChar(StoredSlide,SizeOf(StoredSlide),0);
+    FillChar(StoredService,SizeOf(StoredService),0);
+    FillChar(StoredOpen,SizeOf(StoredOpen),0);
+    LastSalonMode:=0;SalonMode:=0;AssistLamp:=0;TruckLamp:=0;
+    BoardOn := False;
+    SelectRA3EN(0);
+    Emergency := False;
+    CabDir := 0;
+    ConfirmUntil := 0;
+    RequestDiesel(False);
+    RRS_mode_pos := 0;
+    RRS_trac_level := 0;
+    RRS_brake_level := 0;
+  end;
+  if (CabSign<0) and TailKnown then SetViewEnd(False);
   FillAnalogSignals;
-
-  // РџРµСЂРµРЅРѕСЃРёРј СЃРѕСЃС‚РѕСЏРЅРёСЏ С‚СѓРјР±Р»РµСЂРѕРІ newcab РІ AnalogSignal
-  UpdateNewCabHover;
-  UpdateNewCabClicks;
-  SyncToggleSignals;
-
-  // T = РѕС‚РєСЂС‹С‚СЊ Р»РµРІС‹Рµ, Shift+T = Р·Р°РєСЂС‹С‚СЊ Р»РµРІС‹Рµ
+  glPushMatrix;
+  try
+    RenderCar:=0;CabPose;SyncHoverModeWithSettings;UpdateNewCabHover
+  finally glPopMatrix end;
   tNow := IsKeyDown(Ord('T'));
   if tNow and not LastTState then
-    LeftDoorsOpen := not IsKeyDown(VK_SHIFT);
+    if IsKeyDown(VK_SHIFT) then CabCommand('buttonindicator_close_passdoorsl')
+    else CabCommand('buttonindicator_open_passdoorsl');
   LastTState := tNow;
-
-  // Y = РѕС‚РєСЂС‹С‚СЊ РїСЂР°РІС‹Рµ, Shift+Y = Р·Р°РєСЂС‹С‚СЊ РїСЂР°РІС‹Рµ
   yNow := IsKeyDown(Ord('Y'));
   if yNow and not LastYState then
-    RightDoorsOpen := not IsKeyDown(VK_SHIFT);
+    if IsKeyDown(VK_SHIFT) then CabCommand('buttonindicator_close_passdoorsr')
+    else CabCommand('buttonindicator_open_passdoorsr');
   LastYState := yNow;
 
-  // --- РѕС‚СЂРёСЃРѕРІРєР° ---
+  UpdateNewCabClicks;TraceCabPointer;
+  StepGear;
+  SyncToggleSignals;
+  UpdateBrakeHandle;
+  if IsRA3BoosterActive then
+  begin
+    UpdateRouteGrade;
+    SetVirtualController(GetRRSHandlePos * 5.0);
+    CabReverser := CabSign*CabDir;
+    // The section reports the normalized handle. DriveKN supplies the wheel forces.
+    if RouteReady then begin
+      if CabTractionLock or (GetRRSHandlePos<=0) or (DieselState<>dsRunning) then
+        PSingle($09110678+180)^:=0
+      else PSingle($09110678+180)^:=GetRRSHandlePos
+    end;
+  end else ClearVirtualController;
+  
+  MixRA3;
+  TraceAir;
+  UpdateRA3EN;
+  UpdateMFDU;
+  UpdateFrontSign;
+  if LastPanelStatus <> (Ord(DisplayPower)*10+Ord(DieselState)) then
+  begin
+    LastPanelStatus := Ord(DisplayPower)*10+Ord(DieselState);
+    NewCabLog(Format('MFDU power=%d diesel=%d texture=%d',[Ord(DisplayPower),Ord(DieselState),ScreenTex]));
+  end;
+
+  if (lighting[0]<>AnalogSignal[SIGNAL_SPOTLIGHT]*Ord(BoardOn and Breakers[21])) or
+     (lighting[1]<>AnalogSignal[SIGNAL_CAB_LIGHT]*Ord(BoardOn and Breakers[12])) then
+     NewCabLog(Format('RA3 light beam=%.1f cab=%.1f',[AnalogSignal[SIGNAL_SPOTLIGHT]*Ord(BoardOn and Breakers[21]),AnalogSignal[SIGNAL_CAB_LIGHT]*Ord(BoardOn and Breakers[12])]));
+  lighting[0]:=AnalogSignal[SIGNAL_SPOTLIGHT]*Ord(BoardOn and Breakers[21]);
+  lighting[1]:=AnalogSignal[SIGNAL_CAB_LIGHT]*Ord(BoardOn and Breakers[12]);
+  lighting[2]:=AnalogSignal[SIGNAL_PULT_LIGHT]*Ord(BoardOn and Breakers[12]);
+  if (frontFlags<>MarkerFlags(CabSign*CabDir,CabSign<0)) or (rearFlags<>MarkerFlags(-CabSign*CabDir,CabSign>0)) or
+     (lighting[3]<>AnalogSignal[SIGNAL_SALON_LIGHT]*Ord(BoardOn)) then
+    NewCabLog(Format('RA3 markers=%d/%d saloon=%.1f',[MarkerFlags(CabSign*CabDir,CabSign<0),MarkerFlags(-CabSign*CabDir,CabSign>0),AnalogSignal[SIGNAL_SALON_LIGHT]*Ord(BoardOn)]));
+  frontFlags:=MarkerFlags(CabSign*CabDir,CabSign<0);rearFlags:=MarkerFlags(-CabSign*CabDir,CabSign>0);
+  lighting[3]:=AnalogSignal[SIGNAL_SALON_LIGHT]*Ord(BoardOn);
+  GlazingCount:=0;
+  WeatherOutside(ReadSpeedKPH/3.6);ActivePulse:=Sin(DieselPhase[1+Ord(Network.CabIndex>0)]); PBegin;
+  try
+  cabPass:=True;
+  RenderCar:=0;
+  glPushMatrix;try CabPose;
   DrawCabRA3;
-  // newcab hover/click СѓР¶Рµ РѕР±РЅРѕРІР»РµРЅС‹ РІС‹С€Рµ (РїРµСЂРµРґ SyncToggleSignals)
-  DrawNewCabRA3;
-  DrawLocoRA3;
+  // newcab hover/click уже обновлены выше (перед SyncToggleSignals)
+  recordParts:=True;
+  CheckSignalModels;
+  try DrawNewCabRA3 finally recordParts:=False;cabPass:=False end;
+  RenderCar:=0;
+  if RA3NumberSelected and BoardOn and Breakers[15] then DrawBLOCK(0,0,0,0);
+  finally glPopMatrix end;
+  glPushMatrix;try BodyPose;DrawLocoRA3 finally glPopMatrix end;
   DrawTelega;
   DrawWheels;
   DrawWagonRA3;
+  RenderCar:=0;
+  with DoorMotion[0] do begin
+    LocoLeftDoorXOut:=outL;LocoRightDoorXOut:=outR;
+    LocoLeftDoorSide:=sideL;LocoRightDoorSide:=sideR;
+    StepL:=sl;StepR:=sr
+  end;
+  cabPass:=True;
+  glPushMatrix;try CabPose;
   UpdateControllerAndDraw;
   DrawControllerBraking;
   UpdateButtonsHoverAndClick;
   DrawButtons;
-  DrawALSIndicator;
+
   DrawArrows;
-  // РџРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёРµ 3D-С‚РµРєСЃС‚С‹ + РіРёР·РјРѕ. РСЃРїРѕР»СЊР·СѓРµРј РѕР±С‰СѓСЋ РїСЂРѕС†РµРґСѓСЂСѓ СЃ
-  // per-frame РґРµРґСѓРїР»РµРєСЃРѕРј вЂ” РµС‘ Р¶Рµ Р·РѕРІСѓС‚ С…СѓРєРё РґР»СЏ РґСЂСѓРіРёС… Р»РѕРєРѕРјРѕС‚РёРІРѕРІ
-  // (HookKLUB / DrawKPD3 / DrawBLOCK), Рё Р·Р° РєР°РґСЂ СЃР»СѓС‡РёС‚СЃСЏ С‚РѕР»СЊРєРѕ РѕРґРёРЅ СЂРµРЅРґРµСЂ.
+  finally glPopMatrix end;
+  cabPass:=False;
+  DrawExhaust;
+  CabGlass; InspectConsist;
+  InspectLight;
+  finally cabPass:=False;PEnd end;
+  if RA3NumberSelected and BoardOn and Breakers[15] then begin
+    glPushMatrix;try CabPose;DrawBlockKeyboard finally glPopMatrix end;
+    if diagnose then PCapture(0,sceneW,sceneH,'keys')
+  end;
+  // Пользовательские 3D-тексты + гизмо. Используем общую процедуру с
+  // per-frame дедуплексом — её же зовут хуки для других локомотивов
+  // (HookKLUB / DrawKPD3 / DrawBLOCK), и за кадр случится только один рендер.
   RenderCustomTextsAndGizmoForFrame;
+  if (AirTraceInterval=100) and (pFrame mod 20=0) and FileExists(PRoot+'inspect_driver.txt') then begin
+    if SysUtils.DeleteFile(PRoot+'inspect_driver.txt') then InspectDriver
+  end
 end;
 
 procedure ApplyRA3BlockTransform(x, y, z, AngZ: Single);
 begin
-  Position3D(AngZ - 0.93, z + 0.65, y - 0.32);
-  RotateX(35);
+  if RA3NumberSelected then begin
+    // Align the centre and the two in-plane axes of the working screen.
+    // The local BI screen ranges from -117.728 to 117.226 mm horizontally.
+    Position3D(0.535629,10.771316,2.716470);
+    RotateX(32.06914);
+    glScalef(0.964265,1,0.940016);
+    Position3D(0.000251,-0.00131841,-0.168390)
+  end else begin
+    Position3D(AngZ-0.93,z+0.65,y-0.32);
+    RotateX(35)
+  end;
 end;
 
 initialization
@@ -3143,8 +4067,6 @@ initialization
     _addrLocSecPtrSlot := 0;
     NSVETOFORS_ADDR := 0;
     POEZD_PTR_ADDR := 0;
-    ADDR_KONTROLLER_BYTE := 0;
-    ADDR_KRAN395_BYTE := 0;
   end
   else
   begin
@@ -3156,8 +4078,10 @@ initialization
     _addrLocSecPtrSlot := $0074AEA0;
     NSVETOFORS_ADDR := $091D4EA8;
     POEZD_PTR_ADDR := $0074B52C;
-    ADDR_KONTROLLER_BYTE := $091D5B05;
-    ADDR_KRAN395_BYTE := $090043A0;
   end;
 
+finalization
+  StopRA3Audio;
+  ReleaseFrontSign;
+  ReleasePanel;
 end.

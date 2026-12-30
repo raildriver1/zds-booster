@@ -129,7 +129,7 @@ begin
   LMB := (GetAsyncKeyState(VK_LBUTTON) and $8000) <> 0;
 
   Suppress :=
-    HoveredController or
+    RA3ControlUnderPointer or RA3OwnsMouse(1) or RA3OwnsMouse(2) or
     HoveredBrake      or
     HoveredRB         or
     HoveredRBS        or

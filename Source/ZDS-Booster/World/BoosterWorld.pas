@@ -24,7 +24,7 @@ implementation
 
 uses
   DrawFunc3D, Variables, Textures, EngineUtils, OpenGL, Windows, MMSystem,
-  SysUtils, BoosterExtended;
+  SysUtils, BoosterExtended, BoosterMegaRealism, KlubData;
 
 function FindWorldTextureFile(const FolderPath: string): string;
 var
@@ -64,17 +64,14 @@ end;
 
 function IsWorldNightTime: Boolean;
 var
-  Hour, TotalMin, SunriseMin, SunsetMin: Integer;
+  Hour: Integer;
   Season: Byte;
 begin
   Hour := DrawFunc3D.GetCurrentHour;
   if DrawFunc3D.Config_MegaRealism then
   begin
     try
-      TotalMin := Hour * 60 + PInteger(Pointer($00400000 + $8C08038))^;
-      SunriseMin := DrawFunc3D.GetMegaRealismSunrise;
-      SunsetMin := DrawFunc3D.GetMegaRealismSunset;
-      Result := (TotalMin >= SunsetMin + 90) or (TotalMin < SunriseMin - 90);
+      Result := DrawFunc3D.CurrentSolarState.Elevation <= -6;
     except
       Result := (Hour >= 21) or (Hour <= 4);
     end;
@@ -303,18 +300,42 @@ end;
 // Отрисовка неба (day/night/sunset/sunrise + MegaRealism фазы).
 // Перенесено из DrawSky.
 // ============================================================================
+procedure ClassicSkyPlan(Winter:Boolean; Minute:Integer; out Prev,Next:Integer; out A,B:Byte);
+const
+  Starts:array[Boolean,1..6] of Integer =
+    ((180,300,420,1020,1140,1260),(390,510,630,930,1050,1170));
+  Duration:array[Boolean] of Integer = (60,30);
+  Opacity:array[0..5] of Integer = (240,255,255,255,255,255);
+var I,D:Integer;
+begin
+  Prev:=0; Next:=0; A:=240; B:=0;
+  for I:=6 downto 1 do begin
+    D:=Minute-Starts[Winter,I];
+    if D<0 then Continue;
+    Next:=I mod 6;
+    if D<Duration[Winter] then begin
+      Prev:=I-1;
+      A:=Round(Opacity[Prev]-(D*Opacity[Prev])/Duration[Winter]);
+      B:=Round((D*Opacity[Next])/Duration[Winter])
+    end else begin
+      Prev:=Next;
+      A:=Opacity[Prev]
+    end;
+    Exit
+  end
+end;
+
 procedure DrawWorldSkyRuntime(X, Y, Z: Single);
 var
   v5: Single;
-  alpha: Byte;
+  Classic:array[0..5] of Cardinal;
+  Prev,Next,Seconds:Integer;
+  A,B:Byte;
+  SkyTime:Double;
   currentHour, currentMinute: Integer;
   lightingCheck: Byte;
   modelAddr, textureAddr: Pointer;
   modelID: Word;
-  textureID: Word;
-  timePtr: PInteger;
-  v7: Pointer;
-  a1: Boolean;
 
   dayTextureID, sunsetTextureID, nightTextureID, sunriseTextureID: Word;
 
@@ -322,15 +343,18 @@ var
 
   isWinter: Boolean;
 
-  mrSR, mrSS: Integer;
-  mrP0, mrP1, mrP2, mrP3, mrP4, mrP5, mrP6, mrP7, mrP8, mrP9, mrP10, mrP11: Integer;
+  Sun: TSunState;
+  Layers: array[0..3] of Cardinal;
   mrHandled: Boolean;
   FogWasEnabled: BYTEBOOL;
   FogStateCaptured: Boolean;
+  SkyProjection:array[0..15] of Single;
+  SkyPushed:Boolean;
 
 begin
   FogWasEnabled := GL_FALSE;
   FogStateCaptured := False;
+  SkyPushed:=False;
   try
     if not DrawFunc3D.BoosterTexturesLoaded then
       LoadWorldSkyTextures;
@@ -341,28 +365,52 @@ begin
       isWinter := False;
     end;
 
-    try
-      v7 := PPointer(Pointer($00400000 + $34B5F0))^;
-    except
-      v7 := nil;
-    end;
+    Seconds:=KlubData.SimulatorSecondsOfDay;
+    currentHour:=Seconds div 3600;
+    currentMinute:=(Seconds div 60) mod 60;
 
     DrawFunc3D.BeginObj3D;
 
+    // The host can leave its short loading frustum active until the first zoom.
+    // Keep the actual FOV/aspect, project the dome at infinity and leave the
+    // scene depth buffer untouched (also for blended dawn/dusk layers).
+    glGetFloatv(GL_PROJECTION_MATRIX,@SkyProjection[0]);
+    if (Abs(SkyProjection[11]+1)<0.001) and (Abs(SkyProjection[15])<0.001) then begin
+      if not DrawFunc3D.SkyDrawLoggedOnce then
+        AddToLogFile(EngineLog,Format('Sky projection at startup: m22=%.9f m32=%.6f',[SkyProjection[10],SkyProjection[14]]));
+      glPushAttrib(GL_DEPTH_BUFFER_BIT or GL_VIEWPORT_BIT);
+      glDepthMask(GL_FALSE);
+      glDepthFunc(GL_LEQUAL);
+      glDepthRange(1.0,1.0);
+      glMatrixMode(GL_PROJECTION);glPushMatrix;
+      SkyProjection[10]:=-1.0;
+      SkyProjection[14]:=-0.2;
+      glLoadMatrixf(@SkyProjection[0]);
+      glMatrixMode(GL_MODELVIEW);
+      SkyPushed:=True
+    end;
     glGetBooleanv(GL_FOG, @FogWasEnabled);
     FogStateCaptured := True;
     glDisable(GL_FOG);
 
     DrawFunc3D.DeactiveLight(-1);
 
+    if DrawFunc3D.Config_MegaRealism and DrawFunc3D.Config_NewSky and not AstroReady then begin
+      glGetFloatv(GL_MODELVIEW_MATRIX,@AstroView[0]);
+      AstroReady:=True
+    end;
     DrawFunc3D.Position3D(Z, Y, X);
 
+    SkyTime:=Seconds;
     try
-      v5 := PDouble(Pointer($0538D920))^ * 15.0 / 3600.0 - 180.0;
-      DrawFunc3D.RotateZ(v5);
+      SkyTime:=PDouble(Pointer($0538D920))^;
+      if not DrawFunc3D.Config_MegaRealism then
+        if not ((SkyTime>=Seconds) and (SkyTime<Seconds+1)) then SkyTime:=Seconds;
     except
-      v5 := 0.0;
+      SkyTime:=Seconds
     end;
+    v5:=SkyTime*15.0/3600.0-180.0;
+    DrawFunc3D.RotateZ(v5);
 
     try
       lightingCheck := PByte(Pointer($090043A4))^;
@@ -373,22 +421,6 @@ begin
     end;
 
     DrawFunc3D.Scale3D((maxvisibledistance - 1500) / 1500.0 + 1.0);
-
-    try
-      if v7 <> nil then
-      begin
-        currentHour := PInteger(v7)^;
-        currentMinute := PInteger(Pointer($00400000 + $8C08038))^;
-      end
-      else
-      begin
-        currentHour := 12;
-        currentMinute := 0;
-      end;
-    except
-      currentHour := 12;
-      currentMinute := 0;
-    end;
 
     try
       modelAddr := Pointer(PCardinal(Pointer($09110D70))^ + $02);
@@ -421,7 +453,6 @@ begin
       sunriseTextureID := 1;
     end;
 
-    a1 := False;
     totalMinutes := currentHour * 60 + currentMinute;
 
     if not DrawFunc3D.SkyDrawLoggedOnce then
@@ -442,318 +473,67 @@ begin
     mrHandled := False;
     if DrawFunc3D.Config_MegaRealism and DrawFunc3D.Config_NewSky and DrawFunc3D.BoosterTexturesLoaded then
     begin
-      mrSR := DrawFunc3D.GetMegaRealismSunrise;
-      mrSS := DrawFunc3D.GetMegaRealismSunset;
-
-      mrP0  := mrSR - 120;
-      mrP1  := mrSR - 60;
-      mrP2  := mrSR - 30;
-      mrP3  := mrSR;
-      mrP4  := mrSR + 60;
-      mrP5  := mrSR + 120;
-      mrP6  := mrSS - 120;
-      mrP7  := mrSS - 60;
-      mrP8  := mrSS - 30;
-      mrP9  := mrSS;
-      mrP10 := mrSS + 60;
-      mrP11 := mrSS + 120;
-
-      mrHandled := True;
-
+      Sun := DrawFunc3D.CurrentSolarState;
+      Layers[0] := nightTextureID;
+      Layers[3] := dayTextureID;
+      if Sun.Morning then
+      begin
+        Layers[1] := DrawFunc3D.BoosterSunriseDawnTextureID;
+        Layers[2] := sunriseTextureID;
+      end
+      else
+      begin
+        Layers[1] := DrawFunc3D.BoosterSunsetTwilightTextureID;
+        Layers[2] := sunsetTextureID;
+      end;
       if isWinter then
       begin
-        if (totalMinutes >= mrP0) and (totalMinutes < mrP1) then
+        if DrawFunc3D.BoosterNightSnowTextureID<>0 then Layers[0] := DrawFunc3D.BoosterNightSnowTextureID;
+        if DrawFunc3D.BoosterDaySnowTextureID<>0 then Layers[3] := DrawFunc3D.BoosterDaySnowTextureID;
+        if Sun.Morning then
         begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterNightSnowTextureID, 240, modelID);
-          alpha := Round((totalMinutes - mrP0) * 255 / 60);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnSnowTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP1) and (totalMinutes < mrP2) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnSnowTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP2) and (totalMinutes < mrP3) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnSnowTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP2) * 255 / 30);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseSnowTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP3) and (totalMinutes < mrP4) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseSnowTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP4) and (totalMinutes < mrP5) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseSnowTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP4) * 255 / 60);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterDaySnowTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP5) and (totalMinutes < mrP6) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterDaySnowTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP6) and (totalMinutes < mrP7) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterDaySnowTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP6) * 255 / 60);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetSnowTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP7) and (totalMinutes < mrP8) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetSnowTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP8) and (totalMinutes < mrP9) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetSnowTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP8) * 255 / 30);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightSnowTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP9) and (totalMinutes < mrP10) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightSnowTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP10) and (totalMinutes < mrP11) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightSnowTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP10) * 240 / 60);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterNightSnowTextureID, alpha, modelID);
+          if DrawFunc3D.BoosterSunriseDawnSnowTextureID<>0 then Layers[1] := DrawFunc3D.BoosterSunriseDawnSnowTextureID;
+          if DrawFunc3D.BoosterSunriseSnowTextureID<>0 then Layers[2] := DrawFunc3D.BoosterSunriseSnowTextureID;
         end
         else
         begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterNightSnowTextureID, 240, modelID);
-        end;
-      end
-      else
-      begin
-        if (totalMinutes >= mrP0) and (totalMinutes < mrP1) then
-        begin
-          DrawWorldSkyLayer(nightTextureID, 240, modelID);
-          alpha := Round((totalMinutes - mrP0) * 255 / 60);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP1) and (totalMinutes < mrP2) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP2) and (totalMinutes < mrP3) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP2) * 255 / 30);
-          DrawWorldSkyLayer(sunriseTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP3) and (totalMinutes < mrP4) then
-        begin
-          DrawWorldSkyLayer(sunriseTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP4) and (totalMinutes < mrP5) then
-        begin
-          DrawWorldSkyLayer(sunriseTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP4) * 255 / 60);
-          DrawWorldSkyLayer(dayTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP5) and (totalMinutes < mrP6) then
-        begin
-          DrawWorldSkyLayer(dayTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP6) and (totalMinutes < mrP7) then
-        begin
-          DrawWorldSkyLayer(dayTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP6) * 255 / 60);
-          DrawWorldSkyLayer(sunsetTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP7) and (totalMinutes < mrP8) then
-        begin
-          DrawWorldSkyLayer(sunsetTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP8) and (totalMinutes < mrP9) then
-        begin
-          DrawWorldSkyLayer(sunsetTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP8) * 255 / 30);
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightTextureID, alpha, modelID);
-        end
-        else if (totalMinutes >= mrP9) and (totalMinutes < mrP10) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightTextureID, 255, modelID);
-        end
-        else if (totalMinutes >= mrP10) and (totalMinutes < mrP11) then
-        begin
-          DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightTextureID, 255, modelID);
-          alpha := Round((totalMinutes - mrP10) * 240 / 60);
-          DrawWorldSkyLayer(nightTextureID, alpha, modelID);
-        end
-        else
-        begin
-          DrawWorldSkyLayer(nightTextureID, 240, modelID);
+          if DrawFunc3D.BoosterSunsetTwilightSnowTextureID<>0 then Layers[1] := DrawFunc3D.BoosterSunsetTwilightSnowTextureID;
+          if DrawFunc3D.BoosterSunsetSnowTextureID<>0 then Layers[2] := DrawFunc3D.BoosterSunsetSnowTextureID;
         end;
       end;
+      if Layers[1]=0 then Layers[1]:=Layers[2];
+      DrawWorldSkyLayer(Layers[Sun.Layer], 255, modelID);
+      if Sun.Layer<3 then DrawWorldSkyLayer(Layers[Sun.Layer+1], Sun.Alpha, modelID);
+      mrHandled := True;
     end;
 
-    // ===== Стандартная логика (если MegaRealism не обработал) =====
-    if not mrHandled then
-    if isWinter then
-    begin
-      if (totalMinutes >= 420) and (totalMinutes < 510) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 510) and (totalMinutes < 540) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnSnowTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 510) * 255 / 30);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 540) and (totalMinutes < 630) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 630) and (totalMinutes < 660) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseSnowTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 630) * 255 / 30);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterDaySnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 660) and (totalMinutes < 930) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterDaySnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 930) and (totalMinutes < 960) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterDaySnowTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 930) * 255 / 30);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 960) and (totalMinutes < 1050) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1050) and (totalMinutes < 1080) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetSnowTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 1050) * 255 / 30);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1080) and (totalMinutes < 1170) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1170) and (totalMinutes < 1200) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightSnowTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 1170) * 240 / 30);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterNightSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1200) or (totalMinutes < 390) then
-      begin
-        alpha := 240;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterNightSnowTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 390) and (totalMinutes < 420) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterNightSnowTextureID, 240, modelID);
-        alpha := Round((totalMinutes - 390) * 255 / 30);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnSnowTextureID, alpha, modelID);
-      end
-      else
-      begin
-        alpha := 240;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterNightSnowTextureID, alpha, modelID);
+    if not mrHandled then begin
+      Classic[0]:=nightTextureID;
+      Classic[1]:=DrawFunc3D.BoosterSunriseDawnTextureID;
+      Classic[2]:=sunriseTextureID;
+      Classic[3]:=dayTextureID;
+      Classic[4]:=sunsetTextureID;
+      Classic[5]:=DrawFunc3D.BoosterSunsetTwilightTextureID;
+      if isWinter then begin
+        if DrawFunc3D.BoosterNightSnowTextureID<>0 then Classic[0]:=DrawFunc3D.BoosterNightSnowTextureID;
+        if DrawFunc3D.BoosterSunriseDawnSnowTextureID<>0 then Classic[1]:=DrawFunc3D.BoosterSunriseDawnSnowTextureID;
+        if DrawFunc3D.BoosterSunriseSnowTextureID<>0 then Classic[2]:=DrawFunc3D.BoosterSunriseSnowTextureID;
+        if DrawFunc3D.BoosterDaySnowTextureID<>0 then Classic[3]:=DrawFunc3D.BoosterDaySnowTextureID;
+        if DrawFunc3D.BoosterSunsetSnowTextureID<>0 then Classic[4]:=DrawFunc3D.BoosterSunsetSnowTextureID;
+        if DrawFunc3D.BoosterSunsetTwilightSnowTextureID<>0 then Classic[5]:=DrawFunc3D.BoosterSunsetTwilightSnowTextureID;
       end;
-    end
-    else
-    begin
-      if (totalMinutes >= 300) and (totalMinutes < 360) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 300) * 255 / 60);
-        DrawWorldSkyLayer(sunriseTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 360) and (totalMinutes < 420) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(sunriseTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 420) and (totalMinutes < 480) then
-      begin
-        DrawWorldSkyLayer(sunriseTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 420) * 255 / 60);
-        DrawWorldSkyLayer(dayTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 480) and (totalMinutes < 1020) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(dayTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1020) and (totalMinutes < 1080) then
-      begin
-        DrawWorldSkyLayer(dayTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 1020) * 255 / 60);
-        DrawWorldSkyLayer(sunsetTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1080) and (totalMinutes < 1140) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(sunsetTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1140) and (totalMinutes < 1200) then
-      begin
-        DrawWorldSkyLayer(sunsetTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 1140) * 255 / 60);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1200) and (totalMinutes < 1260) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1260) and (totalMinutes < 1320) then
-      begin
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunsetTwilightTextureID, 255, modelID);
-        alpha := Round((totalMinutes - 1260) * 240 / 60);
-        DrawWorldSkyLayer(nightTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 1320) or (totalMinutes < 180) then
-      begin
-        alpha := 240;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(nightTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 180) and (totalMinutes < 240) then
-      begin
-        DrawWorldSkyLayer(nightTextureID, 240, modelID);
-        alpha := Round((totalMinutes - 180) * 255 / 60);
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnTextureID, alpha, modelID);
-      end
-      else if (totalMinutes >= 240) and (totalMinutes < 300) then
-      begin
-        alpha := 255;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(DrawFunc3D.BoosterSunriseDawnTextureID, alpha, modelID);
-      end
-      else
-      begin
-        alpha := 240;
-        if a1 then alpha := 255;
-        DrawWorldSkyLayer(nightTextureID, alpha, modelID);
-      end;
+      if Classic[1]=0 then Classic[1]:=Classic[2];
+      if Classic[5]=0 then Classic[5]:=Classic[4];
+      ClassicSkyPlan(isWinter,totalMinutes,Prev,Next,A,B);
+      if B>0 then DrawWorldSkyLayer(Classic[Next],B,modelID);
+      DrawWorldSkyLayer(Classic[Prev],A,modelID);
     end;
 
   finally
+    if SkyPushed then begin
+      glMatrixMode(GL_PROJECTION);glPopMatrix;
+      glMatrixMode(GL_MODELVIEW);glPopAttrib
+    end;
     if FogStateCaptured then
     begin
       if FogWasEnabled then

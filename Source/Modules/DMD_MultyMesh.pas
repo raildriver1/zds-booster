@@ -25,6 +25,7 @@ uses
   Classes, OpenGL, Math, Variables;
 
 var
+    MeshCalls,MeshSkipped:Cardinal;
     bump_active   : boolean = false;
 
 Type
@@ -69,6 +70,8 @@ Type
       FasetNormals : PGLVertexArray;
       SmoothNormals : PGLVertexArray;
       Width,Height,Depth : GLFloat;
+      BoxCenter, BoxHalf:TGLVertex;
+      BoundsReady:Boolean;
       VertexCount : Integer;
       FacesCount : Integer;
       fExtent,fExtentX,fExtentY,fExtentZ : GLFloat;
@@ -79,11 +82,13 @@ Type
 
       //Äëÿ VBO
       V_Buff:cardinal;
-      F_Buff:cardinal;
+      VAOs:array[0..1] of GLuint;
       AllVertiches:cardinal;
       invbo : boolean;
 
       public
+      procedure CacheBounds;
+      function OutsideClip:Boolean;
       procedure CalcNormals(Inverted : boolean);
       procedure CalcSmoothNormals;
       procedure Draw(Smooth,Textured : Boolean);
@@ -340,13 +345,81 @@ begin
   end;
 end;
 {------------------------------------------------------------------}
+
+// Static DMD geometry. Bounds are in local coordinates, before model transforms.
+procedure TGLMesh.CacheBounds;
+var lo,hi:TGLVertex; i:Integer;
+begin
+  if (VertexCount<1) then Exit;
+  lo:=Vertices[0]; hi:=lo;
+  for i:=1 to VertexCount-1 do begin
+    if Vertices[i].x<lo.x then lo.x:=Vertices[i].x;
+    if Vertices[i].y<lo.y then lo.y:=Vertices[i].y;
+    if Vertices[i].z<lo.z then lo.z:=Vertices[i].z;
+    if Vertices[i].x>hi.x then hi.x:=Vertices[i].x;
+    if Vertices[i].y>hi.y then hi.y:=Vertices[i].y;
+    if Vertices[i].z>hi.z then hi.z:=Vertices[i].z;
+  end;
+  BoxCenter.x:=(lo.x+hi.x)*0.5;
+  BoxCenter.y:=(lo.y+hi.y)*0.5;
+  BoxCenter.z:=(lo.z+hi.z)*0.5;
+  BoxHalf.x:=(hi.x-lo.x)*0.5+0.01;
+  BoxHalf.y:=(hi.y-lo.y)*0.5+0.01;
+  BoxHalf.z:=(hi.z-lo.z)*0.5+0.01;
+  BoundsReady:=True;
+end;
+
+// Pull the clip planes into mesh space. Only reject when every corner
+// lies beyond the same plane. Handles rotated and scaled instances.
+function TGLMesh.OutsideClip:Boolean;
+var m,p:array[0..15] of Single;
+    plane:array[0..3] of Double;
+    i,j,k,side:Integer;
+    dist,r:Double;
+begin
+  Result:=False;
+  glGetFloatv(GL_MODELVIEW_MATRIX,@m);
+  glGetFloatv(GL_PROJECTION_MATRIX,@p);
+  if p[15]<>0 then Exit;
+  // Standard symmetric perspective: reject an enclosing eye-space box
+  // with no per-plane matrix multiplies. Fallback for off-axis cameras.
+  if (p[11]=-1) and (p[1]=0) and (p[2]=0) and (p[3]=0) and
+     (p[4]=0) and (p[6]=0) and (p[7]=0) and (p[8]=0) and
+     (p[9]=0) and (p[12]=0) and (p[13]=0) and
+     (m[3]=0) and (m[7]=0) and (m[11]=0) and (m[15]=1) then begin
+    for i:=2 downto 0 do begin
+      dist:=m[i]*BoxCenter.x+m[4+i]*BoxCenter.y+m[8+i]*BoxCenter.z+m[12+i];
+      r:=Abs(m[i])*BoxHalf.x+Abs(m[4+i])*BoxHalf.y+Abs(m[8+i])*BoxHalf.z;
+      if i=2 then begin
+        plane[2]:=r-dist+0.01;
+        if plane[2]<0 then begin Result:=True;Exit end;
+      end else if (Abs(dist)-r)*Abs(p[5*i])>plane[2] then begin Result:=True;Exit end;
+    end;
+    Exit;
+  end;
+  for i:=0 to 2 do for side:=-1 to 1 do if side<>0 then begin
+    for j:=0 to 3 do begin
+      plane[j]:=0;
+      for k:=0 to 3 do
+        plane[j]:=plane[j]+(p[k*4+3]+side*p[k*4+i])*m[j*4+k];
+    end;
+    dist:=plane[3]+plane[0]*BoxCenter.x+plane[1]*BoxCenter.y+plane[2]*BoxCenter.z;
+    r:=Abs(plane[0])*BoxHalf.x+Abs(plane[1])*BoxHalf.y+Abs(plane[2])*BoxHalf.z;
+    if dist+r< -0.01 then begin Result:=True;Exit end;
+  end;
+end;
+
 procedure TGLMesh.Draw(Smooth, Textured: Boolean);
 var
    i : Integer;
    Face,TexFace : TGLFace;
    TexVertex : TGLVertex;
-   draw_vbo : boolean;
+   cacheVAO:Boolean;
+   slot:Integer;
 begin
+
+Inc(MeshCalls);
+if BoundsReady and not bump_active and OutsideClip then begin Inc(MeshSkipped);Exit end;
 
 if bump_active then
  begin
@@ -356,11 +429,25 @@ if bump_active then
 
 if invbo then
 begin
+  cacheVAO:=not MultyTexActive and not bump_active and Assigned(glBindVertexArray)
+     and Assigned(glGenVertexArrays) and Assigned(glDeleteVertexArrays);
+  if cacheVAO then begin
+    slot:=Ord(Smooth);
+    if VAOs[slot]<>0 then begin
+      glBindVertexArray(VAOs[slot]);
+      glDrawArrays(GL_TRIANGLES,0,FacesCount*3);
+      glBindVertexArray(0);
+      Exit;
+    end;
+    glGenVertexArrays(1,@VAOs[slot]);
+    cacheVAO:=VAOs[slot]<>0;
+    if cacheVAO then glBindVertexArray(VAOs[slot]);
+  end;
   glEnableClientState(GL_VERTEX_ARRAY);
   glEnableClientState( GL_NORMAL_ARRAY);
 
   glBindBufferARB   (GL_ARRAY_BUFFER_ARB,V_Buff);
-  glBindBufferARB   (GL_ELEMENT_ARRAY_BUFFER_ARB,F_Buff);
+
 
   if not Smooth then
   glNormalPointer   (GL_FLOAT,0,Pointer(AllVertiches*SizeOf(TGLVertex)))
@@ -391,7 +478,12 @@ begin
   end;
   end;
 
-  glDrawElements(GL_Triangles,FacesCount*3,GL_UNSIGNED_INT,nil);
+  glDrawArrays(GL_TRIANGLES,0,FacesCount*3);
+  if cacheVAO then begin
+    glBindVertexArray(0);
+    glBindBufferARB(GL_ARRAY_BUFFER_ARB,0);
+    Exit;
+  end;
 
   if Parent.TexturePresent then
   begin
@@ -486,15 +578,19 @@ glBegin(GL_TRIANGLES);
       end;
   end;
 glEnd;
+
 end;
 end;
 {------------------------------------------------------------------}
 destructor TGLMesh.Destroy;
+var i:Integer;
 begin
+
    if invbo then
    begin
+    for i:=0 to 1 do if VAOs[i]<>0 then glDeleteVertexArrays(1,@VAOs[i]);
     glDeleteBuffersARB(1,@V_Buff);
-    glDeleteBuffersARB(1,@F_Buff);
+
    end
    else
    begin
@@ -627,6 +723,7 @@ var
      end;
    NextMesh.fExtentX := 1/MaxVertexX; NextMesh.fExtentY := 1/MaxVertexY; NextMesh.fExtentZ := 1/MaxVertexZ;
 
+   NextMesh.CacheBounds;
    if not AParent.TexturePresent then SetLength(NextMesh.Tangent,0) else
     NextMesh.CalcTangents;
 
@@ -695,10 +792,6 @@ var
         glBufferSubDataARB(GL_ARRAY_BUFFER_ARB,AllVertiches*(SizeOf(TGLVertex)*3+SizeOf(TGLVertex2)+SizeOf(TGLVertex)),AllVertiches*SizeOf(TGLVertex),@TangentTEX [0]);
         glBufferSubDataARB(GL_ARRAY_BUFFER_ARB,AllVertiches*(SizeOf(TGLVertex)*3+SizeOf(TGLVertex2)+SizeOf(TGLVertex)*2),AllVertiches*SizeOf(TGLVertex),@NormalTEX [0]);
         end;
-
-        glGenBuffersARB(1,@F_Buff);
-        glBindBufferARB(GL_ELEMENT_ARRAY_BUFFER_ARB,F_Buff);
-        glBufferDataARB(GL_ELEMENT_ARRAY_BUFFER_ARB,Sizeof(TGLFace)*FacesCount, Faces,GL_STATIC_DRAW_ARB);
 
        ResData := nil;
        ResNorm := nil;
@@ -808,6 +901,10 @@ end;
 {------------------------------------------------------------------}
 procedure TGLMultyMesh.Draw;
 begin
+if ScaleType=0 then begin
+  TGLMesh(Meshes.Items[CurrentFrame]).Draw(fSmooth,TexturePresent);
+  Exit;
+end;
 glPushMatrix();
 
    case ScaleType of

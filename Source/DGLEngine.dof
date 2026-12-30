@@ -101,7 +101,7 @@ DebugSourceDirs=
 UsePackages=0
 [Parameters]
 RunParams=
-HostApplication=C:\Documents and Settings\DRON\Мои документы\Мои программы\DRON's GL Engine\Samples\Hello World\Launcher.exe
+HostApplication=
 Launcher=
 UseLauncher=0
 DebugCWD=

@@ -446,6 +446,7 @@ var
   Format2, WOld, HOld : Word;
   NeedResize : boolean;
   i : integer;
+  FilterSurface, BuildLevels: Boolean;
   ImgData : Pointer;
 begin
 
@@ -502,21 +503,30 @@ begin
   // routes with many BMPs. Falls back to GLU on legacy contexts.
   if NeedResize then ImgData := pData2 else ImgData := pData;
 
-  if MipMapping and Assigned(glGenerateMipmap) then
+  // Keep data textures, alpha masks and render targets on their original path.
+  FilterSurface:=(Width>=64) and (Height>=64) and (ImgData<>nil)
+    and ((Format=GL_RGB) or (Format=GL_RGBA)) and (ActualMaxAniso>1);
+  BuildLevels:=MipMapping or (FilterSurface and Assigned(glGenerateMipmap));
+  if BuildLevels and Assigned(glGenerateMipmap) then
   begin
     glTexImage2D(GL_TEXTURE_2D, 0, Format2, Width, Height, 0, Format, GL_UNSIGNED_BYTE, ImgData);
     glGenerateMipmap(GL_TEXTURE_2D);
   end
-  else if MipMapping then
+  else if BuildLevels then
     gluBuild2DMipmaps(GL_TEXTURE_2D, Format2, Width, Height, Format, GL_UNSIGNED_BYTE, ImgData)
   else
     glTexImage2D(GL_TEXTURE_2D, 0, Format2, Width, Height, 0, Format, GL_UNSIGNED_BYTE, ImgData);
 
   if NeedResize then FreeMem(pData2);
 
-  ApplyDefaultTextureParameters(GL_TEXTURE_2D, MipMapping);
+  ApplyDefaultTextureParameters(GL_TEXTURE_2D, BuildLevels);
 
-  if MipMapping and _TextureFiltering then ApplyAnisotropy;
+  if FilterSurface and BuildLevels then begin
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_MAX_ANISOTROPY_EXT,ActualMaxAniso);
+    glTexParameterf(GL_TEXTURE_2D,GL_TEXTURE_LOD_BIAS,-0.25);
+  end else if BuildLevels and _TextureFiltering then ApplyAnisotropy;
 
   glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
@@ -589,7 +599,7 @@ begin
 
   result :=FALSE;
   GetMem(Image, 0);
-
+ if Stream=nil then FileName:=DrawFunc3D.RA3Asset(FileName);
  if Stream<>nil then
  begin
   Stream.ReadBuffer(TGAHeader, SizeOf(TGAHeader));
@@ -1167,10 +1177,12 @@ end;
 {------------------------------------------------------------------}
 function LoadTextureFromFile(FileName: String; Detail : byte; TransparentColor : integer) : TGLuint;  stdcall;
 begin
+FileName:=DrawFunc3D.RA3Asset(FileName);
 if copy(Uppercase(filename), length(filename)-3, 4) = '.BMP' then Result := LoadBMPTexture(FileName,Detail,TransparentColor,0);
 if copy(Uppercase(filename), length(filename)-3, 4) = '.JPG' then Result := LoadJPGTexture(FileName,Detail,TransparentColor,DefJPGTolerance);
 if copy(Uppercase(filename), length(filename)-3, 4) = 'O3TC' then Result := LoadO3TCTexture(FileName);
 if copy(Uppercase(filename), length(filename)-3, 4) = '.TGA' then LoadTGATexture(FileName,result,nil);
+if SameText(ExtractFileName(FileName),'klub_buttons.bmp') then DrawFunc3D.RA3NativeKeys:=Result;
 if Result<>0 then AddToLogFile(EngineLog,'Texture "'+ Filename +'" loaded successfully.') else
 AddToLogFile(EngineLog,'Texture "'+ Filename +'" loaded with errors!');
 end;

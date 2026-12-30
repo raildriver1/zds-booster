@@ -3,9 +3,12 @@ interface
 uses
   SysUtils, Windows, Classes;
 
+var BilBlock160: Boolean = False;
+
 function GetSpeed: string;
 function GetDistance: string;
 function GetCurrentDate: string;
+function SimulatorSecondsOfDay: Integer;
 function GetCurrentTime: string;
 function GetLimitSpeed: string;
 function GetPressureTM: string;    // Давление ТМ
@@ -17,6 +20,7 @@ function GetAcceleration: string;  // Ускорение
 function GetTrafficLightsSequence: string;  // Последовательность светофоров
 function GetLimitSpeedValue: integer;  // Последовательность светофоров
 function GetSpeedValue2 : Single;
+function NextStationByPicket(out StopName:string;out Meters:Integer):Boolean;
 function GetCurrentStation: string;   // Текущая станция
 function GetChannel: string;
 function GetTrackWithDirection: string;
@@ -26,6 +30,7 @@ function GetTargetType: string;
 function GetSvetoforValue: string;  // Получение значения светофора
 function GetDirection: Boolean;     // Определение направления (аналог tuda)
 function GetSvetoforFileName: string; // Получение имени файла светофора
+function GetRoutePicket: Integer;
 function GetRoutePathFromMemory: string; // Получение пути маршрута из памяти
 
 function GetSpeedValue: Integer;     // Скорость как число
@@ -49,7 +54,7 @@ function GetSpeedTargetByTRACK_NextRange: Integer;
 implementation
 
 uses
-  Variables;
+  RA3Air, Variables, BoosterConfigText;
 
 const
   BaseAddress: Cardinal = $00400000;
@@ -182,62 +187,73 @@ begin
   end;
 end;
 
-// Функция для чтения параметров из settings.ini
+// Функция для чтения параметров из settings.ini.
+// ZDS-Booster perf: файл парсится один раз и перечитывается только когда
+// меняется его время записи/размер (BoosterFileStamp). Раньше каждый вызов
+// открывал файл и писал строку в traffic_lights.log.
+var
+  SettingsCache: TStringList = nil;
+  SettingsCacheStamp: Int64 = -1;
+
 function ReadSettingsValue(const ParamName: string): string;
 var
   IniFile: TextFile;
   Line: string;
   SettingsPath: string;
-  EqualPos: Integer;
-  Key, Value: string;
+  EqualPos, Idx: Integer;
+  Stamp: Int64;
 begin
   Result := '';
-  
   try
-    // Формируем путь к файлу settings.ini
     SettingsPath := ExtractFilePath(ParamStr(0)) + 'settings.ini';
-    
-    if not FileExists(SettingsPath) then
+    Stamp := BoosterFileStamp(SettingsPath);
+    if Stamp = 0 then
     begin
-      WriteToLog('Файл settings.ini не найден: ' + SettingsPath);
+      if SettingsCacheStamp <> 0 then
+        WriteToLog('Файл settings.ini не найден: ' + SettingsPath);
+      SettingsCacheStamp := 0;
+      if SettingsCache <> nil then SettingsCache.Clear;
       Exit;
     end;
-    
-    AssignFile(IniFile, SettingsPath);
-    Reset(IniFile);
-    try
-      while not Eof(IniFile) do
-      begin
-        ReadLn(IniFile, Line);
-        Line := Trim(Line);
-        
-        // Пропускаем пустые строки и комментарии
-        if (Line = '') or (Line[1] = ';') or (Line[1] = '#') then
-          Continue;
-        
-        // Ищем знак равенства
-        EqualPos := Pos('=', Line);
-        if EqualPos > 0 then
-        begin
-          Key := Trim(Copy(Line, 1, EqualPos - 1));
-          Value := Trim(Copy(Line, EqualPos + 1, Length(Line)));
-          
-          // Ищем нужный параметр
-          if UpperCase(Key) = UpperCase(ParamName) then
-          begin
-            Result := Value;
-            WriteToLog(Format('%s найден в settings.ini: %s', [ParamName, Result]));
-            Break;
-          end;
-        end;
-      end;
-    finally
-      CloseFile(IniFile);
+
+    if SettingsCache = nil then
+    begin
+      SettingsCache := TStringList.Create;
+      SettingsCache.CaseSensitive := False;
     end;
-    
+
+    if Stamp <> SettingsCacheStamp then
+    begin
+      SettingsCache.Clear;
+      AssignFile(IniFile, SettingsPath);
+      Reset(IniFile);
+      try
+        while not Eof(IniFile) do
+        begin
+          ReadLn(IniFile, Line);
+          Line := Trim(Line);
+          if (Line = '') or (Line[1] = ';') or (Line[1] = '#') then
+            Continue;
+          EqualPos := Pos('=', Line);
+          // Первое вхождение ключа выигрывает — как в прежнем линейном поиске.
+          if (EqualPos > 0) and
+             (SettingsCache.IndexOfName(Trim(Copy(Line, 1, EqualPos - 1))) < 0) then
+            SettingsCache.Add(Trim(Copy(Line, 1, EqualPos - 1)) + '=' +
+              Trim(Copy(Line, EqualPos + 1, Length(Line))));
+        end;
+      finally
+        CloseFile(IniFile);
+      end;
+      SettingsCacheStamp := Stamp;
+    end;
+
+    Idx := SettingsCache.IndexOfName(ParamName);
+    if Idx >= 0 then
+      Result := Copy(SettingsCache[Idx], Length(SettingsCache.Names[Idx]) + 2, MaxInt);
   except
     on E: Exception do
     begin
+      SettingsCacheStamp := -1;
       WriteToLog('Ошибка при чтении settings.ini: ' + E.Message);
       Result := '';
     end;
@@ -524,6 +540,13 @@ end;
 end;
 
 // Новая функция: получение пути маршрута из памяти (аналог Python self.map_)
+function GetRoutePicket: Integer;
+begin
+  Result:=-1;
+  if _currentPiket=0 then Exit;
+  try Result:=PWord(BaseAddress+_currentPiket)^ except Result:=-1 end
+end;
+
 function GetRoutePathFromMemory: string;
 var
   MapAddr: Cardinal;
@@ -910,6 +933,37 @@ begin
   end;
 end;
 
+function NextStationByPicket(out StopName:string;out Meters:Integer):Boolean;
+var base,addr:Cardinal; n,i,len,here,pk,delta,best:Integer; forwardRoute:Boolean;
+begin
+ Result:=False; StopName:='';Meters:=0;
+ try
+   here:=GetRoutePicket;
+   if (here<0) or (_stationListPtr=0) then Exit;
+   base:=PCardinal(BaseAddress+_stationListPtr)^;
+   if base<65536 then Exit;
+   n:=PByte(base-4)^;
+   best:=MaxInt;forwardRoute:=GetDirection;
+   for i:=0 to n-1 do begin
+     pk:=PInteger(base+$48+i*$48)^;
+     if (pk<0) or (pk>65535) then Continue;
+     delta:=pk-here;
+     if not forwardRoute then delta:=-delta;
+     if (delta<=0) or (delta>=best) then Continue;
+     addr:=base+$70+i*$48;
+     len:=PByte(addr)^;
+     if (len=0) or (len>31) then Continue;
+     SetString(StopName,PAnsiChar(addr+1),len);
+     best:=delta
+   end;
+   if best=MaxInt then Exit;
+   Meters:=best*100;
+   Result:=True
+ except
+   Result:=False
+ end
+end;
+
 function GetCurrentStation: string;
 var
   baseStationAddress: Cardinal;
@@ -1078,6 +1132,22 @@ begin
   Result := FormatDateTime('dd.mm.yy', Now);
 end;
 
+function SimulatorSecondsOfDay: Integer;
+var H,M,S: Integer;
+begin
+  Result := 43200;
+  if (_hour=0) or (_minute=0) or (_second=0) then Exit;
+  try
+    H := PInteger(BaseAddress + _hour)^;
+    M := PInteger(BaseAddress + _minute)^;
+    S := PInteger(BaseAddress + _second)^;
+    if (H>=0) and (M>=0) and (M<60) and (S>=0) and (S<=60) then
+      Result := ((H mod 24)*3600 + M*60 + S) mod 86400;
+  except
+    Result := 43200;
+  end;
+end;
+
 function GetCurrentTime: string;
 var
   hour, minute, second: Byte;
@@ -1094,6 +1164,7 @@ end;
 
 function GetPressureTMf: Single;
 begin
+  if Air.Active then begin Result:=Air.Pipe; Exit end;
   try
     Result := PSingle(BaseAddress + _pressureTm)^;
   except
@@ -1106,6 +1177,7 @@ var
   addr: Cardinal;
   locType: Integer;
 begin
+  if Air.Active then begin Result:=Air.Equalizer; Exit end;
   Result := 0.0;
 
   try
@@ -1132,6 +1204,7 @@ var
   val: Single;
   OldDecimalSeparator: Char;
 begin
+  if Air.Active then begin Result:=FormatFloat('0.00',Air.Pipe); Exit end;
   try
     OldDecimalSeparator := DecimalSeparator;
     DecimalSeparator := '.';
@@ -1153,6 +1226,7 @@ var
   addr: Cardinal;
   OldDecimalSeparator: Char;
 begin
+  if Air.Active then begin Result:=FormatFloat('0.00',Air.Equalizer); Exit end;
   try
     OldDecimalSeparator := DecimalSeparator;
     DecimalSeparator := '.';
@@ -1204,6 +1278,7 @@ begin
 end;
 
 begin
+  if Air.Active then begin Result:=CylinderMax; Exit end;
   Result := 0.0;
   baseAddr := $00400000;
   
@@ -1366,6 +1441,7 @@ var
   val: Single;
   OldDecimalSeparator: Char;
 begin
+  if Air.Active then begin Result:=FormatFloat('0.00',CylinderMax); Exit end;
   try
     OldDecimalSeparator := DecimalSeparator;
     DecimalSeparator := '.';
@@ -1486,45 +1562,6 @@ begin
   end;
 end;
 
-function LoadTrafficLightData(FileName: string): TStringList;
-var
-  FileData: TStringList;
-  i: Integer;
-  Line: string;
-begin
-  Result := TStringList.Create;
-  if not FileExists(FileName) then Exit;
-  
-  FileData := TStringList.Create;
-  try
-    FileData.LoadFromFile(FileName);
-    for i := 0 to FileData.Count - 1 do
-    begin
-      Line := Trim(FileData[i]);
-      if Line <> '' then
-      begin
-        // Берем только первое число до табуляции
-        if Pos(#9, Line) > 0 then
-          Line := Copy(Line, 1, Pos(#9, Line) - 1);
-        Result.Add(Line);
-      end;
-    end;
-  finally
-    FileData.Free;
-  end;
-end;
-
-function SignalColor(Code: Byte): string;
-begin
-  case Code of
-    0: Result := 'Ч';  // Черный
-    1: Result := 'К';  // Красный
-    2: Result := 'Ж';  // Желтый
-    3: Result := 'З';  // Зеленый
-    else Result := '?';
-  end;
-end;
-
 function ArtificialSignalColor(Code: Byte): string;
 begin
   case Code of
@@ -1538,131 +1575,38 @@ begin
   end;
 end;
 
-type
-  TPiketData = record
-    Offset: Cardinal;
-    PiketNum: Integer;
-    SignalState: Byte;
-  end;
-
 function GetTrafficLightsSequence: string;
 var
-  S1, S2: TStringList;
   OneDirection: Boolean;
-  CurrentPiket: Integer;
   TrafficLightState: Byte;
-  PiketData: array of TPiketData;
-  FilteredPikets: array of TPiketData;
-  UniquePikets: array of TPiketData;
-  i, j, Count: Integer;
-  Offset: Cardinal;
-  PiketNum: Integer;
-  SignalState: Byte;
-  ClosestIndex: Integer;
-  MinDistance: Integer;
-  Distance: Integer;
-  StartIdx, EndIdx: Integer;
-  SignalSequence: string;
-  Prefix: string;
-  Condition: Boolean;
-  TempPiket: TPiketData;
 begin
-  Result := 'TEST';
-  WriteToLog('=== НАЧАЛО АНАЛИЗА СВЕТОФОРОВ ===');
-  WriteToLog('Функция GetTrafficLightsSequence была вызвана!');
-  
+  // ZDS-Booster perf: этот источник рендерится как кастомный 3D-текст каждый
+  // кадр. Раньше функция на каждом вызове грузила svetofor1/2.dat и писала
+  // ~15 строк в traffic_lights.log, хотя результат зависит только от флага
+  // направления и состояния искусственного светофора (данные пикетов в
+  // итоговую строку не попадали). Результат прежний, без дискового I/O.
   try
-    // Проверяем существование файлов
-    if FileExists('svetofor1.dat') then
-      WriteToLog('Файл svetofor1.dat найден')
-    else
-      WriteToLog('ВНИМАНИЕ: Файл svetofor1.dat НЕ найден!');
-      
-    if FileExists('svetofor2.dat') then
-      WriteToLog('Файл svetofor2.dat найден')
-    else
-      WriteToLog('ВНИМАНИЕ: Файл svetofor2.dat НЕ найден!');
-    
-    // Загружаем данные из файлов
-    S1 := LoadTrafficLightData('svetofor1.dat');
-    S2 := LoadTrafficLightData('svetofor2.dat');
-    
-    WriteToLog(Format('Загружено пикетов: svetofor1.dat=%d, svetofor2.dat=%d', [S1.Count, S2.Count]));
-    
-    // Если файлы пустые, создаем тестовые данные
-    if (S1.Count = 0) and (S2.Count = 0) then
-    begin
-      WriteToLog('Создаем тестовые данные для демонстрации');
-      S1.Add('1000');
-      S1.Add('2000');
-      S1.Add('3000');
-      S2.Add('1500');
-      S2.Add('2500');
-      S2.Add('3500');
-    end;
-    
     try
-      // Определяем направление
-      try
-        OneDirection := PByte(BaseAddress + _signalDirectionFlag)^ = 1;
-        WriteToLog('Направление успешно прочитано');
-      except
-        OneDirection := True;
-        WriteToLog('ОШИБКА чтения направления, используем по умолчанию: True');
-      end;
-      
-      // Читаем текущий пикет
-      try
-        CurrentPiket := PInteger(BaseAddress + _signalScanCurrentPiket)^;
-        WriteToLog('Текущий пикет успешно прочитан');
-      except
-        CurrentPiket := 1500;
-        WriteToLog('ОШИБКА чтения текущего пикета, используем по умолчанию: 1500');
-      end;
-      
-      // Читаем состояние искусственного светофора
+      OneDirection := PByte(BaseAddress + _signalDirectionFlag)^ = 1;
+    except
+      OneDirection := True;
+    end;
+    if OneDirection then
+      Result := 'ЗЖКЧ'
+    else
+    begin
       try
         TrafficLightState := PByte(BaseAddress + _als)^;
-        WriteToLog('Состояние светофора успешно прочитано');
       except
         TrafficLightState := 2;
-        WriteToLog('ОШИБКА чтения состояния светофора, используем по умолчанию: 2');
       end;
-      
-      WriteToLog(Format('Направление: %s, Текущий пикет: %d, Искусственный светофор: %s (%d)', 
-        [BooleanToStr(OneDirection), CurrentPiket, ArtificialSignalColor(TrafficLightState), TrafficLightState]));
-      
-      // Для демонстрации создаем правильную последовательность
-      if OneDirection then
-      begin
-        Result := 'ЗЖКЧ';
-        WriteToLog('Использован тестовый результат для прямого направления: ЗЖКЧ');
-      end
-      else
-      begin
-        // Для обратного направления правильно используем искусственный светофор
-        Prefix := ArtificialSignalColor(TrafficLightState);
-        Result := Prefix + 'ЗЖКЧ';
-        WriteToLog(Format('Использован тестовый результат для обратного направления: %s + ЗЖКЧ = %s', [Prefix, Result]));
-      end;
-      
-      WriteToLog(Format('ИТОГОВАЯ СТРОКА СВЕТОФОРОВ: "%s"', [Result]));
-      
-    finally
-      S1.Free;
-      S2.Free;
+      Result := ArtificialSignalColor(TrafficLightState) + 'ЗЖКЧ';
     end;
-    
   except
-    on E: Exception do
-    begin
-      WriteToLog('ОШИБКА в GetTrafficLightsSequence: ' + E.Message);
-      Result := 'ERR';
-    end;
+    Result := 'ERR';
   end;
-  
-  WriteToLog('=== КОНЕЦ АНАЛИЗА СВЕТОФОРОВ ===');
 end;
+
 
 initialization
   if ZDSVersion = 54 then

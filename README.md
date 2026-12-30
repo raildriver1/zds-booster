@@ -12,7 +12,7 @@
 
 [![License](https://img.shields.io/badge/license-GPL%202.0-blue?style=for-the-badge)](LICENSE)
 [![Delphi](https://img.shields.io/badge/built%20with-Delphi%202007-c80000?style=for-the-badge&logo=delphi&logoColor=white)](https://www.embarcadero.com/)
-[![Pascal](https://img.shields.io/badge/100%25-Pascal-3776AB?style=for-the-badge&logo=delphi&logoColor=white)](https://github.com/raildriver1/zds-booster)
+[![Pascal](https://img.shields.io/badge/Object-Pascal-3776AB?style=for-the-badge&logo=delphi&logoColor=white)](https://github.com/raildriver1/zds-booster)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#требования)
 [![Status](https://img.shields.io/badge/release-1.2-green?style=for-the-badge)](https://github.com/raildriver1/zds-booster/releases)
 
@@ -69,7 +69,7 @@
 - САУТ: цифровые скорость и лимиты
 - Ступени тяги (Уровень ступени)
 
-### 🚦 Система АЛС-ЕН (только ЧС7)
+### 🚦 Система АЛС-ЕН на ЧС7
 - Активация: <kbd>1</kbd><kbd>3</kbd><kbd>7</kbd> → <kbd>Enter</kbd> → частота → <kbd>Enter</kbd>
 - Двойная индикация: КЛУБ + БИЛ ПОМЕ
 - Автоматический анализ последовательности сигналов
@@ -86,13 +86,21 @@
 
 ## 🛠️ Установка
 
-```bash
-# 1. Резервная копия оригинального DLL
-copy DGLEngine.dll DGLEngine_backup.dll
+### Сборка из исходников для ZDSimulator 55.008
 
-# 2. Замени DGLEngine.dll на бустер-версию
-# 3. Запусти игру — zdbooster.cfg создастся автоматически
+В каталоге `Source` откройте PowerShell с доступным в `PATH` компилятором Delphi 2007. Для лаунчера нужен компилятор C# из .NET Framework 4.
+
+```powershell
+New-Item -ItemType Directory -Force ..\build\units | Out-Null
+dcc32 -B -Q "-E..\build" "-N0..\build\units" "-UModules;Modules\Headers;ZDS-Booster\Locomotives\RA3" "-IZDS-Booster\Locomotives\RA3" DGLEngine.dpr
+& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" /target:winexe /platform:x86 /out:..\build\RA3Launcher.exe .\ZDS-Booster\RA3Launcher\RA3Launcher.cs
 ```
+
+Сохраните резервную копию штатной `DGLEngine.dll`. Скопируйте `DGLEngine.dll` и `RA3Launcher.exe` из `build` в корень симулятора вместе с каталогами `ra3`, `data/ra3`, `booster` и файлами `logo_ra3.jpg`, `bil_bg.jpg` из репозитория. Сохраните структуру каталогов. Для выбора РА‑3 № 01801 запускайте `RA3Launcher.exe`.
+
+Часть путей к моделям и шейдерам РА‑3 задана в исходниках для установки в `C:\ZDSimulator55.008new`. При другом расположении замените этот путь в исходниках перед сборкой.
+
+Текстуры сумерек и модель неба из `booster` устанавливаются в каталог нужного маршрута по схеме ниже. Для интеграции RailDriver+ отдельно нужны `booster\RailDriverPlus.exe` и `booster\RDSim.dll`. Для БИЛ‑В Pro требуется `BilVServerPro.dll` в корне симулятора.
 
 > 💡 Все настройки в `zdbooster.cfg` сохраняются автоматически из меню `F12`. Файл можно редактировать руками для тонкого тюнинга.
 
@@ -282,7 +290,7 @@ newsky: 1
 ### Стек
 
 - **IDE:** CodeGear Delphi 2007 (`dcc32.exe`)
-- **Язык:** Object Pascal
+- **Языки:** Object Pascal, GLSL, C# для лаунчера и Python для подготовки звука
 - **API:** OpenGL 1.x + GLSL для PostFX-шейдеров
 - **Целевая платформа:** Windows 10 / 11 (x86)
 

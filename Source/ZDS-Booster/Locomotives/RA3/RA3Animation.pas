@@ -1,4 +1,4 @@
-unit RA3Animation;
+﻿unit RA3Animation;
 
 // =============================================================================
 //  Система анимации РА-3 — порт из RRS v4.0.5 (AnalogSignal + KeyPoints)
@@ -91,7 +91,7 @@ procedure FillAnalogSignals;
 implementation
 
 uses
-  SysUtils, Math, KlubData;
+  SysUtils, Math, RA3Air, KlubData, Variables;
 
 // ============================================================================
 function KP(AParam, AValue: Single): TAnimKeyPoint;
@@ -221,13 +221,13 @@ begin
 
   // Стрелка ПМ (давление) — как arrow_PM.xml
   AddRotationChannel(SIGNAL_ARROW_PM, 20.0, 0, -1, 0, False,
-    [KP(0.0, 0), KP(0.2333, 50.8), KP(0.5, 124.6),
-     KP(0.7, 178.96), KP(1.0, 260.9)]);
+    [KP(0.0, 0), KP(0.25, 67.25), KP(0.5, 133.2),
+     KP(0.75, 204.8), KP(1.0, 272.6)]);
 
   // Стрелка ТМ
   AddRotationChannel(SIGNAL_ARROW_BP, 20.0, 0, -1, 0, False,
-    [KP(0.0, 0), KP(0.2333, 50.8), KP(0.5, 124.6),
-     KP(0.7, 178.96), KP(1.0, 260.9)]);
+    [KP(0.0, 0), KP(0.25, 67.25), KP(0.5, 133.2),
+     KP(0.75, 204.8), KP(1.0, 272.6)]);
 
   // Стрелка ТЦ1
   AddRotationChannel(SIGNAL_ARROW_BC_FWD, 20.0, 0, -1, 0, False,
@@ -241,11 +241,11 @@ begin
 
   // Вольтметр 24В
   AddRotationChannel(SIGNAL_ARROW_VOLT_24V, 20.0, 0, -1, 0, False,
-    [KP(0.0, 0), KP(1.0, 260.9)]);
+    [KP(0.0, 0), KP(1.0, 86.0)]);
 
   // Вольтметр 110В
   AddRotationChannel(SIGNAL_ARROW_VOLT_110V, 20.0, 0, -1, 0, False,
-    [KP(0.0, 0), KP(1.0, 260.9)]);
+    [KP(0.0, 0), KP(1.0, 98.0)]);
 
   // Прожектор (материал — заглушка для будущего использования)
   AddMaterialChannel(SIGNAL_SPOTLIGHT, 10.0,
@@ -261,27 +261,41 @@ end;
 // ============================================================================
 // Заполнение аналоговых сигналов
 // ============================================================================
-procedure FillAnalogSignals;
-var
-  pm, bp, tc: Single;
+function ReservoirPressure: Double;
+var slot, base: Cardinal; pressure: Double;
 begin
-  if not AnimChannelsInitialized then
-    InitAnimChannels;
+  if Air.Active then begin Result:=Air.Main; Exit end;
+  Result := 0;
+  if ZDSVersion = 54 then slot := $0537114C else slot := $0538D8D4;
+  try
+    base := PCardinal(slot)^;
+    if base < $10000 then Exit;
+    pressure := PDouble(base + 48)^;
+    if (pressure >= 0) and (pressure <= 16) then Result := pressure;
+  except
+    Result := 0;
+  end;
+end;
 
-  // Давления из KlubData
-  pm := GetPressureTMf;  // ТМ
-  bp := GetPressureURf;  // УР (аналог ПМ)
-  tc := GetPressureTCf;  // ТЦ
+procedure FillAnalogSignals;
+const ToMPa = 0.0980665;
+var tc: Single;
+begin
+  if not AnimChannelsInitialized then InitAnimChannels;
+  AnalogSignal[SIGNAL_ARROW_PM] := EnsureRange(ReservoirPressure * ToMPa / 1.2, 0.0, 1.0);
+  AnalogSignal[SIGNAL_ARROW_BP] := EnsureRange(GetPressureTMf * ToMPa / 1.2, 0.0, 1.0);
 
-  // Нормализация 0..1: ПМ/ТМ макс ~12 кгс/см², ТЦ макс ~6 кгс/см²
-  AnalogSignal[SIGNAL_ARROW_PM]     := pm / 12.0;
-  AnalogSignal[SIGNAL_ARROW_BP]     := bp / 12.0;
-  AnalogSignal[SIGNAL_ARROW_BC_FWD] := tc / 6.0;
-  AnalogSignal[SIGNAL_ARROW_BC_BWD] := tc / 6.0;
+  tc := EnsureRange(GetPressureTCf * ToMPa / 0.6, 0.0, 1.0);
+  AnalogSignal[SIGNAL_ARROW_BC_FWD] := tc;
+  AnalogSignal[SIGNAL_ARROW_BC_BWD] := tc;
+  if Air.Active then begin
+    AnalogSignal[SIGNAL_ARROW_BC_FWD]:=Air.FrontTC*ToMPa/0.6;
+    AnalogSignal[SIGNAL_ARROW_BC_BWD]:=Air.RearTC*ToMPa/0.6;
+  end;
 
-  // Вольтметры (заглушка)
-  AnalogSignal[SIGNAL_ARROW_VOLT_24V]  := 0.7;
-  AnalogSignal[SIGNAL_ARROW_VOLT_110V] := 0.73;
+  // The RRS cab names are crossed relative to the printed dial scales.
+  AnalogSignal[SIGNAL_ARROW_VOLT_24V]:=EnsureRange(Nodes[0].U110/150,0.0,1.0);
+  AnalogSignal[SIGNAL_ARROW_VOLT_110V]:=EnsureRange(Nodes[0].U24/30,0.0,1.0);
 end;
 
 end.

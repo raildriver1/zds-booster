@@ -1,9 +1,9 @@
-п»їunit CheatMenu;
+unit CheatMenu;
 
 interface
 uses
   Windows, SysUtils, Classes, Variables, DrawFunc2D, DrawFunc3D, EngineUtils,
-  KlubData, ShellAPI, Math, OpenGL, Advanced3D, CommDlg, BilServer, BilServerPro;
+  KlubData, ShellAPI, Math, OpenGL, Advanced3D, CommDlg, RDPlusClient;
 
 type
   TSlider = record
@@ -12,9 +12,9 @@ type
     MaxValue: Single;
     IsDragging: Boolean;
     HoverProgress: Single;
-    // Anchor РґР»СЏ relative-drag: РїСЂРё РєР»РёРєРµ Р·Р°РїРѕРјРёРЅР°РµРј СЌРєСЂР°РЅРЅС‹Р№ X РєСѓСЂСЃРѕСЂР°
-    // Рё С‚РµРєСѓС‰РµРµ value СЃР»Р°Р№РґРµСЂР°. HandleSliderDrag РґР°Р»СЊС€Рµ СЃС‡РёС‚Р°РµС‚ РїСЂРёСЂРѕСЃС‚
-    // РєР°Рє (X - DragStartX) / SLIDER_WIDTH * range, Р±РµР· В«РїСЂС‹Р¶РєР°В» Рє РјРµСЃС‚Сѓ РєР»РёРєР°.
+    // Anchor для relative-drag: при клике запоминаем экранный X курсора
+    // и текущее value слайдера. HandleSliderDrag дальше считает прирост
+    // как (X - DragStartX) / SLIDER_WIDTH * range, без «прыжка» к месту клика.
     DragStartX: Integer;
     DragStartValue: Single;
   end;
@@ -35,34 +35,34 @@ type
     OriginalX, OriginalY: Integer;
     Scale: Single;
     TargetScale: Single;
-    // Transform Р°РЅРёРјР°С†РёСЏ
+    // Transform анимация
     TransformProgress: Single;
     TargetTransformProgress: Single;
     Rotation: Single;
     TargetRotation: Single;
     TranslateY: Single;
     TargetTranslateY: Single;
-    // Drag Р°РЅРёРјР°С†РёСЏ
+    // Drag анимация
     DragWidthExpansion: Single;
     TargetDragWidthExpansion: Single;
     ShadowIntensity: Single;
     TargetShadowIntensity: Single;
     OriginalWidth: Integer;
-    // "Paper-drag" feel: РѕРєРЅРѕ РЅРµРјРЅРѕРіРѕ РѕС‚СЃС‚Р°С‘С‚ РІ РЅР°РєР»РѕРЅРµ Р·Р° РєСѓСЂСЃРѕСЂРѕРј,
-    // РєР°Рє Р»РёСЃС‚ Р±СѓРјР°РіРё, РєРѕС‚РѕСЂС‹Р№ РґРµСЂР¶РёС€СЊ СЃРІРµСЂС…Сѓ Рё С‚СЏРЅРµС€СЊ.
-    // PrevDragX вЂ” X-РєСѓСЂСЃРѕСЂ РІ РїСЂРѕС€Р»РѕРј РєР°РґСЂРµ (РІР°Р»РёРґРЅРѕ С‚РѕР»СЊРєРѕ РїСЂРё IsDragging),
-    // DragVelX  вЂ” СЃРіР»Р°Р¶РµРЅРЅР°СЏ РіРѕСЂРёР·РѕРЅС‚Р°Р»СЊРЅР°СЏ velocity РєСѓСЂСЃРѕСЂР° (low-pass).
+    // "Paper-drag" feel: окно немного отстаёт в наклоне за курсором,
+    // как лист бумаги, который держишь сверху и тянешь.
+    // PrevDragX — X-курсор в прошлом кадре (валидно только при IsDragging),
+    // DragVelX  — сглаженная горизонтальная velocity курсора (low-pass).
     PrevDragX: Integer;
     DragVelX: Single;
-    // РђРЅРёРјР°С†РёСЏ РїРѕСЏРІР»РµРЅРёСЏ
+    // Анимация появления
     SpawnDelay: Single;
   end;
 
-  // РЇР—Р«РљР
+  // ЯЗЫКИ
   TLanguage = (langRussian, langUkrainian, langEnglish);
 
   TCheatSettings = record
-    // РћР±С‰Р°СЏ СЏСЂРєРѕСЃС‚СЊ (РіР»РѕР±Р°Р»СЊРЅР°СЏ)
+    // Общая яркость (глобальная)
     BrightnessSlider: TSlider;
     
     // Render
@@ -79,8 +79,9 @@ type
     ViewAngleSlider: TSlider;           
     CameraSensitivity: Boolean;         
     CameraSensitivitySlider: TSlider;   
+    UnlockCamera: Boolean;
 
-    // РћСЃРІРµС‰РµРЅРёРµ
+    // Освещение
     Lighting: Boolean;
     LightingSection: TExpandableSection;
     MainLightIntensitySlider: TSlider;      
@@ -100,15 +101,15 @@ type
     
     NewSky: Boolean;
 
-    // РџРѕРґРјРµРЅР° РІРЅСѓС‚СЂРёРёРіСЂРѕРІРѕРіРѕ AbsoluteTime РЅР° СЃРёСЃС‚РµРјРЅРѕРµ РІСЂРµРјСЏ Windows
-    // (toggle РІ WORLD-РІРєР»Р°РґРєРµ). Р—РµСЂРєР°Р»РёС‚ InitSystemTimeEnable.
+    // Подмена внутриигрового AbsoluteTime на системное время Windows
+    // (toggle в WORLD-вкладке). Зеркалит InitSystemTimeEnable.
     SystemTimeEnable: Boolean;
 
-    // РњРµРіР°-СЂРµР°Р»РёР·Рј: СЂР°СЃСЃРІРµС‚/Р·Р°РєР°С‚ РїРѕ СЂРµР°Р»СЊРЅРѕРјСѓ РіРѕСЂРѕРґСѓ Рё РјРµСЃСЏС†Сѓ
+    // Мега-реализм: рассвет/закат по реальному городу и месяцу
     MegaRealism: Boolean;
     MegaRealismCityIndex: Integer;
 
-    // Visual вЂ” engine-level post-process toggles (ZDS-Booster).
+    // Visual — engine-level post-process toggles (ZDS-Booster).
     FXAAEnable: Boolean;
     BloomEnable: Boolean;
     BloomFogSuppress: Boolean;  // suppress bloom on fog-whitened horizon
@@ -123,21 +124,8 @@ type
     SSAOEnable: Boolean;       // screen-space ambient occlusion
     FogEnable: Boolean;        // depth-based atmospheric fog
     DOFEnable: Boolean;        // depth of field
-    // Р Р°СЃРєСЂС‹РІР°СЋС‰Р°СЏСЃСЏ СЃРµРєС†РёСЏ СЃРѕ СЃРїРёСЃРєРѕРј 9 СЌС„С„РµРєС‚РѕРІ. РљРѕРіРґР° AnimProgress > 0
-    // СЃРµРєС†РёСЏ СЂР°Р·РІРѕСЂР°С‡РёРІР°РµС‚СЃСЏ СЃ Р°РЅРёРјР°С†РёРµР№; РІС‹СЃРѕС‚Р° СЃРµРєС†РёРё РІС‹С‡РёСЃР»СЏРµС‚СЃСЏ РІ
-    // GetPostFXContentHeight, Рё WORLD-РѕРєРЅРѕ СЃРѕРѕС‚РІРµС‚СЃС‚РІРµРЅРЅРѕ СЂР°СЃС‚С‘С‚.
     PostFXSection: TExpandableSection;
-
-    // Shadow-РєРѕРїРёСЏ 9 РёРЅРґРёРІРёРґСѓР°Р»СЊРЅС‹С… toggle, РєРѕС‚РѕСЂР°СЏ Р·Р°РїРѕРјРёРЅР°РµС‚СЃСЏ РІ РјРѕРјРµРЅС‚
-    // РІС‹РєР»СЋС‡РµРЅРёСЏ РјР°СЃС‚РµСЂР° ("Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹"), С‡С‚РѕР±С‹ РїСЂРё СЃР»РµРґСѓСЋС‰РµРј
-    // РІРєР»СЋС‡РµРЅРёРё РІРѕСЃСЃС‚Р°РЅРѕРІРёС‚СЊ СЂРѕРІРЅРѕ С‚Сѓ РєРѕРЅС„РёРіСѓСЂР°С†РёСЋ, С‡С‚Рѕ Р±С‹Р»Р° Сѓ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ.
-    // Init=False РѕР·РЅР°С‡Р°РµС‚ С‡С‚Рѕ shadow РµС‰С‘ РЅРё СЂР°Р·Сѓ РЅРµ СЃРѕС…СЂР°РЅСЏР»СЃСЏ (СЃРІРµР¶Р°СЏ
-    // СЃРµСЃСЃРёСЏ / СЃСЂР°Р·Сѓ РїРѕСЃР»Рµ СЃС‚Р°СЂС‚Р°); РІ СЌС‚РѕРј СЃР»СѓС‡Р°Рµ master-on РІРѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµС‚
-    // РґРµС„РѕР»С‚С‹ Variables.pas РІРјРµСЃС‚Рѕ shadow.
-    PostFXSaved: record
-      Init: Boolean;
-      FXAA, Bloom, BloomFogSuppress, Tonemap, Sharpen, Vignette, Grain, SSAO, Fog, DOF: Boolean;
-    end;
+    SavedLighting: Integer;
 
     // Locomotive
     NewClubPositions: Boolean;
@@ -149,44 +137,44 @@ type
     FreecamWalkEnabled: Boolean;
     FreeWalkSection: TExpandableSection;
     NewSkySection: TExpandableSection;
-    // 0 = WASD, 1 = РЎС‚СЂРµР»РѕС‡РєРё
+    // 0 = WASD, 1 = Стрелочки
     FreecamControlMode: Integer;
-    // РљРЅРѕРїРєР° РІСЂРµРјРµРЅРЅРѕРіРѕ РѕС‚РєР»СЋС‡РµРЅРёСЏ РєРѕР»Р»РёР·РёРё: 0 = РћС‚РєР», 1 = Shift, 2 = Ctrl
+    // Кнопка временного отключения коллизии: 0 = Откл, 1 = Shift, 2 = Ctrl
     CollisionDisableKey: Integer;
   end;
 
-  // РСЃС‚РѕС‡РЅРёРє Р·РЅР°С‡РµРЅРёСЏ РґР»СЏ РєР°СЃС‚РѕРјРЅРѕРіРѕ 3D-С‚РµРєСЃС‚Р° вЂ” СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓРµС‚ С„СѓРЅРєС†РёСЏРј РёР· KlubData.
+  // Источник значения для кастомного 3D-текста — соответствует функциям из KlubData.
   TKlubSource = (
     ksSpeed, ksDistance, ksCurrentDate, ksCurrentTime, ksLimitSpeed,
     ksPressureTM, ksPressureUR, ksPressureTC, ksTrackNumber, ksCoords,
     ksAccel, ksTrafficLightsSeq, ksLimitSpeedValue, ksSpeedValue2,
-    ksCurrentStation, ksChannel, ksTrackWithDir, ksTargetType
+    ksCurrentStation, ksChannel, ksTrackWithDir, ksTargetType, ksBrakeFactor, ksUserText
   );
 
-  // Р“СЂСѓРїРїР° (РїР°РїРєР°) РґР»СЏ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёС… 3D-С‚РµРєСЃС‚РѕРІ. Р Р°Р±РѕС‚Р°РµС‚ РєР°Рє "СЃР»РѕР№-РїР°РїРєР°"
-  // РІ Photoshop: СЃРѕРґРµСЂР¶РёС‚ РёРјСЏ, РїРѕР·РёС†РёСЋ (parent transform), expand/collapse.
-  // Р­Р»РµРјРµРЅС‚С‹ РІРЅСѓС‚СЂРё РіСЂСѓРїРїС‹ РЅР°СЃР»РµРґСѓСЋС‚ РµС‘ С‚СЂР°РЅСЃС„РѕСЂРј (РёС… РєРѕРѕСЂРґРёРЅР°С‚С‹ СЃС‚Р°РЅРѕРІСЏС‚СЃСЏ
-  // Р»РѕРєР°Р»СЊРЅС‹РјРё РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕ РіСЂСѓРїРїС‹).
+  // Группа (папка) для пользовательских 3D-текстов. Работает как "слой-папка"
+  // в Photoshop: содержит имя, позицию (parent transform), expand/collapse.
+  // Элементы внутри группы наследуют её трансформ (их координаты становятся
+  // локальными относительно группы).
   TCustomTextGroup = record
-    Name: string;           // РёРјСЏ РїР°РїРєРё (РґР»СЏ UI, РЅР°РїСЂ. "Drawblock", "РџР°РЅРµР»СЊ РљР›РЈР‘Р°")
-    X, Y, Z: Single;       // РїРѕР·РёС†РёСЏ РіСЂСѓРїРїС‹ РІ Р»РѕРєР°Р»СЊРЅРѕР№ СЃРёСЃС‚РµРјРµ РєР°Р±РёРЅС‹
-    RX, RY, RZ: Single;    // СѓРіР»С‹ РїРѕРІРѕСЂРѕС‚Р° РіСЂСѓРїРїС‹
-    Scale: Single;          // РјР°СЃС€С‚Р°Р± РіСЂСѓРїРїС‹
-    Expanded: Boolean;      // СЂР°СЃРєСЂС‹С‚Р° Р»Рё РїР°РїРєР° РІ DevEditor
-    AnimProgress: Single;   // 0..1 Р°РЅРёРјР°С†РёСЏ expand/collapse
+    Name: string;           // имя папки (для UI, напр. "Drawblock", "Панель КЛУБа")
+    X, Y, Z: Single;       // позиция группы в локальной системе кабины
+    RX, RY, RZ: Single;    // углы поворота группы
+    Scale: Single;          // масштаб группы
+    Expanded: Boolean;      // раскрыта ли папка в DevEditor
+    AnimProgress: Single;   // 0..1 анимация expand/collapse
   end;
 
-  // РћРґРёРЅ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёР№ 3D-С‚РµРєСЃС‚ РІ РєР°Р±РёРЅРµ Р Рђ-3.
-  // Р›РѕРєР°Р»СЊРЅС‹Рµ РєРѕРѕСЂРґРёРЅР°С‚С‹ РєР°Р±РёРЅС‹ (РєР°Рє РІ DrawTextSimple/DrawAllInfoFields).
+  // Один пользовательский 3D-текст в кабине РА-3.
+  // Локальные координаты кабины (как в DrawTextSimple/DrawAllInfoFields).
   TCustomText3D = record
-    Name: string;       // РїСЂРѕРёР·РІРѕР»СЊРЅРѕРµ РёРјСЏ СЌР»РµРјРµРЅС‚Р° (С‚РѕР»СЊРєРѕ РґР»СЏ UI, РІ СЂРµРЅРґРµСЂРµ РЅРµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ)
+    Name: string;       // произвольное имя элемента (только для UI, в рендере не используется)
     Source: TKlubSource;
     X, Y, Z: Single;
-    RX, RY, RZ: Single; // СѓРіР»С‹ РІ РіСЂР°РґСѓСЃР°С…
+    RX, RY, RZ: Single; // углы в градусах
     Scale: Single;
     Visible: Boolean;
-    Color: Cardinal;    // COLORREF, $FFFFFF = Р±РµР»С‹Р№. РџСЂРёРјРµРЅСЏРµС‚СЃСЏ РІ DrawCustomTextsRA3.
-    GroupIdx: Integer;   // -1 = РєРѕСЂРЅРµРІРѕР№ СѓСЂРѕРІРµРЅСЊ, >=0 = РёРЅРґРµРєСЃ РІ CustomTextGroups
+    Color: Cardinal;    // COLORREF, $FFFFFF = белый. Применяется в DrawCustomTextsRA3.
+    GroupIdx: Integer;   // -1 = корневой уровень, >=0 = индекс в CustomTextGroups
   end;
 
 procedure InitCheatMenu; stdcall;
@@ -197,28 +185,30 @@ procedure HandleMenuMouseUp; stdcall;
 procedure ToggleMenu; stdcall;
 procedure ApplyMenuPatch;
 procedure RemoveMenuPatch;
+function PAPanelOpen:Boolean;
 function IsRA3HoverEnabled: Boolean;
 
-// РљР°СЃС‚РѕРјРЅС‹Рµ 3D-С‚РµРєСЃС‚С‹ РІ РєР°Р±РёРЅРµ Р Рђ-3 (РњРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР° в†’ Custom Texts).
-// Р’С‹Р·С‹РІР°С‚СЊ РёР· RA3.DrawRA3 вЂ” СЂРµРЅРґРµСЂРёС‚ РІСЃРµ РІРёРґРёРјС‹Рµ СЌР»РµРјРµРЅС‚С‹ РёР· CustomTexts.
+// Кастомные 3D-тексты в кабине РА-3 (Меню разработчика > Custom Texts).
+// Вызывать из RA3.DrawRA3 — рендерит все видимые элементы из CustomTexts.
+function HasRA3BlockText(AField: TKlubSource): Boolean;
 procedure DrawCustomTextsRA3;
 
-// Р“РёР·РјРѕ В«РєР°Рє РІ Р‘Р»РµРЅРґРµСЂРµВ» РґР»СЏ СЂРµРґР°РєС‚РёСЂРѕРІР°РЅРёСЏ РІС‹Р±СЂР°РЅРЅРѕРіРѕ С‚РµРєСЃС‚Р° вЂ” СЃС‚СЂРµР»РєРё
-// (Translate), РєРѕР»СЊС†Р° (Rotate) РёР»Рё РєСѓР±РёРєРё (Scale). Р РёСЃСѓРµС‚СЃСЏ РїСЂРё РЅР°Р»РёС‡РёРё
-// РІС‹Р±СЂР°РЅРЅРѕРіРѕ СЌР»РµРјРµРЅС‚Р° (РґР°Р¶Рµ Р±РµР· F12-РјРµРЅСЋ). Р—РѕРІС‘С‚СЃСЏ РёР· RA3.DrawRA3 РїРѕСЃР»Рµ
+// Гизмо «как в Блендере» для редактирования выбранного текста — стрелки
+// (Translate), кольца (Rotate) или кубики (Scale). Рисуется при наличии
+// выбранного элемента (даже без F12-меню). Зовётся из RA3.DrawRA3 после
 // DrawCustomTextsRA3.
 procedure DrawGizmoRA3;
-// Per-frame СЃС‚РµР№С‚-РјР°С€РёРЅР° (hover/click/drag/release) вЂ” Р·РѕРІС‘С‚СЃСЏ РёР· RA3.DrawRA3
-// РґРѕ DrawGizmoRA3. РЎР°Рј СѓРїСЂР°РІР»СЏРµС‚ ApplyMenuPatch/RemoveMenuPatch.
+// Per-frame стейт-машина (hover/click/drag/release) — зовётся из RA3.DrawRA3
+// до DrawGizmoRA3. Сам управляет ApplyMenuPatch/RemoveMenuPatch.
 procedure UpdateGizmoFrameRA3;
-// True РµСЃР»Рё РјС‹С€СЊ РЅР°Рґ С…СЌРЅРґР»РѕРј РіРёР·РјРѕ РёР»Рё РёРґС‘С‚ drag вЂ” Р Рђ-3 РёСЃРїРѕР»СЊР·СѓРµС‚ СЌС‚Рѕ РґР»СЏ
-// СѓРґРµСЂР¶Р°РЅРёСЏ РїР°С‚С‡Р°.
+// True если мышь над хэндлом гизмо или идёт drag — РА-3 использует это для
+// удержания патча.
 function IsGizmoActive: Boolean;
 
-// РЈРЅРёРІРµСЂСЃР°Р»СЊРЅР°СЏ С‚РѕС‡РєР° РІС…РѕРґР°: СЂРµРЅРґРµСЂРёС‚ РєР°СЃС‚РѕРјРЅС‹Рµ С‚РµРєСЃС‚С‹ + РіРёР·РјРѕ РћР”РРќ Р РђР—
-// Р·Р° РєР°РґСЂ РІ С‚РµРєСѓС‰РµР№ cabin-local РјР°С‚СЂРёС†Рµ. Р‘РµР·РѕРїР°СЃРЅРѕ РІС‹Р·С‹РІР°С‚СЊ РёР· Р»СЋР±РѕРіРѕ
-// hook'Р° DLL (HookKLUB, DrawKPD3, DrawBLOCK, DrawRA3) вЂ” РІРЅСѓС‚СЂРµРЅРЅРёР№
-// per-frame РґРµРґСѓРїР»РµРєСЃ РіР°СЂР°РЅС‚РёСЂСѓРµС‚ РѕРґРёРЅ СЂРµРЅРґРµСЂ РІ РєР°РґСЂ.
+// Универсальная точка входа: рендерит кастомные тексты + гизмо ОДИН РАЗ
+// за кадр в текущей cabin-local матрице. Безопасно вызывать из любого
+// hook'а DLL (HookKLUB, DrawKPD3, DrawBLOCK, DrawRA3) — внутренний
+// per-frame дедуплекс гарантирует один рендер в кадр.
 procedure RenderCustomTextsAndGizmoForFrame; stdcall;
 
 function GetFreecamBasespeed: Single; stdcall;
@@ -230,54 +220,65 @@ procedure LoadConfig; stdcall;
 implementation
 
 uses
-  EngineCore, CustomImages3D; // EngineCore С‚РѕР»СЊРєРѕ РІ implementation вЂ” РёРЅР°С‡Рµ circular reference
+  EngineCore, CameraUnlock, FreecamWorldAnchor, CustomImages3D, // EngineCore только в implementation — иначе circular reference
+  BoosterConfigText, BoosterDraw2D, BoosterMegaRealism, RA3PA;
 
 const
   FREECAM_CONTROL_COUNT = 2;
   FreecamControlNames: array[0..FREECAM_CONTROL_COUNT-1] of string = (
-    'WASD', 'РЎС‚СЂРµР»РѕС‡РєРё'
+    'WASD', 'Стрелочки'
   );
 
   COLLISION_DISABLE_COUNT = 3;
   CollisionDisableNames: array[0..COLLISION_DISABLE_COUNT-1] of string = (
-    'РћС‚РєР»', 'Shift', 'Ctrl'
+    'Откл', 'Shift', 'Ctrl'
   );
 
   MEGA_REALISM_CITY_COUNT = 21;
   MegaRealismCityNames: array[0..MEGA_REALISM_CITY_COUNT-1] of string = (
-    'РљР°Р»РёРЅРёРЅРіСЂР°Рґ', 'РЎР°РЅРєС‚-РџРµС‚РµСЂР±СѓСЂРі', 'РњРѕСЃРєРІР°', 'Р’РѕСЂРѕРЅРµР¶',
-    'Р’РѕР»РіРѕРіСЂР°Рґ', 'Р РѕСЃС‚РѕРІ-РЅР°-Р”РѕРЅСѓ', 'РќРёР¶РЅРёР№ РќРѕРІРіРѕСЂРѕРґ', 'РљР°Р·Р°РЅСЊ',
-    'РЎР°РјР°СЂР°', 'РЈС„Р°', 'Р§РµР»СЏР±РёРЅСЃРє', 'Р•РєР°С‚РµСЂРёРЅР±СѓСЂРі',
-    'РџРµСЂРјСЊ', 'РћРјСЃРє', 'РќРѕРІРѕСЃРёР±РёСЂСЃРє', 'РљСЂР°СЃРЅРѕСЏСЂСЃРє',
-    'РСЂРєСѓС‚СЃРє', 'Р§РёС‚Р°', 'Р‘Р»Р°РіРѕРІРµС‰РµРЅСЃРє', 'РҐР°Р±Р°СЂРѕРІСЃРє', 'Р’Р»Р°РґРёРІРѕСЃС‚РѕРє'
+    'Калининград', 'Санкт-Петербург', 'Москва', 'Воронеж',
+    'Волгоград', 'Ростов-на-Дону', 'Нижний Новгород', 'Казань',
+    'Самара', 'Уфа', 'Челябинск', 'Екатеринбург',
+    'Пермь', 'Омск', 'Новосибирск', 'Красноярск',
+    'Иркутск', 'Чита', 'Благовещенск', 'Хабаровск', 'Владивосток'
   );
 
 var
   MenuVisible: Boolean = False;
   Settings: TCheatSettings;
   RenderWindow, WorldWindow, LocomotiveWindow, MenuWindow: TWindow;
-  LastFrameTime: Cardinal = 0;
+  // Время прошлого кадра анимаций в секундах (QueryPerformanceCounter).
+  // GetTickCount тикает с шагом ~15.6 мс, из-за чего DeltaTime скакал
+  // 0/15/16 мс и анимации окон заметно дёргались на 120+ Гц.
+  LastFrameTime: Double = 0;
+  // DeltaTime последнего кадра — нужен HoverFor для плавной подсветки.
+  FrameDeltaTime: Single = 0.016;
   
-  // === РџР•Р Р•РњР•РќРќР«Р• Р”Р›РЇ РЇР—Р«РљРђ ===
+  // === ПЕРЕМЕННЫЕ ДЛЯ ЯЗЫКА ===
   CurrentLanguage: TLanguage = langRussian;
   
-  // === РџР•Р Р•РњР•РќРќР«Р• Р”Р›РЇ РђРќРРњРђР¦РР РњР•РќР® ===
+  // === ПЕРЕМЕННЫЕ ДЛЯ АНИМАЦИИ МЕНЮ ===
   MenuAnimationProgress: Single = 0.0;
   MenuTargetProgress: Single = 0.0;
   MenuAnimationSpeed: Single = 12.0;
-  // РўР°Р№РјРµСЂ РѕС‚ РјРѕРјРµРЅС‚Р° РѕС‚РєСЂС‹С‚РёСЏ вЂ” РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РґР»СЏ РєР°СЃРєР°РґРЅРѕРіРѕ РїРѕСЏРІР»РµРЅРёСЏ РѕРєРѕРЅ (SpawnDelay)
+  // Таймер от момента открытия — используется для каскадного появления окон (SpawnDelay)
   MenuOpenTimer: Single = 0.0;
 
-  // === РћРџРўРРњРР—РђР¦РРЇ: РћРіСЂР°РЅРёС‡РµРЅРёРµ С‡Р°СЃС‚РѕС‚С‹ РїСЂРёРјРµРЅРµРЅРёСЏ РЅР°СЃС‚СЂРѕРµРє ===
+  // === ОПТИМИЗАЦИЯ: Ограничение частоты применения настроек ===
   LastApplyTime: Cardinal = 0;
   ApplyInterval: Cardinal = 100;
   PendingApply: Boolean = False;
   
-  // === РћРџРўРРњРР—РђР¦РРЇ: РћРіСЂР°РЅРёС‡РµРЅРёРµ С‡Р°СЃС‚РѕС‚С‹ С‡С‚РµРЅРёСЏ РєРѕРЅС„РёРіР° ===
+  // === ОПТИМИЗАЦИЯ: Ограничение частоты чтения конфига ===
+  // Раз в ConfigReadInterval проверяем только «штамп» файла (время записи +
+  // размер, без открытия). Полный LoadConfig — лишь когда файл реально
+  // изменился (например, Alt+X в DrawFunc3D.SaveConfigLocal). Раньше при
+  // открытом меню файл парсился целиком 5 раз в секунду > микрофризы.
   LastConfigReadTime: Cardinal = 0;
-  ConfigReadInterval: Cardinal = 200;
+  ConfigReadInterval: Cardinal = 250;
+  ConfigFileStamp: Int64 = 0;
   
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РїР°С‚С‡Р° "РќРѕРІС‹Рµ РїРѕР·РёС†РёРё РљР›РЈР‘"
+  // Переменные для патча "Новые позиции КЛУБ"
   ClubPositionsPatched: Boolean = False;
   SpeedXAddr: Cardinal;
   AllowedSpeedAddr: Cardinal;
@@ -289,31 +290,31 @@ var
   AdditionalAddr: Cardinal;
   RadiusAddr: Cardinal;
   
-  // РђРґСЂРµСЃР° РґР»СЏ РѕСЃРІРµС‰РµРЅРёСЏ
+  // Адреса для освещения
   MainLightAddr: Cardinal;        
   AdditionalLightAddr: Cardinal;  
   SunOrbitAddr: Cardinal;         
   SunHeightAddr: Cardinal;        
   
-  // РћСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РѕСЃРІРµС‰РµРЅРёСЏ
+  // Оригинальные значения освещения
   OrigMainLightValue: Single;
   OrigAdditionalLightValue: Single;
   OrigSunOrbitValue: Single;
   OrigSunHeightValue: Single;
   LightingValuesRead: Boolean = False;
   
-  // РђРґСЂРµСЃР° РґР»СЏ РґР°Р»СЊРЅРѕСЃС‚Рё (3 РіСЂСѓРїРїС‹)
+  // Адреса для дальности (3 группы)
   WireAddrs: array[0..1] of Cardinal;        
   DistantModelAddr: Cardinal;                
   TrafficLightAddrs: array[0..2] of Cardinal; 
   
-  // РћСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РґР°Р»СЊРЅРѕСЃС‚Рё
+  // Оригинальные значения дальности
   OrigWireValues: array[0..1] of Single;
   OrigDistantModelValue: Single;
   OrigTrafficLightValues: array[0..2] of Single;
   DistanceValuesRead: Boolean = False;
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РїР°С‚С‡Р° "РќРѕРІС‹Р№ СѓРіРѕР» РѕР±Р·РѕСЂР°"
+  // Переменные для патча "Новый угол обзора"
   ViewAnglePatched: Boolean = False;
   ViewAngleNopAddr1: Cardinal;        
   ViewAngleNopAddr2: Cardinal;        
@@ -323,12 +324,12 @@ var
   OrigViewAngleValue: Single;
   ViewAngleValuesRead: Boolean = False;
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+  // Переменные для чувствительности камеры
   CameraSensitivityAddr: Cardinal;    
   OrigCameraSensitivityValue: Single;
   CameraSensitivityValuesRead: Boolean = False;
 
-  // РћР РР“РРќРђР›Р¬РќР«Р• Р—РќРђР§Р•РќРРЇ
+  // ОРИГИНАЛЬНЫЕ ЗНАЧЕНИЯ
   OrigSpeedXValue: array[0..3] of Byte = ($58, $39, $34, $BC);
   OrigAllowedSpeedValue: array[0..3] of Byte = ($58, $39, $34, $BC);
   OrigShuntingSpeedValue: array[0..3] of Byte = ($96, $43, $8B, $3D);
@@ -339,7 +340,7 @@ var
   OrigAdditionalValue: array[0..3] of Byte = ($7F, $6A, $3C, $3D);
   OrigRadiusValue: array[0..9] of Byte = ($0A, $D7, $A3, $70, $3D, $0A, $D7, $A3, $F7, $BF);
   
-  // РќРћР’Р«Р• Р—РќРђР§Р•РќРРЇ
+  // НОВЫЕ ЗНАЧЕНИЯ
   NewSpeedXValue: array[0..3] of Byte = ($7B, $12, $83, $BB);
   NewAllowedSpeedValue: array[0..3] of Byte = ($7B, $12, $83, $BB);
   NewShuntingSpeedValue: array[0..3] of Byte = ($BD, $CA, $A1, $3D);
@@ -350,7 +351,7 @@ var
   NewAdditionalValue: array[0..3] of Byte = ($E9, $FD, $54, $3D);
   NewRadiusValue: array[0..9] of Byte = ($00, $00, $00, $00, $00, $00, $00, $00, $00, $00);
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РїР°С‚С‡Р° РјРµРЅСЋ
+  // Переменные для патча меню
   MenuCallAddr: Cardinal;
   OrigMenuCallBytes: array[0..4] of Byte;
   MenuCallPatched: Boolean = False;
@@ -363,44 +364,52 @@ const
   BUTTON_SIZE = 24;
   CHECKBOX_SIZE = 18;
   CORNER_RADIUS = 12.0;
-  DRAG_EXPANSION = 25.0; // Р Р°СЃС€РёСЂРµРЅРёРµ РѕРєРЅР° РїСЂРё РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёРё
+  DRAG_EXPANSION = 25.0; // Расширение окна при перетаскивании
 
-  // Apple Dark Mode palette
-  COLOR_BACKGROUND = $1C1C1E;      // systemBackground (dark)
-  COLOR_SURFACE = $2C2C2E;         // secondarySystemBackground
-  COLOR_SURFACE_VARIANT = $3A3A3C; // tertiarySystemBackground
-  COLOR_PRIMARY = $0A84FF;         // systemBlue
-  COLOR_PRIMARY_VARIANT = $0064D2; // systemBlue (darker)
-  COLOR_ACCENT = $34C759;          // systemGreen (toggle ON)
-  COLOR_ON_SURFACE = $F5F5F7;      // label (primary text)
-  COLOR_ON_PRIMARY = $FFFFFF;      // white
-  COLOR_BORDER = $38383A;          // separator
-  COLOR_BORDER_LIGHT = $48484A;    // separator (opaque)
-  COLOR_SUCCESS = $30D158;         // systemGreen
-  COLOR_WARNING = $FF9F0A;         // systemOrange
-  COLOR_SHADOW = $000000;
-  COLOR_TOGGLE_OFF = $636366;      // systemGray (toggle track OFF)
-  COLOR_SECONDARY_LABEL = $8E8E93; // secondaryLabel
+  // Dark palette (macOS-like). ВНИМАНИЕ: DrawFunc2D принимает COLORREF
+  // ($BBGGRR), поэтому hex ниже записан в BGR, а в комментарии — привычный
+  // #RRGGBB. Раньше палитра была записана в RGB и «системный синий» на
+  // экране выходил оранжевым, а «оранжевый» — синим.
+  COLOR_BACKGROUND      = $201C1B;  // #1B1C20 тело окна
+  COLOR_SURFACE         = $2D2725;  // #25272D панели секций
+  COLOR_SURFACE_VARIANT = $3A3330;  // #30333A кнопки / треки
+  COLOR_HEADER_TOP      = $3A332F;  // #2F333A заголовок окна (верх градиента)
+  COLOR_HEADER_BOTTOM   = $2E2926;  // #26292E заголовок окна (низ градиента)
+  COLOR_PRIMARY         = $FF840A;  // #0A84FF systemBlue
+  COLOR_PRIMARY_VARIANT = $DB6A0A;  // #0A6ADB systemBlue (темнее)
+  COLOR_PRIMARY_HOVER   = $FF9C40;  // #409CFF systemBlue (светлее)
+  COLOR_ACCENT          = $58D130;  // #30D158 systemGreen (toggle ON)
+  COLOR_ACCENT_HOVER    = $6FDE4A;  // #4ADE6F
+  COLOR_ON_SURFACE      = $F7F2F2;  // #F2F2F7 основной текст
+  COLOR_ON_PRIMARY      = $FFFFFF;  // белый
+  COLOR_BORDER          = $433C3A;  // #3A3C43 разделители
+  COLOR_BORDER_LIGHT    = $5E5653;  // #53565E контуры
+  COLOR_SUCCESS         = $58D130;  // #30D158
+  COLOR_WARNING         = $0A9FFF;  // #FF9F0A systemOrange
+  COLOR_LINK            = $FFB564;  // #64B5FF ссылки
+  COLOR_SHADOW          = $000000;
+  COLOR_TOGGLE_OFF      = $4A423F;  // #3F424A трек выключенного тумблера
+  COLOR_SECONDARY_LABEL = $938E8E;  // #8E8E93 вторичный текст
 
-// === РњРђРЎРЎРР’Р« РўР•РљРЎРўРћР’ Р”Р›РЇ Р РђР—РќР«РҐ РЇР—Р«РљРћР’ ===
+  PANEL_RADIUS  = 10;  // скругление панелей секций
+  BUTTON_RADIUS = 6;   // скругление кнопок / полей
+
+// === МАССИВЫ ТЕКСТОВ ДЛЯ РАЗНЫХ ЯЗЫКОВ ===
 type
   TLanguageTexts = record
-    // Р—Р°РіРѕР»РѕРІРєРё РѕРєРѕРЅ
+    // Заголовки окон
     RenderTitle: string;
     WorldTitle: string;
     LocomotiveTitle: string;
     MenuTitle: string;
     
-    // РћСЃРЅРѕРІРЅС‹Рµ СЌР»РµРјРµРЅС‚С‹
+    // Основные элементы
     FreeCameraText: string;
     MainCameraText: string;
     MaxDistanceText: string;
     NewSkyText: string;
     MegaRealismText: string;
     SystemTimeText: string;
-    BilServerText: string;
-    BilServerProText: string;
-    BilServerProBuyText: string;
     Block160Text: string;
     CollisionText: string;
     FreeWalkText: string;
@@ -420,129 +429,126 @@ type
     DeveloperMenuText: string;
     RA3HoverText: string;
 
-    // РџРѕРґСЌР»РµРјРµРЅС‚С‹
+    // Подэлементы
     BaseSpeedText: string;
     FastSpeedText: string;
     StepForwardText: string;
     NewZoomText: string;
     SensitivityText: string;
+    UnlockCameraText: string;
     ValueText: string;
     DistanceText: string;
     WiresText: string;
     DistantModelsText: string;
     TrafficLightsText: string;
     
-    // РЇР·С‹РєРё
+    // Языки
     LanguageText: string;
     RussianText: string;
     UkrainianText: string;
     EnglishText: string;
     
-    // РРЅС„РѕСЂРјР°С†РёСЏ
+    // Информация
     InfoText: string;
   end;
 
 const
   LanguageTexts: array[TLanguage] of TLanguageTexts = (
-    // Р СѓСЃСЃРєРёР№
+    // Русский
     (
       RenderTitle: 'RENDER';
       WorldTitle: 'WORLD';
       LocomotiveTitle: 'LOCOMOTIVE';
       MenuTitle: 'MENU';
-      FreeCameraText: 'РЎРІРѕР±РѕРґРЅР°СЏ РљР°РјРµСЂР°';
-      MainCameraText: 'РћСЃРЅРѕРІРЅР°СЏ РљР°РјРµСЂР°';
-      MaxDistanceText: 'РњР°РєСЃ. РґР°Р»СЊРЅРѕСЃС‚СЊ';
-      NewSkyText: 'РќРѕРІР°СЏ Р»РѕРіРёРєР° РЅРµР±Р°';
-      MegaRealismText: 'РњРµРіР° СЂРµР°Р»РёР·Рј';
-      SystemTimeText: 'РЎРёСЃС‚РµРјРЅРѕРµ РІСЂРµРјСЏ';
-      BilServerText: 'Р‘РР›-Р’ РЎРµСЂРІРµСЂ';
-      BilServerProText: 'Р‘РР›-Р’ РЎРµСЂРІРµСЂ Pro';
-      BilServerProBuyText: 'РљСѓРїРёС‚СЊ: t.me/raildrive';
-      Block160Text: '160 Р‘Р›РћРљ';
-      CollisionText: 'РљРѕР»Р»РёР·РёСЏ DMD';
-      FreeWalkText: 'РЎРІРѕР±РѕРґРЅР°СЏ РҐРѕРґСЊР±Р°';
-      CollisionDisableText: 'РћС‚РєР». РєРѕР»Р»РёР·РёРё';
-      FXAAText: 'РЎРіР»Р°Р¶РёРІР°РЅРёРµ FXAA';
-      BloomText: 'РЎРІРµС‡РµРЅРёРµ (Bloom)';
-      BloomFogSuppressText: 'РџРѕРґР°РІР». СЃРІРµС‡. РІ РґС‹РјРєРµ';
-      PostFXText: 'Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹';
-      TonemapText: 'РљРёРЅРѕРєРѕСЂСЂРµРєС‚РѕСЂ (ACES)';
-      SharpenText: 'Р РµР·РєРѕСЃС‚СЊ (CAS)';
-      VignetteText: 'Р’РёРЅСЊРµС‚РєР°';
-      GrainText: 'Р—РµСЂРЅРёСЃС‚РѕСЃС‚СЊ';
-      SSAOText: 'РћР±СЉС‘РјРЅР°СЏ С‚РµРЅСЊ (SSAO)';
-      FogText: 'РђС‚РјРѕСЃС„РµСЂРЅР°СЏ РґС‹РјРєР°';
-      DOFText: 'Р“Р»СѓР±РёРЅР° СЂРµР·РєРѕСЃС‚Рё';
-      ClubFixesText: 'РСЃРїСЂР°РІР»РµРЅРёСЏ Р‘РР›-Р’';
-      DeveloperMenuText: 'РњРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР°';
-      RA3HoverText: 'RA3 РїРѕРґСЃРІРµС‚РєР°';
-      BaseSpeedText: 'Р‘Р°Р·РѕРІР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ';
-      FastSpeedText: 'РЎРєРѕСЂРѕСЃС‚СЊ СЃ Shift';
-      StepForwardText: 'РЁР°Рі РІРїРµСЂС‘Рґ';
-      NewZoomText: 'РќРѕРІС‹Р№ Zoom';
-      SensitivityText: 'Р§СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚СЊ';
-      ValueText: 'Р—РЅР°С‡РµРЅРёРµ';
-      DistanceText: 'Р”Р°Р»СЊРЅРѕСЃС‚СЊ (Рј.)';
-      WiresText: 'РџСЂРѕРІРѕРґР°';
-      DistantModelsText: 'Р”Р°Р»СЊРЅРёРµ РјРѕРґРµР»Рё';
-      TrafficLightsText: 'РЎРІРµС‚РѕС„РѕСЂС‹';
-      LanguageText: 'РЇР·С‹Рє РёРЅС‚РµСЂС„РµР№СЃР°';
-      RussianText: 'Р СѓСЃСЃРєРёР№';
-      UkrainianText: 'РЈРєСЂР°С—РЅСЃСЊРєР°';
+      FreeCameraText: 'Свободная Камера';
+      MainCameraText: 'Основная Камера';
+      MaxDistanceText: 'Макс. дальность';
+      NewSkyText: 'Новая логика неба';
+      MegaRealismText: 'Мега реализм';
+      SystemTimeText: 'Системное время';
+      Block160Text: '160 БЛОК';
+      CollisionText: 'Коллизия DMD';
+      FreeWalkText: 'Свободная Ходьба';
+      CollisionDisableText: 'Откл. коллизии';
+      FXAAText: 'Сглаживание FXAA';
+      BloomText: 'Свечение (Bloom)';
+      BloomFogSuppressText: 'Подавл. свеч. в дымке';
+      PostFXText: 'Графич. эффекты';
+      TonemapText: 'Кинокорректор (ACES)';
+      SharpenText: 'Резкость (CAS)';
+      VignetteText: 'Виньетка';
+      GrainText: 'Зернистость';
+      SSAOText: 'Объёмная тень (SSAO)';
+      FogText: 'Атмосферная дымка';
+      DOFText: 'Глубина резкости';
+      ClubFixesText: 'Исправления БИЛ-В';
+      DeveloperMenuText: 'Gizmo режим';
+      RA3HoverText: 'RA3 подсветка';
+      BaseSpeedText: 'Базовая скорость';
+      FastSpeedText: 'Скорость с Shift';
+      StepForwardText: 'Шаг вперёд';
+      NewZoomText: 'Новый Zoom';
+      SensitivityText: 'Чувствительность';
+      UnlockCameraText: 'Unlock камера';
+      ValueText: 'Значение';
+      DistanceText: 'Дальность (м.)';
+      WiresText: 'Провода';
+      DistantModelsText: 'Дальние модели';
+      TrafficLightsText: 'Светофоры';
+      LanguageText: 'Язык интерфейса';
+      RussianText: 'Русский';
+      UkrainianText: 'Українська';
       EnglishText: 'English';
       InfoText: 'ZDS-Booster v1.3 | vk.com/raildriver';
     ),
-    // РЈРєСЂР°РёРЅСЃРєРёР№
+    // Украинский
     (
       RenderTitle: 'RENDER';
       WorldTitle: 'WORLD';
       LocomotiveTitle: 'LOCOMOTIVE';
       MenuTitle: 'MENU';
-      FreeCameraText: 'Р’С–Р»СЊРЅР° РљР°РјРµСЂР°';
-      MainCameraText: 'РћСЃРЅРѕРІРЅР° РљР°РјРµСЂР°';
-      MaxDistanceText: 'РњР°РєСЃ. РІС–РґСЃС‚Р°РЅСЊ';
-      NewSkyText: 'РќРѕРІР° Р»РѕРіС–РєР° РЅРµР±Р°';
-      MegaRealismText: 'РњРµРіР° СЂРµР°Р»С–Р·Рј';
-      SystemTimeText: 'РЎРёСЃС‚РµРјРЅРёР№ С‡Р°СЃ';
-      BilServerText: 'Р‘Р†Р›-Р’ РЎРµСЂРІРµСЂ';
-      BilServerProText: 'Р‘Р†Р›-Р’ РЎРµСЂРІРµСЂ Pro';
-      BilServerProBuyText: 'РљСѓРїРёС‚Рё: t.me/raildrive';
-      Block160Text: '160 Р‘Р›РћРљ';
-      CollisionText: 'РљРѕР»С–Р·С–СЏ DMD';
-      FreeWalkText: 'Р’С–Р»СЊРЅР° РҐРѕРґСЊР±Р°';
-      CollisionDisableText: 'Р’С–РґРєР». РєРѕР»С–Р·С–С—';
-      FXAAText: 'Р—РіР»Р°РґР¶СѓРІР°РЅРЅСЏ FXAA';
-      BloomText: 'РЎСЏР№РІРѕ (Bloom)';
-      BloomFogSuppressText: 'РџСЂРёРіРЅС–С‡. СЃСЏР№РІР° РІ С–РјР»С–';
-      PostFXText: 'Р“СЂР°С„. РµС„РµРєС‚Рё';
-      TonemapText: 'РљС–РЅРѕРєРѕСЂРµРєС†С–СЏ (ACES)';
-      SharpenText: 'Р С–Р·РєС–СЃС‚СЊ (CAS)';
-      VignetteText: 'Р’С–РЅСЊС”С‚РєР°';
-      GrainText: 'Р—РµСЂРЅРёСЃС‚С–СЃС‚СЊ';
-      SSAOText: 'РћР±''С”РјРЅР° С‚С–РЅСЊ (SSAO)';
-      FogText: 'РђС‚РјРѕСЃС„РµСЂРЅР° С–РјР»Р°';
-      DOFText: 'Р“Р»РёР±РёРЅР° СЂС–Р·РєРѕСЃС‚С–';
-      ClubFixesText: 'Р’РёРїСЂР°РІР»РµРЅРЅСЏ Р‘Р†Р›-Р’';
-      DeveloperMenuText: 'РњРµРЅСЋ СЂРѕР·СЂРѕР±РЅРёРєР°';
-      RA3HoverText: 'RA3 РїС–РґСЃРІС–С‚РєР°';
-      BaseSpeedText: 'Р‘Р°Р·РѕРІР° С€РІРёРґРєС–СЃС‚СЊ';
-      FastSpeedText: 'РЁРІРёРґРєС–СЃС‚СЊ Р· Shift';
-      StepForwardText: 'РљСЂРѕРє РІРїРµСЂРµРґ';
-      NewZoomText: 'РќРѕРІРёР№ Zoom';
-      SensitivityText: 'Р§СѓС‚Р»РёРІС–СЃС‚СЊ';
-      ValueText: 'Р—РЅР°С‡РµРЅРЅСЏ';
-      DistanceText: 'Р’С–РґСЃС‚Р°РЅСЊ (Рј.)';
-      WiresText: 'РџСЂРѕРІРѕРґРё';
-      DistantModelsText: 'Р”Р°Р»РµРєС– РјРѕРґРµР»С–';
-      TrafficLightsText: 'РЎРІС–С‚Р»РѕС„РѕСЂРё';
-      LanguageText: 'РњРѕРІР° С–РЅС‚РµСЂС„РµР№СЃСѓ';
-      RussianText: 'Р СѓСЃСЃРєРёР№';
-      UkrainianText: 'РЈРєСЂР°С—РЅСЃСЊРєР°';
+      FreeCameraText: 'Вільна Камера';
+      MainCameraText: 'Основна Камера';
+      MaxDistanceText: 'Макс. відстань';
+      NewSkyText: 'Нова логіка неба';
+      MegaRealismText: 'Мега реалізм';
+      SystemTimeText: 'Системний час';
+      Block160Text: '160 БЛОК';
+      CollisionText: 'Колізія DMD';
+      FreeWalkText: 'Вільна Ходьба';
+      CollisionDisableText: 'Відкл. колізії';
+      FXAAText: 'Згладжування FXAA';
+      BloomText: 'Сяйво (Bloom)';
+      BloomFogSuppressText: 'Пригніч. сяйва в імлі';
+      PostFXText: 'Граф. ефекти';
+      TonemapText: 'Кінокорекція (ACES)';
+      SharpenText: 'Різкість (CAS)';
+      VignetteText: 'Віньєтка';
+      GrainText: 'Зернистість';
+      SSAOText: 'Об''ємна тінь (SSAO)';
+      FogText: 'Атмосферна імла';
+      DOFText: 'Глибина різкості';
+      ClubFixesText: 'Виправлення БІЛ-В';
+      DeveloperMenuText: 'Gizmo режим';
+      RA3HoverText: 'RA3 підсвітка';
+      BaseSpeedText: 'Базова швидкість';
+      FastSpeedText: 'Швидкість з Shift';
+      StepForwardText: 'Крок вперед';
+      NewZoomText: 'Новий Zoom';
+      SensitivityText: 'Чутливість';
+      UnlockCameraText: 'Unlock камера';
+      ValueText: 'Значення';
+      DistanceText: 'Відстань (м.)';
+      WiresText: 'Проводи';
+      DistantModelsText: 'Далекі моделі';
+      TrafficLightsText: 'Світлофори';
+      LanguageText: 'Мова інтерфейсу';
+      RussianText: 'Русский';
+      UkrainianText: 'Українська';
       EnglishText: 'English';
       InfoText: 'ZDS-Booster v1.3 | t.me/raildrive';
     ),
-    // РђРЅРіР»РёР№СЃРєРёР№
+    // Английский
     (
       RenderTitle: 'RENDER';
       WorldTitle: 'WORLD';
@@ -554,9 +560,6 @@ const
       NewSkyText: 'New Sky Logic';
       MegaRealismText: 'Mega Realism';
       SystemTimeText: 'System Time';
-      BilServerText: 'BIL-V Server';
-      BilServerProText: 'BIL-V Server Pro';
-      BilServerProBuyText: 'Buy: t.me/raildrive';
       Block160Text: '160 BLOCK';
       CollisionText: 'DMD Collision';
       FreeWalkText: 'Free Walk';
@@ -573,27 +576,28 @@ const
       FogText: 'Atmospheric Fog';
       DOFText: 'Depth of Field';
       ClubFixesText: 'BIL-V Fixes';
-      DeveloperMenuText: 'Developer Menu';
+      DeveloperMenuText: 'Gizmo mode';
       RA3HoverText: 'RA3 Highlight';
       BaseSpeedText: 'Base Speed';
       FastSpeedText: 'Shift Speed';
       StepForwardText: 'Step Forward';
       NewZoomText: 'New Zoom';
       SensitivityText: 'Sensitivity';
+      UnlockCameraText: 'Unlock Camera';
       ValueText: 'Value';
       DistanceText: 'Distance (m.)';
       WiresText: 'Wires';
       DistantModelsText: 'Distant Models';
       TrafficLightsText: 'Traffic Lights';
       LanguageText: 'Interface Language';
-      RussianText: 'Р СѓСЃСЃРєРёР№';
-      UkrainianText: 'РЈРєСЂР°С—РЅСЃСЊРєР°';
+      RussianText: 'Русский';
+      UkrainianText: 'Українська';
       EnglishText: 'English';
       InfoText: 'ZDS-Booster v1.3 | t.me/raildrive';
     )
   );
 
-// === Р¤РЈРќРљР¦РРЇ РџРћР›РЈР§Р•РќРРЇ РўР•РљРЎРўРђ ===
+// === ФУНКЦИЯ ПОЛУЧЕНИЯ ТЕКСТА ===
 function GetText(TextType: string): string;
 begin
   if TextType = 'RenderTitle' then Result := LanguageTexts[CurrentLanguage].RenderTitle
@@ -606,9 +610,6 @@ begin
   else if TextType = 'NewSkyText' then Result := LanguageTexts[CurrentLanguage].NewSkyText
   else if TextType = 'MegaRealismText' then Result := LanguageTexts[CurrentLanguage].MegaRealismText
   else if TextType = 'SystemTimeText' then Result := LanguageTexts[CurrentLanguage].SystemTimeText
-  else if TextType = 'BilServerText' then Result := LanguageTexts[CurrentLanguage].BilServerText
-  else if TextType = 'BilServerProText' then Result := LanguageTexts[CurrentLanguage].BilServerProText
-  else if TextType = 'BilServerProBuyText' then Result := LanguageTexts[CurrentLanguage].BilServerProBuyText
   else if TextType = 'Block160Text' then Result := LanguageTexts[CurrentLanguage].Block160Text
   else if TextType = 'CollisionText' then Result := LanguageTexts[CurrentLanguage].CollisionText
   else if TextType = 'FreeWalkText' then Result := LanguageTexts[CurrentLanguage].FreeWalkText
@@ -645,7 +646,7 @@ begin
   else Result := TextType;
 end;
 
-// === Р’РЎРџРћРњРћР“РђРўР•Р›Р¬РќР«Р• Р¤РЈРќРљР¦РР ===
+// === ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ===
 function Min(A, B: Integer): Integer;
 begin
   if A < B then Result := A else Result := B;
@@ -671,28 +672,38 @@ begin
   Result := A + (B - A) * T;
 end;
 
+// Экспоненциальное приближение Current к Target, не зависящее от FPS.
+function Approach(Current, Target, Speed, DeltaTime: Single): Single;
+var
+  K: Single;
+begin
+  K := 1.0 - Exp(-Speed * DeltaTime);
+  Result := Current + (Target - Current) * K;
+  if Abs(Target - Result) < 0.002 then Result := Target;
+end;
+
 function LerpColor(ColorA, ColorB: Integer; T: Single): Integer;
 var
   RA, GA, BA: Byte;
   RB, GB, BB: Byte;
   RT, GT, BT: Byte;
 begin
-  // РР·РІР»РµРєР°РµРј РєРѕРјРїРѕРЅРµРЅС‚С‹ С†РІРµС‚Р° A
+  // Извлекаем компоненты цвета A
   RA := ColorA and $FF;
   GA := (ColorA shr 8) and $FF;
   BA := (ColorA shr 16) and $FF;
   
-  // РР·РІР»РµРєР°РµРј РєРѕРјРїРѕРЅРµРЅС‚С‹ С†РІРµС‚Р° B
+  // Извлекаем компоненты цвета B
   RB := ColorB and $FF;
   GB := (ColorB shr 8) and $FF;
   BB := (ColorB shr 16) and $FF;
   
-  // РРЅС‚РµСЂРїРѕР»РёСЂСѓРµРј РєР°Р¶РґС‹Р№ РєРѕРјРїРѕРЅРµРЅС‚
+  // Интерполируем каждый компонент
   RT := Round(RA + (RB - RA) * T);
   GT := Round(GA + (GB - GA) * T);
   BT := Round(BA + (BB - BA) * T);
   
-  // РЎРѕР±РёСЂР°РµРј СЂРµР·СѓР»СЊС‚РёСЂСѓСЋС‰РёР№ С†РІРµС‚
+  // Собираем результирующий цвет
   Result := RT or (GT shl 8) or (BT shl 16);
 end;
 
@@ -748,7 +759,7 @@ begin
   Result := Settings.TurnspeedSlider.Value;
 end;
 
-// РЎРѕРІСЂРµРјРµРЅРЅР°СЏ РѕС‚СЂРёСЃРѕРІРєР° С‚РµРєСЃС‚Р° СЃ С‚РµРЅСЊСЋ
+// Современная отрисовка текста с тенью
 procedure DrawModernText(X, Y: Integer; Text: string; Color: Integer; Alpha: Integer = 255; Size: Single = 0.8);
 begin
   // Subtle text shadow (Apple-style: barely visible, just for readability)
@@ -757,31 +768,49 @@ begin
   DrawText2D(0, X, Y, Text, Color, Alpha, Size);
 end;
 
-// РџСЂРѕСЃС‚Р°СЏ РЅРѕ СЌС„С„РµРєС‚РёРІРЅР°СЏ РѕС‚СЂРёСЃРѕРІРєР° РїСЂСЏРјРѕСѓРіРѕР»СЊРЅРёРєР° СЃ РіСЂР°РЅРёС†Р°РјРё
+// Кнопка / поле: скруглённый прямоугольник с тонким контуром.
 procedure DrawStyledRect(X, Y, Width, Height: Integer; Color: Integer; Alpha: Integer; Filled: Boolean; BorderColor: Integer = 0);
+var
+  R: Integer;
 begin
+  R := BUTTON_RADIUS;
+  if R > Height div 3 then R := Height div 3;
   if Filled then
-    DrawRectangle2D(X, Y, Width, Height, Color, Alpha, True);
-  
-  // Р Р°РјРєР°
-  DrawRectangle2D(X, Y, Width, Height, BorderColor, Alpha div 2, False);
+    DrawRoundRect2D(X, Y, Width, Height, R, Color, Alpha);
+  DrawRoundRectOutline2D(X, Y, Width, Height, R, BorderColor, Alpha div 2);
 end;
 
-// Apple-style soft multi-layer shadow (diffused, larger spread)
+// Мягкая тень окна: одна заливка + градиентное кольцо (2 draw call'а
+// вместо пяти полупрозрачных прямоугольников).
 procedure DrawShadow(X, Y, Width, Height: Integer; Alpha: Integer; Intensity: Single = 1.0);
-var
-  i: Integer;
-  LayerAlpha: Integer;
-  Spread: Integer;
 begin
-  // Multiple layers with increasing spread and decreasing opacity
-  for i := 1 to 5 do
-  begin
-    Spread := Round(i * 3 * Intensity);
-    LayerAlpha := Round(Alpha * Intensity / (4 + i * 3));
-    if LayerAlpha > 0 then
-      DrawRectangle2D(X - Spread div 3, Y + Spread, Width + Spread, Height + Spread div 2, COLOR_SHADOW, LayerAlpha, True);
-  end;
+  DrawSoftShadow2D(X, Y, Width, Height, Round(CORNER_RADIUS),
+    Round(6 + 12 * Intensity), Round(3 + 5 * Intensity),
+    COLOR_SHADOW, Round(Alpha * 0.55));
+end;
+
+// Панель раскрытой секции (фон под слайдерами / чекбоксами).
+procedure DrawSectionPanel(X, Y, Width, Height: Integer; Alpha: Integer);
+var
+  R: Integer;
+begin
+  if Height <= 0 then Exit;
+  R := PANEL_RADIUS;
+  if R > Height div 2 then R := Height div 2;
+  DrawRoundRect2D(X, Y, Width, Height, R, COLOR_SURFACE, Alpha);
+  DrawRoundRectOutline2D(X, Y, Width, Height, R, COLOR_BORDER, Alpha div 2);
+end;
+
+// Панель Dev Editor'а: заливка + контур со скруглением.
+procedure DrawPanel(X, Y, Width, Height: Integer; FillColor, FillAlpha,
+  BorderColor, BorderAlpha: Integer);
+var
+  R: Integer;
+begin
+  R := BUTTON_RADIUS;
+  if R > Height div 3 then R := Height div 3;
+  DrawRoundRect2D(X, Y, Width, Height, R, FillColor, FillAlpha);
+  DrawRoundRectOutline2D(X, Y, Width, Height, R, BorderColor, BorderAlpha);
 end;
 
 function InRect(X, Y, RX, RY, RW, RH: Integer): Boolean;
@@ -793,8 +822,8 @@ function FormatValue(Value: Single): string;
 var
   OldSep: Char;
 begin
-  // РџСЂРёРЅСѓРґРёС‚РµР»СЊРЅРѕ РїРёС€РµРј С‚РѕС‡РєСѓ РєР°Рє СЂР°Р·РґРµР»РёС‚РµР»СЊ вЂ” РёРЅР°С‡Рµ РЅР° СЂСѓСЃСЃРєРѕР№ Р»РѕРєР°Р»Рё
-  // РїРѕР»СѓС‡РёРј "0,5" Рё РїСЂРё СЃР»РµРґСѓСЋС‰РµР№ Р·Р°РіСЂСѓР·РєРµ РїРѕРїР»С‹РІС‘С‚ РїР°СЂСЃРёРЅРі.
+  // Принудительно пишем точку как разделитель — иначе на русской локали
+  // получим "0,5" и при следующей загрузке поплывёт парсинг.
   OldSep := DecimalSeparator;
   try
     DecimalSeparator := '.';
@@ -804,8 +833,8 @@ begin
       Result := IntToStr(Round(Value))
     else
     begin
-      // 6 Р·РЅР°РєРѕРІ РїРѕСЃР»Рµ С‚РѕС‡РєРё вЂ” С…РІР°С‚Р°РµС‚ РґР»СЏ С€Р°РіРѕРІ 0.001 Рё РјРµР»СЊС‡Рµ.
-      // РЈР±РёСЂР°РµРј С…РІРѕСЃС‚РѕРІС‹Рµ РЅСѓР»Рё С‡С‚РѕР±С‹ РєРѕРЅС„РёРі РЅРµ СЂР°Р·РґСѓРІР°Р»СЃСЏ.
+      // 6 знаков после точки — хватает для шагов 0.001 и мельче.
+      // Убираем хвостовые нули чтобы конфиг не раздувался.
       Result := Format('%.6f', [Value]);
       while (Length(Result) > 1) and (Result[Length(Result)] = '0') and
             (Result[Length(Result) - 1] <> '.') do
@@ -816,7 +845,7 @@ begin
   end;
 end;
 
-// РџР°СЂСЃРёРЅРі РґСЂРѕР±РЅРѕРіРѕ Р·РЅР°С‡РµРЅРёСЏ РёР· РєРѕРЅС„РёРіР° вЂ” РїСЂРёРЅРёРјР°РµРј Рё С‚РѕС‡РєСѓ, Рё Р·Р°РїСЏС‚СѓСЋ.
+// Парсинг дробного значения из конфига — принимаем и точку, и запятую.
 function ParseFloat(const S: string; DefaultValue: Single): Single;
 var
   OldSep: Char;
@@ -833,32 +862,32 @@ begin
 end;
 
 // ===========================================================================
-//  CUSTOM 3D TEXTS (РњРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР° в†’ Custom Texts)
+//  CUSTOM 3D TEXTS (Меню разработчика > Custom Texts)
 // ===========================================================================
 
 const
-  KLUB_SOURCE_COUNT = 18;
+  KLUB_SOURCE_COUNT = Ord(High(TKlubSource))+1;
   CUSTOM_TEXT_DEFAULT_SCALE = 0.007;
 
 var
   CustomTexts: array of TCustomText3D;
   CustomTextGroups: array of TCustomTextGroup;
   CustomTextSelectedIdx: Integer = -1;
-  CustomGroupSelectedIdx: Integer = -1;  // РІС‹Р±СЂР°РЅРЅР°СЏ РіСЂСѓРїРїР° РІ DevEditor (-1 = РЅРµС‚)
+  CustomGroupSelectedIdx: Integer = -1;  // выбранная группа в DevEditor (-1 = нет)
 
-  // РЎР»Р°Р№РґРµСЂС‹ СЂРµРґР°РєС‚РѕСЂР° вЂ” РѕР±С‰РёРµ, РїРµСЂРµРёСЃРїРѕР»СЊР·СѓСЋС‚СЃСЏ РґР»СЏ С‚РµРєСѓС‰РµРіРѕ РІС‹Р±СЂР°РЅРЅРѕРіРѕ С‚РµРєСЃС‚Р°.
+  // Слайдеры редактора — общие, переиспользуются для текущего выбранного текста.
   CustomXSlider, CustomYSlider, CustomZSlider: TSlider;
   CustomRXSlider, CustomRYSlider, CustomRZSlider: TSlider;
   CustomScaleSlider: TSlider;
 
 type
-  // РљР°РєРѕР№ РѕР±СЉРµРєС‚ СЃРµР№С‡Р°СЃ СЂРµРґР°РєС‚РёСЂСѓРµС‚СЃСЏ РіРёР·РјРѕ/UI:
-  //   gtkNone  вЂ” РЅРёС‡РµРіРѕ РЅРµ РІС‹РґРµР»РµРЅРѕ
-  //   gtkText  вЂ” РІС‹РґРµР»РµРЅ CustomTexts[CustomTextSelectedIdx]
-  //   gtkImage вЂ” РІС‹РґРµР»РµРЅ CustomImages[CustomImageSelectedIdx]
-  //   gtkGroup вЂ” РІС‹РґРµР»РµРЅР° CustomTextGroups[CustomGroupSelectedIdx]
-  // Р“РёР·РјРѕ Рё UI СЂР°Р±РѕС‚Р°СЋС‚ С‡РµСЂРµР· СЌС‚РѕС‚ target вЂ” РІ РєРѕРґРµ РЅРµ РґРѕР»Р¶РЅРѕ РѕСЃС‚Р°С‚СЊСЃСЏ
-  // РїСЂСЏРјС‹С… РѕР±СЂР°С‰РµРЅРёР№ CustomTexts[CustomTextSelectedIdx], РєСЂРѕРјРµ save/load.
+  // Какой объект сейчас редактируется гизмо/UI:
+  //   gtkNone  — ничего не выделено
+  //   gtkText  — выделен CustomTexts[CustomTextSelectedIdx]
+  //   gtkImage — выделен CustomImages[CustomImageSelectedIdx]
+  //   gtkGroup — выделена CustomTextGroups[CustomGroupSelectedIdx]
+  // Гизмо и UI работают через этот target — в коде не должно остаться
+  // прямых обращений CustomTexts[CustomTextSelectedIdx], кроме save/load.
   TGizmoTargetKind = (gtkNone, gtkText, gtkImage, gtkGroup);
 
 var
@@ -872,84 +901,89 @@ const
   GIZMO_AXIS_X         = 0;
   GIZMO_AXIS_Y         = 1;
   GIZMO_AXIS_Z         = 2;
-  GIZMO_AXIS_VIEW      = 3;      // С†РµРЅС‚СЂР°Р»СЊРЅС‹Р№ В«СЃРІРѕР±РѕРґРЅС‹Р№В» С…СЌРЅРґР» (drag РІ РїР»РѕСЃРєРѕСЃС‚Рё СЌРєСЂР°РЅР°)
-  GIZMO_PICK_RADIUS    = 22;     // px вЂ” РїРѕСЂРѕРі РїРѕРїР°РґР°РЅРёСЏ РјС‹С€СЊСЋ РІ С…СЌРЅРґР» РѕСЃРё
-  GIZMO_PICK_CENTER_R  = 14;     // px вЂ” РїРѕСЂРѕРі РїРѕРїР°РґР°РЅРёСЏ РІ С†РµРЅС‚СЂР°Р»СЊРЅС‹Р№ С…СЌРЅРґР»
-  GIZMO_ARROW_LEN      = 0.06;   // РґР»РёРЅР° СЃС‚СЂРµР»РєРё РІ Р»РѕРєР°Р»СЊРЅС‹С… РєРѕРѕСЂРґРёРЅР°С‚Р°С… РєР°Р±РёРЅС‹
-  GIZMO_ROTATE_RADIUS  = 0.05;   // СЂР°РґРёСѓСЃ РєСЂСѓРіРѕРІ
-  GIZMO_BOX_TRANSLATE  = 0.006;  // СЂР°Р·РјРµСЂ РєСѓР±РёРєР° РЅР° РєРѕРЅС†Рµ РґР»СЏ translate
-  GIZMO_BOX_SCALE      = 0.011;  // Р±РѕР»СЊС€Рµ РґР»СЏ scale, С‡С‚РѕР± РѕС‚Р»РёС‡Р°С‚СЊ РІРёР·СѓР°Р»СЊРЅРѕ
-  GIZMO_BOX_CENTER     = 0.013;  // СЂР°Р·РјРµСЂ С†РµРЅС‚СЂР°Р»СЊРЅРѕРіРѕ РєСѓР±РёРєР° (free-move) вЂ” РЅРµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ
-  GIZMO_RING_SAMPLES   = 32;     // С‚РѕС‡РµРє РЅР° РєРѕР»СЊС†Рµ (РґР»СЏ РїРёРєР° СЂРѕС‚Р°С†РёРё)
-  // РЎРЅР°Рї-С€Р°РіРё (Р·Р°Р¶РјРё Shift РІРѕ РІСЂРµРјСЏ drag)
-  GIZMO_SNAP_TRANSLATE = 0.005;  // 5 РјРј РїРѕ Р»РѕРєР°Р»СЊРЅРѕР№ СЃРёСЃС‚РµРјРµ РєР°Р±РёРЅС‹
-  GIZMO_SNAP_ROTATE    = 5.0;    // 5В° РЅР° С‰РµР»С‡РѕРє
-  GIZMO_SNAP_SCALE     = 0.05;   // С€Р°Рі 0.05Г— РїРѕ РјР°СЃС€С‚Р°Р±Сѓ
-  // РњРЅРѕР¶РёС‚РµР»СЊ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РїСЂРё Р·Р°Р¶Р°С‚РѕРј Ctrl (precision-СЂРµР¶РёРј)
+  GIZMO_AXIS_VIEW      = 3;      // центральный «свободный» хэндл (drag в плоскости экрана)
+  GIZMO_PICK_RADIUS    = 22;     // px — порог попадания мышью в хэндл оси
+  GIZMO_PICK_CENTER_R  = 14;     // px — порог попадания в центральный хэндл
+  GIZMO_ARROW_LEN      = 0.06;   // длина стрелки в локальных координатах кабины
+  GIZMO_ROTATE_RADIUS  = 0.05;   // радиус кругов
+  GIZMO_BOX_TRANSLATE  = 0.006;  // размер кубика на конце для translate
+  GIZMO_BOX_SCALE      = 0.011;  // больше для scale, чтоб отличать визуально
+  GIZMO_BOX_CENTER     = 0.013;  // размер центрального кубика (free-move) — не используется
+  GIZMO_RING_SAMPLES   = 32;     // точек на кольце (для пика ротации)
+  // Снап-шаги (зажми Shift во время drag)
+  GIZMO_SNAP_TRANSLATE = 0.005;  // 5 мм по локальной системе кабины
+  GIZMO_SNAP_ROTATE    = 5.0;    // 5° на щелчок
+  GIZMO_SNAP_SCALE     = 0.05;   // шаг 0.05? по масштабу
+  // Множитель чувствительности при зажатом Ctrl (precision-режим)
   GIZMO_PRECISION_FACTOR = 0.2;
 
 var
   GizmoMode: TGizmoMode = gmTranslate;
-  GizmoActiveAxis: Integer = GIZMO_AXIS_NONE;   // 0/1/2/3 РІРѕ РІСЂРµРјСЏ drag, РёРЅР°С‡Рµ -1
-  HoveredGizmoAxis: Integer = GIZMO_AXIS_NONE;  // 0/1/2/3 РµСЃР»Рё РјС‹С€СЊ РЅР°Рґ С…СЌРЅРґР»РѕРј
+  GizmoActiveAxis: Integer = GIZMO_AXIS_NONE;   // 0/1/2/3 во время drag, иначе -1
+  HoveredGizmoAxis: Integer = GIZMO_AXIS_NONE;  // 0/1/2/3 если мышь над хэндлом
   GizmoDragging: Boolean = False;
-  GizmoLastLMB: Boolean = False;                // РґР»СЏ rising-edge РґРµС‚РµРєС‚Р° РєР»РёРєР°
-  GizmoLastEsc: Boolean = False;                // РґР»СЏ rising-edge РґРµС‚РµРєС‚Р° Esc
-  GizmoPatchActive: Boolean = False;            // РјС‹ Р»Рё РґРµСЂР¶РёРј ApplyMenuPatch
+  GizmoLastLMB: Boolean = False;                // для rising-edge детекта клика
+  GizmoLastEsc: Boolean = False;                // для rising-edge детекта Esc
+  GizmoPatchActive: Boolean = False;            // мы ли держим ApplyMenuPatch
   GizmoDragMouseStartX, GizmoDragMouseStartY: Integer;
-  // РќР° РЅР°С‡Р°Р»Рѕ РґСЂР°РіР°: РґР»СЏ translate вЂ” СЃС‚Р°СЂС‚РѕРІС‹Рµ X/Y/Z, РґР»СЏ rotate вЂ” СЃС‚Р°СЂС‚РѕРІС‹Рµ RX/RY/RZ.
+  // На начало драга: для translate — стартовые X/Y/Z, для rotate — стартовые RX/RY/RZ.
   GizmoDragValueStart: array[0..2] of Single;
   GizmoDragScaleStart: Single;
-  // РџРѕР»РЅС‹Р№ СЃРЅРёРјРѕРє С‚СЂР°РЅСЃС„РѕСЂРјР° РЅР° РЅР°С‡Р°Р»Рѕ drag вЂ” РґР»СЏ РѕС‚РјРµРЅС‹ РїРѕ Esc.
+  // Полный снимок трансформа на начало drag — для отмены по Esc.
   GizmoCancelX, GizmoCancelY, GizmoCancelZ: Single;
   GizmoCancelRX, GizmoCancelRY, GizmoCancelRZ: Single;
   GizmoCancelScale: Single;
-  // Р”Р»СЏ rotate: angular tracking РІ СЃС‚РёР»Рµ Р‘Р»РµРЅРґРµСЂР° вЂ” РјС‹С€СЊ РєСЂСѓС‚РёС‚СЃСЏ РІРѕРєСЂСѓРі С†РµРЅС‚СЂР° РіРёР·РјРѕ.
-  GizmoRotPrevAngle: Single;   // РїРѕСЃР»РµРґРЅРёР№ РїСЂРѕСЃСЌРјРїР»РёСЂРѕРІР°РЅРЅС‹Р№ СѓРіРѕР» atan2 РѕС‚ С†РµРЅС‚СЂР° (СЂР°Рґ)
-  GizmoRotAccum: Single;       // СЃСѓРјРјР° РїСЂРёСЂР°С‰РµРЅРёР№ СЃ unwrap'РѕРј (СЂР°Рґ) РѕС‚ РЅР°С‡Р°Р»Р° РґСЂР°РіР°
-  GizmoRotStartAngle: Single;  // СѓРіРѕР» РєСѓСЂСЃРѕСЂР° РІ РјРѕРјРµРЅС‚ РЅР°С‡Р°Р»Р° РґСЂР°РіР° вЂ” РґР»СЏ СЂРёСЃРѕРІРєРё Р°СЂРєРё
-  // РљСЌС€ СЌРєСЂР°РЅРЅС‹С… РїРѕР·РёС†РёР№ вЂ” Р·Р°РїРѕР»РЅСЏРµС‚СЃСЏ РІ DrawGizmoRA3, С‡РёС‚Р°РµС‚СЃСЏ РІ PickGizmoAxis.
+  // Для rotate: angular tracking в стиле Блендера — мышь крутится вокруг центра гизмо.
+  GizmoRotPrevAngle: Single;   // последний просэмплированный угол atan2 от центра (рад)
+  GizmoRotAccum: Single;       // сумма приращений с unwrap'ом (рад) от начала драга
+  GizmoRotStartAngle: Single;  // угол курсора в момент начала драга — для рисовки арки
+  // Кэш экранных позиций — заполняется в DrawGizmoRA3, читается в PickGizmoAxis.
+  DragModel, DragProjection:TGLMatrixd4;
+  DragViewport:TGLVectori4;
+  DragDepth:GLdouble;
+  DragBasisReady:Boolean;
+  PendingText:Integer=-1;
   GizmoOriginScreen: TPoint;
-  GizmoTipScreen: array[0..2] of TPoint;        // РєРѕРЅС†С‹ РѕСЃРµР№ translate/scale
-  GizmoRingScreen: array[0..2, 0..GIZMO_RING_SAMPLES - 1] of TPoint; // 3 РєРѕР»СЊС†Р° Г— 32 С‚РѕС‡РєРё
+  GizmoTipScreen: array[0..2] of TPoint;        // концы осей translate/scale
+  GizmoRingScreen: array[0..2, 0..GIZMO_RING_SAMPLES - 1] of TPoint; // 3 кольца ? 32 точки
   GizmoCacheValid: Boolean = False;
 
 // ===========================================================================
-//  DEV EDITOR (РїРѕР»РЅРѕСЌРєСЂР°РЅРЅС‹Р№ СЂРµРґР°РєС‚РѕСЂ РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ)
+//  DEV EDITOR (полноэкранный редактор кастомных текстов)
 // ===========================================================================
-// Р’РєР»СЋС‡Р°РµС‚СЃСЏ С‚СѓРјР±Р»РµСЂРѕРј РІ РјРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР°. РљРѕРіРґР° Р°РєС‚РёРІРµРЅ, 4 СЃС‚Р°РЅРґР°СЂС‚РЅС‹С… РѕРєРЅР°
-// РїСЂСЏС‡СѓС‚СЃСЏ Рё РІРјРµСЃС‚Рѕ РЅРёС… СЂРёСЃСѓРµС‚СЃСЏ С„СѓР»Р»СЃРєСЂРёРЅ-СЂРµРґР°РєС‚РѕСЂ: СЃРїРёСЃРѕРє РєР°СЂС‚РѕС‡РµРє, РІ РєР°Р¶РґРѕР№ вЂ”
-// Source-combobox, X/Y/Z/RX/RY/RZ/Scale СЃ +/в€’ РєРЅРѕРїРєР°РјРё, color-swatch, Visible,
-// Delete. РџРѕРґРґРµСЂР¶РєР° hover/scroll/РІС‹РґРµР»РµРЅРёСЏ. РџСЂРё РІС‹РґРµР»РµРЅРёРё РєР°СЂС‚РѕС‡РєРё РіРёР·РјРѕ
-// СЂР°Р±РѕС‚Р°РµС‚ РЅР° РµС‘ С‚РµРєСЃС‚Рµ вЂ” СЂРѕРІРЅРѕ РєР°Рє СЂР°РЅСЊС€Рµ.
+// Включается тумблером в меню разработчика. Когда активен, 4 стандартных окна
+// прячутся и вместо них рисуется фуллскрин-редактор: список карточек, в каждой —
+// Source-combobox, X/Y/Z/RX/RY/RZ/Scale с +/? кнопками, color-swatch, Visible,
+// Delete. Поддержка hover/scroll/выделения. При выделении карточки гизмо
+// работает на её тексте — ровно как раньше.
 
 const
-  DE_PAD_X            = 20;     // РѕС‚СЃС‚СѓРї СЃР»РµРІР°/СЃРїСЂР°РІР° РѕС‚ РєСЂР°СЏ СЌРєСЂР°РЅР°
+  DE_PAD_X            = 20;     // отступ слева/справа от края экрана
   DE_PAD_Y            = 12;
-  DE_HEADER_H         = 56;     // РІРµСЂС…РЅСЏСЏ РїР»Р°С€РєР° СЃ Р·Р°РіРѕР»РѕРІРєРѕРј Рё РєРЅРѕРїРєРѕР№ Back
-  DE_TOOLBAR_H        = 44;     // С‚СѓР»Р±Р°СЂ СЃ Add Text + counter
-  DE_CARD_H           = 76;     // РІС‹СЃРѕС‚Р° РѕРґРЅРѕР№ РєР°СЂС‚РѕС‡РєРё (СЃ РјРµСЃС‚РѕРј РїРѕРґ column-labels)
+  DE_HEADER_H         = 56;     // верхняя плашка с заголовком и кнопкой Back
+  DE_TOOLBAR_H        = 44;     // тулбар с Add Text + counter
+  DE_CARD_H           = 76;     // высота одной карточки (с местом под column-labels)
   DE_CARD_GAP         = 6;
   DE_SCROLLBAR_W      = 12;
-  DE_BTN_SMALL        = 22;     // -/+ РєРЅРѕРїРєРё (РєРІР°РґСЂР°С‚РЅС‹Рµ)
-  DE_VAL_W            = 78;     // С€РёСЂРёРЅР° С‡РёСЃР»РѕРІРѕРіРѕ РїРѕР»СЏ РІРЅСѓС‚СЂРё СЏС‡РµР№РєРё
-  DE_CELL_GAP         = 6;      // РїСЂРѕРјРµР¶СѓС‚РѕРє РјРµР¶РґСѓ СЃРѕСЃРµРґРЅРёРјРё СЏС‡РµР№РєР°РјРё
-  // Р’РЅСѓС‚СЂРµРЅРЅСЏСЏ С€РёСЂРёРЅР° СЏС‡РµР№РєРё = btn + 2 + val + 2 + btn = 22+2+78+2+22 = 126
-  // РЎ РїСЂРѕРјРµР¶СѓС‚РєРѕРј DE_CELL_GAP вЂ” РѕР±С‰РёР№ С€Р°Рі = 132 px
-  DE_CELL_W           = 132;    // РїРѕР»РЅС‹Р№ С€Р°Рі СЏС‡РµР№РєРё (РІРєР»СЋС‡Р°СЏ gap)
-  DE_SOURCE_W         = 150;    // С€РёСЂРёРЅР° Source-combobox
-  DE_IDX_W            = 38;     // С€РёСЂРёРЅР° РєРѕР»РѕРЅРєРё #N
-  DE_SWATCH_W         = 44;
+  DE_BTN_SMALL        = 22;     // -/+ кнопки (квадратные)
+
+  DE_CELL_GAP         = 6;      // промежуток между соседними ячейками
+  // Внутренняя ширина ячейки = btn + 2 + val + 2 + btn = 22+2+78+2+22 = 126
+  // С промежутком DE_CELL_GAP — общий шаг = 132 px
+
+  DE_SOURCE_W = 168;
+  DE_IDX_W            = 38;     // ширина колонки #N
+  DE_SWATCH_W = 60;
   DE_VISIBLE_W        = 38;
   DE_DELETE_W         = 38;
-  DE_COMBO_DROP_H     = 22;     // РІС‹СЃРѕС‚Р° СЃС‚СЂРѕРєРё РІ РІС‹РїР°РґР°С€РєРµ combobox
-  DE_PICKER_SIZE      = 28;     // СЃС‚РѕСЂРѕРЅР° С†РІРµС‚РЅРѕРіРѕ РєРІР°РґСЂР°С‚РёРєР° РІ РїР°Р»РёС‚СЂРµ
-  DE_PICKER_COLS      = 6;      // 6Г—3 = 18 С†РІРµС‚РѕРІ
+  DE_COMBO_DROP_H     = 22;     // высота строки в выпадашке combobox
+  DE_PICKER_SIZE      = 28;     // сторона цветного квадратика в палитре
+  DE_PICKER_COLS      = 6;      // 6?3 = 18 цветов
   DE_PICKER_ROWS      = 3;
-  DE_AUTO_REPEAT_DELAY = 350;   // РјСЃ РґРѕ РЅР°С‡Р°Р»Р° auto-repeat РґР»СЏ +/-
-  DE_AUTO_REPEAT_RATE  = 50;    // РјСЃ РјРµР¶РґСѓ С‚РёРєР°РјРё
+  DE_AUTO_REPEAT_DELAY = 350;   // мс до начала auto-repeat для +/-
+  DE_AUTO_REPEAT_RATE  = 50;    // мс между тиками
 
-  // РљРѕРґС‹ hot-spot'РѕРІ (button id РІРЅСѓС‚СЂРё РєР°СЂС‚РѕС‡РєРё), РѕРґРЅРѕ РёР· РЅРёР¶Рµ:
+  // Коды hot-spot'ов (button id внутри карточки), одно из ниже:
   DE_HOT_NONE     = 0;
   DE_HOT_SOURCE   = 1;
   DE_HOT_X_MINUS  = 10; DE_HOT_X_PLUS  = 11;
@@ -962,131 +996,135 @@ const
   DE_HOT_COLOR    = 40;
   DE_HOT_VISIBLE  = 41;
   DE_HOT_DELETE   = 42;
-  // Value-РїРѕР»СЏ РІРЅСѓС‚СЂРё СЏС‡РµР№РєРё (РјРµР¶РґСѓ [-] Рё [+]). РљР»РёРє Р°РєС‚РёРІРёСЂСѓРµС‚ text-input.
+  // Value-поля внутри ячейки (между [-] и [+]). Клик активирует text-input.
   DE_HOT_X_VAL    = 50; DE_HOT_Y_VAL  = 51; DE_HOT_Z_VAL  = 52;
   DE_HOT_RX_VAL   = 53; DE_HOT_RY_VAL = 54; DE_HOT_RZ_VAL = 55;
   DE_HOT_S_VAL    = 56;
-  // РџРѕР»Рµ "РРјСЏ СЌР»РµРјРµРЅС‚Р°" РЅР°Рґ index'РѕРј вЂ” РєР»РёРє Р°РєС‚РёРІРёСЂСѓРµС‚ text-input РґР»СЏ Name.
+  // Поле "Имя элемента" над index'ом — клик активирует text-input для Name.
   DE_HOT_NAME     = 60;
   DE_HOT_BACK     = 100;
   DE_HOT_ADD      = 101;
   DE_HOT_MODE_T   = 110;  // Move / Translate
   DE_HOT_MODE_R   = 111;  // Rotate
   DE_HOT_MODE_S   = 112;  // Scale
-  // Edit mode РїРµСЂРµРєР»СЋС‡Р°С‚РµР»СЊ вЂ” TEXTS vs IMAGES (СЃРј. DEEditMode).
+  // Edit mode переключатель — TEXTS vs IMAGES (см. DEEditMode).
   DE_HOT_TAB_TEXTS  = 130;
   DE_HOT_TAB_IMAGES = 131;
-  // Browse-РєРЅРѕРїРєР° РІРЅСѓС‚СЂРё image-РєР°СЂС‚РѕС‡РєРё вЂ” РѕС‚РєСЂС‹РІР°РµС‚ GetOpenFileName
-  // Рё Р·Р°РјРµРЅСЏРµС‚ С‚РµРєСЃС‚СѓСЂСѓ Сѓ РІС‹Р±СЂР°РЅРЅРѕР№ РєР°СЂС‚РёРЅРєРё.
+  // Browse-кнопка внутри image-карточки — открывает GetOpenFileName
+  // и заменяет текстуру у выбранной картинки.
   DE_HOT_IMG_BROWSE = 140;
-  // Apply (Save) вЂ” СЏРІРЅРѕРµ СЃРѕС…СЂР°РЅРµРЅРёРµ С‚РµРєСѓС‰РµРіРѕ СЃРѕСЃС‚РѕСЏРЅРёСЏ РЅР° РґРёСЃРє.
+  // Apply (Save) — явное сохранение текущего состояния на диск.
   DE_HOT_APPLY      = 150;
 
-  DE_GROUP_H          = 36;     // РІС‹СЃРѕС‚Р° Р·Р°РіРѕР»РѕРІРєР° РіСЂСѓРїРїС‹-РїР°РїРєРё (Р±РµР· РєРѕРЅС‚СЂРѕР»РѕРІ)
-  DE_GROUP_H_SEL      = 66;    // РІС‹СЃРѕС‚Р° Р·Р°РіРѕР»РѕРІРєР° РіСЂСѓРїРїС‹ РєРѕРіРґР° РІС‹Р±СЂР°РЅР° (СЃ XYZ/RX/RY/RZ/S)
-  DE_GROUP_INDENT     = 24;     // РѕС‚СЃС‚СѓРї СЃР»РµРІР° РґР»СЏ СЌР»РµРјРµРЅС‚РѕРІ РІРЅСѓС‚СЂРё РіСЂСѓРїРїС‹
+  DE_GROUP_H          = 36;     // высота заголовка группы-папки (без контролов)
+  DE_GROUP_H_SEL      = 66;    // высота заголовка группы когда выбрана (с XYZ/RX/RY/RZ/S)
+  DE_GROUP_INDENT     = 24;     // отступ слева для элементов внутри группы
 
-  // РҐРѕС‚СЃРїРѕС‚С‹ РіСЂСѓРїРї
-  DE_HOT_GRP_EXPAND = 160;     // СЂР°СЃРєСЂС‹С‚СЊ/СЃРІРµСЂРЅСѓС‚СЊ
-  DE_HOT_GRP_NAME   = 161;     // РєР»РёРє РїРѕ РёРјРµРЅРё РіСЂСѓРїРїС‹ в†’ rename
-  DE_HOT_GRP_DELETE = 162;     // СѓРґР°Р»РёС‚СЊ РіСЂСѓРїРїСѓ (СЌР»РµРјРµРЅС‚С‹ в†’ РєРѕСЂРµРЅСЊ)
-  DE_HOT_ADD_GROUP  = 103;     // РєРЅРѕРїРєР° В«+ Add GroupВ» РІ С‚СѓР»Р±Р°СЂРµ
-  // РҐРѕС‚СЃРїРѕС‚С‹ value-РєРѕРЅС‚СЂРѕР»РѕРІ РіСЂСѓРїРїС‹ (XYZ/RXRYRZ/Scale):
-  // РСЃРїРѕР»СЊР·СѓРµРј С‚Рµ Р¶Рµ ID, С‡С‚Рѕ Сѓ С‚РµРєСЃС‚РѕРІ (DE_HOT_X_MINUS..DE_HOT_S_VAL),
-  // РЅРѕ РѕР±СЂР°Р±РѕС‚С‡РёРє СЂР°Р·Р»РёС‡Р°РµС‚ РїРѕ HitGroup vs HitCard.
+  // Хотспоты групп
+  DE_HOT_GRP_EXPAND = 160;     // раскрыть/свернуть
+  DE_HOT_GRP_NAME   = 161;     // клик по имени группы > rename
+  DE_HOT_GRP_DELETE = 162;     // удалить группу (элементы > корень)
+  DE_HOT_ADD_GROUP  = 103;     // кнопка «+ Add Group» в тулбаре
+  // Хотспоты value-контролов группы (XYZ/RXRYRZ/Scale):
+  // Используем те же ID, что у текстов (DE_HOT_X_MINUS..DE_HOT_S_VAL),
+  // но обработчик различает по HitGroup vs HitCard.
 
-  // РЁР°РіРё +/в€’ (РѕРґРёРЅРѕС‡РЅС‹Р№ РєР»РёРє)
-  DE_STEP_POS    = 0.001;
-  DE_STEP_ANG    = 0.001;
-  DE_STEP_SCALE  = 0.001;
-  DE_STEP_SIZE   = 0.005;  // С€Р°Рі W/H Сѓ РєР°СЂС‚РёРЅРѕРє
+  // Шаги +/? (одиночный клик)
+  GizmoPosSteps:array[0..3] of Double=(0.001,0.005,0.01,0.05);
+  GizmoRotSteps:array[0..3] of Double=(0.1,0.5,1.0,5.0);
+  GizmoScaleSteps:array[0..3] of Double=(0.001,0.005,0.01,0.05);
 
 type
-  // Display list вЂ” РІРёР·СѓР°Р»СЊРЅС‹Р№ РїРѕСЂСЏРґРѕРє СЃС‚СЂРѕРє РІ DevEditor.
-  // РЎРЅР°С‡Р°Р»Р° РіСЂСѓРїРїС‹ (СЃ РёС… РґРµС‚СЊРјРё), РїРѕС‚РѕРј РєРѕСЂРЅРµРІС‹Рµ СЌР»РµРјРµРЅС‚С‹.
+  // Display list — визуальный порядок строк в DevEditor.
+  // Сначала группы (с их детьми), потом корневые элементы.
   TDEDisplayKind = (dekGroup, dekText);
   TDEDisplayItem = record
     Kind: TDEDisplayKind;
-    DataIdx: Integer;   // РёРЅРґРµРєСЃ РІ CustomTextGroups (dekGroup) РёР»Рё CustomTexts (dekText)
-    YPos: Integer;      // Р°Р±СЃРѕР»СЋС‚РЅР°СЏ Y-РєРѕРѕСЂРґРёРЅР°С‚Р° СЃС‚СЂРѕРєРё (Р±РµР· СѓС‡С‘С‚Р° scroll)
-    ItemH: Integer;     // РІС‹СЃРѕС‚Р° СЃС‚СЂРѕРєРё
-    Indent: Integer;    // РѕС‚СЃС‚СѓРї СЃР»РµРІР° (0 = РєРѕСЂРµРЅСЊ, DE_GROUP_INDENT = РІРЅСѓС‚СЂРё РіСЂСѓРїРїС‹)
+    DataIdx: Integer;   // индекс в CustomTextGroups (dekGroup) или CustomTexts (dekText)
+    YPos: Integer;      // абсолютная Y-координата строки (без учёта scroll)
+    ItemH: Integer;     // высота строки
+    Indent: Integer;    // отступ слева (0 = корень, DE_GROUP_INDENT = внутри группы)
   end;
 
-  // РљР°РєРѕР№ РјР°СЃСЃРёРІ СЃРµР№С‡Р°СЃ СЂРµРґР°РєС‚РёСЂСѓРµС‚СЃСЏ РІ DevEditor вЂ” С‚РµРєСЃС‚С‹ РёР»Рё РєР°СЂС‚РёРЅРєРё.
+  // Какой массив сейчас редактируется в DevEditor — тексты или картинки.
   TDEEditMode = (demTexts, demImages);
 
-  // Р§С‚Рѕ СЃРµР№С‡Р°СЃ СЂРµРґР°РєС‚РёСЂСѓРµС‚ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ С‡РµСЂРµР· text input (textbox-СЂРµР¶РёРј).
-  //   tikNone  вЂ” РЅРёС‡РµРіРѕ, РѕР±С‹С‡РЅС‹Р№ СЂРµР¶РёРј
-  //   tikValue вЂ” С‡РёСЃР»РѕРІРѕРµ РїРѕР»Рµ (X/Y/Z/RX/RY/RZ/Size); buffer вЂ” Float
-  //   tikName  вЂ” РёРјСЏ СЌР»РµРјРµРЅС‚Р° РєР°СЂС‚РѕС‡РєРё; buffer вЂ” РїСЂРѕРёР·РІРѕР»СЊРЅР°СЏ СЃС‚СЂРѕРєР°
+  // Что сейчас редактирует пользователь через text input (textbox-режим).
+  //   tikNone  — ничего, обычный режим
+  //   tikValue — числовое поле (X/Y/Z/RX/RY/RZ/Size); buffer — Float
+  //   tikName  — имя элемента карточки; buffer — произвольная строка
   TDETextInputKind = (tikNone, tikValue, tikName);
 
 var
   DEEditMode: TDEEditMode = demTexts;
 
   // === TEXT INPUT STATE (textbox-mode) ===
-  // РђРєС‚РёРІРµРЅ РєРѕРіРґР° РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РєР»РёРєРЅСѓР» РЅР° value-РїРѕР»Рµ РёР»Рё Name. Р’ СЌС‚РѕРј СЂРµР¶РёРјРµ
-  // РєР»Р°РІРёР°С‚СѓСЂРЅС‹Р№ РІРІРѕРґ РёРґС‘С‚ РІ DETextInputBuffer; Enter/click-outside РїСЂРёРјРµРЅСЏСЋС‚,
-  // Esc РѕС‚РјРµРЅСЏРµС‚.
+  // Активен когда пользователь кликнул на value-поле или Name. В этом режиме
+  // клавиатурный ввод идёт в DETextInputBuffer; Enter/click-outside применяют,
+  // Esc отменяет.
   DETextInputActive: Boolean = False;
   DETextInputKind: TDETextInputKind = tikNone;
   DETextInputCardIdx: Integer = -1;
-  DETextInputHotspot: Integer = 0;       // РґР»СЏ tikValue вЂ” DE_HOT_X_VAL Рё С‚.Рї.
+  DETextInputHotspot: Integer = 0;       // для tikValue — DE_HOT_X_VAL и т.п.
   DETextInputBuffer: string = '';
-  // True РµСЃР»Рё СЃРѕРґРµСЂР¶РёРјРѕРµ visually В«РІС‹РґРµР»РµРЅРѕВ» (РєР°Рє СЃСЂР°Р·Сѓ РїРѕСЃР»Рµ РєР»РёРєР°). Р›СЋР±РѕР№
-  // РІРІРѕРґ СЃРёРјРІРѕР»Р° / Backspace / paste С‚РѕРіРґР° Р·Р°РјРµРЅСЏРµС‚ РІРµСЃСЊ buffer. РЎРЅРёРјР°РµС‚СЃСЏ
-  // РїСЂРё РїРµСЂРІРѕРј РЅРµ-РЅР°РІРёРіР°С†РёРѕРЅРЅРѕРј keystroke, РІРѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµС‚СЃСЏ С‡РµСЂРµР· Ctrl+A.
+  // True если содержимое visually «выделено» (как сразу после клика). Любой
+  // ввод символа / Backspace / paste тогда заменяет весь buffer. Снимается
+  // при первом не-навигационном keystroke, восстанавливается через Ctrl+A.
   DETextInputAllSelected: Boolean = False;
   DETextInputCursorBlinkStart: Cardinal = 0;
-  // last-fire-timestamps РґР»СЏ РєР°Р¶РґРѕРіРѕ VK РєРѕРґР°, РґР»СЏ key-repeat (delayв†’rate).
+  // last-fire-timestamps для каждого VK кода, для key-repeat (delay>rate).
   DETextInputKeyLastFire: array[0..255] of Cardinal;
   DETextInputKeyFirstFire: array[0..255] of Cardinal;
 
   DevEditorVisible: Boolean = False;
-  // Р—Р°РїРѕРјРёРЅР°РµС‚, РІ РєР°РєРѕРј СЂРµР¶РёРјРµ Р±С‹Р» СЋР·РµСЂ РїРѕСЃР»РµРґРЅРёР№ СЂР°Р·: True = РІ DevEditor
-  // (Р·Р°С€С‘Р» С‡РµСЂРµР· "Open Full Dev Editor" / РєР»РёРє В«РњРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР°В»), False =
-  // РІ РѕР±С‹С‡РЅРѕРј РјРµРЅСЋ. F12 РїСЂРё Р·Р°РєСЂС‹С‚РѕРј UI РѕС‚РєСЂС‹РІР°РµС‚ Р·Р°РїРѕРјРЅРµРЅРЅС‹Р№ СЂРµР¶РёРј;
-  // BACK TO MENU СЃР±СЂР°СЃС‹РІР°РµС‚ РѕР±СЂР°С‚РЅРѕ РІ False.
+  // Запоминает, в каком режиме был юзер последний раз: True = в DevEditor
+  // (зашёл через "Open Full Dev Editor" / клик «Меню разработчика»), False =
+  // в обычном меню. F12 при закрытом UI открывает запомненный режим;
+  // BACK TO MENU сбрасывает обратно в False.
   DevEditorIsLastMode: Boolean = False;
-  DevEditorScrollY: Integer = 0;             // px СЃРјРµС‰РµРЅРёРµ РїСЂРѕРєСЂСѓС‚РєРё СЃРїРёСЃРєР°
-  DevEditorMaxScroll: Integer = 0;           // РІС‹С‡РёСЃР»СЏРµС‚СЃСЏ РІ Draw, С‡РёС‚Р°РµС‚СЃСЏ РІ HandleClick
-  DevEditorViewportTop: Integer = 0;         // РІС‹С‡РёСЃР»СЏРµС‚СЃСЏ РІ Draw вЂ” y РЅР°С‡. РѕР±Р»Р°СЃС‚Рё СЃРїРёСЃРєР°
+  DE_VAL_W:Integer=78;
+  DE_CELL_W:Integer=132;
+  GizmoPosIndex:Integer=0;
+  GizmoRotIndex:Integer=0;
+  GizmoScaleIndex:Integer=0;
+  DevEditorScrollY: Integer = 0;             // px смещение прокрутки списка
+  DevEditorMaxScroll: Integer = 0;           // вычисляется в Draw, читается в HandleClick
+  DevEditorViewportTop: Integer = 0;         // вычисляется в Draw — y нач. области списка
   DevEditorViewportBottom: Integer = 0;
   DevEditorScrollbarDragging: Boolean = False;
   DevEditorScrollbarDragOffsetY: Integer = 0;
-  // hover: РёРЅРґРµРєСЃ РєР°СЂС‚РѕС‡РєРё Рё hot-spot ID РІРЅСѓС‚СЂРё РЅРµС‘ (0 = РєР°СЂС‚РѕС‡РєР° С†РµР»РёРєРѕРј/РїСѓСЃС‚Рѕ)
+  // hover: индекс карточки и hot-spot ID внутри неё (0 = карточка целиком/пусто)
   DevEditorHoveredCard: Integer = -1;
   DevEditorHoveredHotspot: Integer = DE_HOT_NONE;
-  // Hover РґР»СЏ РіСЂСѓРїРїС‹ (-1 = РЅРё РѕРґРЅР° РіСЂСѓРїРїР° РЅРµ hover'РёС‚СЃСЏ)
+  // Hover для группы (-1 = ни одна группа не hover'ится)
   DevEditorHoveredGroupIdx: Integer = -1;
   DevEditorHoveredGroupHotspot: Integer = DE_HOT_NONE;
-  // Display list РґР»СЏ С‚РµРєСЃС‚РѕРІРѕРіРѕ СЂРµР¶РёРјР° (РіСЂСѓРїРїС‹ + СЌР»РµРјРµРЅС‚С‹)
+  // Display list для текстового режима (группы + элементы)
   DEDisplayList: array of TDEDisplayItem;
   DEDisplayCount: Integer = 0;
-  DEDisplayContentH: Integer = 0;  // СЃСѓРјРјР°СЂРЅР°СЏ РІС‹СЃРѕС‚Р° РєРѕРЅС‚РµРЅС‚Р° РґР»СЏ СЃРєСЂРѕР»Р»Р°
+  DEDisplayContentH: Integer = 0;  // суммарная высота контента для скролла
   // Combobox state
   DevEditorComboboxOpen: Boolean = False;
   DevEditorComboboxCardIdx: Integer = -1;
   // Color picker state
   DevEditorColorPickerOpen: Boolean = False;
   DevEditorColorPickerCardIdx: Integer = -1;
-  // Auto-repeat РґР»СЏ +/- РєРЅРѕРїРѕРє: РєР°РєРѕР№ hot-spot Р·Р°Р¶Р°С‚, РЅР° РєР°РєРѕР№ РєР°СЂС‚РѕС‡РєРµ, Рё РєРѕРіРґР° last-fire
+  // Auto-repeat для +/- кнопок: какой hot-spot зажат, на какой карточке, и когда last-fire
   DevEditorBtnHeldHotspot: Integer = DE_HOT_NONE;
   DevEditorBtnHeldCardIdx: Integer = -1;
   DevEditorBtnHeldStartTime: Cardinal = 0;
   DevEditorBtnLastFireTime: Cardinal = 0;
-  // РџР°Р»РёС‚СЂР° РґР»СЏ color picker (18 С†РІРµС‚РѕРІ)
+  // Палитра для color picker (18 цветов)
   DevEditorPalette: array[0..17] of Cardinal = (
     $FFFFFF, $C0C0C0, $808080, $404040, $0000FF, $00FF00,
     $FF0000, $00FFFF, $FF00FF, $FFFF00, $0080FF, $00FF80,
     $8000FF, $FF8000, $80FF80, $80FFFF, $FF80FF, $FF8080
   );
-  // Drag & drop: РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёРµ С‚РµРєСЃС‚РѕРІРѕРіРѕ СЌР»РµРјРµРЅС‚Р° РјРµР¶РґСѓ РіСЂСѓРїРїР°РјРё
-  DEDragStartIdx: Integer = -1;   // РёРЅРґРµРєСЃ РІ CustomTexts (-1 = РЅРµС‚ drag)
-  DEDragStartMY: Integer = 0;     // РјС‹С€СЊ Y РїСЂРё РЅР°С‡Р°Р»Рµ drag
-  DEDragging: Boolean = False;    // true = Р°РєС‚РёРІРЅРѕРµ РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёРµ
-  DEDragDropTarget: Integer = -2; // -2 = РЅРµС‚ С†РµР»Рё, -1 = РєРѕСЂРµРЅСЊ, >=0 = РёРЅРґРµРєСЃ РіСЂСѓРїРїС‹
+  // Drag & drop: перетаскивание текстового элемента между группами
+  DEDragStartIdx: Integer = -1;   // индекс в CustomTexts (-1 = нет drag)
+  DEDragStartMY: Integer = 0;     // мышь Y при начале drag
+  DEDragging: Boolean = False;    // true = активное перетаскивание
+  DEDragDropTarget: Integer = -2; // -2 = нет цели, -1 = корень, >=0 = индекс группы
 
 procedure DrawDevEditor; forward;
 procedure HandleDevEditorClick(MX, MY: Integer); forward;
@@ -1094,13 +1132,14 @@ procedure HandleDevEditorMouseUp; forward;
 procedure UpdateDevEditorPerFrame; forward;
 function DevEditorPointInUI(MX, MY: Integer): Boolean; forward;
 
-// Forward вЂ” РѕРїСЂРµРґРµР»РµРЅРёСЏ РЅРёР¶Рµ РІ СЌС‚РѕРј Р¶Рµ С„Р°Р№Р»Рµ; РіРёР·РјРѕ-РѕР±СЂР°Р±РѕС‚С‡РёРєРё РёСЃРїРѕР»СЊР·СѓСЋС‚ РёС… СЂР°РЅСЊС€Рµ.
+// Forward — определения ниже в этом же файле; гизмо-обработчики используют их раньше.
 procedure SaveConfig; forward;
 function PointInAnyMenuWindow(X, Y: Integer): Boolean; forward;
 
 function KlubSourceName(S: TKlubSource): string;
 begin
   case S of
+    ksUserText:          Result := 'Свой текст';
     ksSpeed:             Result := 'Speed';
     ksDistance:          Result := 'Distance';
     ksCurrentDate:       Result := 'Date';
@@ -1112,6 +1151,7 @@ begin
     ksTrackNumber:       Result := 'Track #';
     ksCoords:            Result := 'Coords';
     ksAccel:             Result := 'Accel';
+    ksBrakeFactor:       Result := 'Brake factor';
     ksTrafficLightsSeq:  Result := 'Lights Seq';
     ksLimitSpeedValue:   Result := 'Limit (int)';
     ksSpeedValue2:       Result := 'Speed (f)';
@@ -1124,7 +1164,7 @@ begin
   end;
 end;
 
-// Р‘РµР·РѕРїР°СЃРЅРѕРµ С‡С‚РµРЅРёРµ Р·РЅР°С‡РµРЅРёСЏ KlubData вЂ” РІСЃРµ РёСЃРєР»СЋС‡РµРЅРёСЏ РїСЂРѕРіР»Р°С‚С‹РІР°РµРј.
+// Безопасное чтение значения KlubData — все исключения проглатываем.
 function GetKlubSourceValue(S: TKlubSource): string;
 begin
   try
@@ -1140,6 +1180,7 @@ begin
       ksTrackNumber:       Result := GetTrackNumber;
       ksCoords:            Result := GetCoordinatesFormatted;
       ksAccel:             Result := GetAcceleration;
+      ksBrakeFactor:       Result := '0.67'; // Same fixed value as the original BLOK display.
       ksTrafficLightsSeq:  Result := GetTrafficLightsSequence;
       ksLimitSpeedValue:   Result := IntToStr(GetLimitSpeedValue);
       ksSpeedValue2:       Result := Format('%.2f', [GetSpeedValue2]);
@@ -1154,8 +1195,43 @@ begin
     Result := '';
   end;
 end;
+ 
+// The existing per-locomotive Name field stores a label or a display template.
+// Keep previous source ordinals and legacy name-only metadata unchanged.
+function GizmoNextStop(ShowDistance:Boolean):string;
+var Name:string; M:Integer;
+begin
+ Result:='--';
+ if not NextStationByPicket(Name,M) then Exit;
+ if ShowDistance then Result:='~'+IntToStr(M)+'м' else if Length(Name)>9 then Result:=Copy(Name,1,8)+'.' else Result:=Name
+end;
 
-// РЎР±СЂРѕСЃ range/Р·РЅР°С‡РµРЅРёР№ СЂРµРґР°РєС‚РѕСЂРЅС‹С… СЃР»Р°Р№РґРµСЂРѕРІ.
+function WidgetValue(const W: TCustomText3D): string;
+  procedure Expand(const Tag: string; Kind: TKlubSource);
+  begin
+    if Pos(Tag,Result)>0 then
+      Result:=StringReplace(Result,Tag,GetKlubSourceValue(Kind),[rfReplaceAll]);
+  end;
+begin
+  if W.Source<>ksUserText then begin Result:=GetKlubSourceValue(W.Source);Exit end;
+  Result:=W.Name;
+  Expand('{DATE}',ksCurrentDate);
+  Expand('{TRACK}',ksTrackNumber);
+  if Pos('{HHMM}',Result)>0 then Result:=StringReplace(Result,'{HHMM}',Copy(GetCurrentTime,1,5),[rfReplaceAll]);
+  if Pos('{TARGET}',Result)>0 then Result:=StringReplace(Result,'{TARGET}',IntToStr(GetTargetSpeedValue),[rfReplaceAll]);
+  if Pos('{STOP}',Result)>0 then Result:=StringReplace(Result,'{STOP}',GizmoNextStop(False),[rfReplaceAll]);
+  if Pos('{TOSTOP}',Result)>0 then Result:=StringReplace(Result,'{TOSTOP}',GizmoNextStop(True),[rfReplaceAll]);
+  Expand('{UR}',ksPressureUR);
+  Expand('{TM}',ksPressureTM);
+  Expand('{TC}',ksPressureTC);
+  Expand('{V}',ksSpeed);
+  Expand('{LIMIT}',ksLimitSpeed);
+  Expand('{TIME}',ksCurrentTime);
+  Expand('{DIST}',ksDistance);
+end;
+
+
+// Сброс range/значений редакторных слайдеров.
 procedure InitCustomTextSliders;
   procedure InitS(var S: TSlider; Min, Max, Val: Single);
   begin
@@ -1169,7 +1245,7 @@ begin
   InitS(CustomXSlider,    -1.0,   1.0,  0.0);
   InitS(CustomYSlider,    -1.0,   1.0,  0.0);
   InitS(CustomZSlider,    -0.5,   1.0,  0.2);
-  InitS(CustomRXSlider, -180.0, 180.0, -90.0); // РґРµС„РѕР»С‚ РєР°Рє РІ DrawTextSimple
+  InitS(CustomRXSlider, -180.0, 180.0, -90.0); // дефолт как в DrawTextSimple
   InitS(CustomRYSlider, -180.0, 180.0,  0.0);
   InitS(CustomRZSlider, -180.0, 180.0,  0.0);
   InitS(CustomScaleSlider, 0.001, 0.05, CUSTOM_TEXT_DEFAULT_SCALE);
@@ -1191,12 +1267,12 @@ begin
 end;
 
 // =====================================================================
-//  GIZMO TARGET: РµРґРёРЅР°СЏ С‚РѕС‡РєР° С‡С‚РµРЅРёСЏ/Р·Р°РїРёСЃРё С‚СЂР°РЅСЃС„РѕСЂРјР° РІС‹Р±СЂР°РЅРЅРѕРіРѕ РѕР±СЉРµРєС‚Р°
+//  GIZMO TARGET: единая точка чтения/записи трансформа выбранного объекта
 // =====================================================================
-// РРґРµСЏ: РіРёР·РјРѕ Рё UI РѕР±СЂР°С‰Р°СЋС‚СЃСЏ Рє РІС‹Р±СЂР°РЅРЅРѕРјСѓ РѕР±СЉРµРєС‚Сѓ С‚РѕР»СЊРєРѕ С‡РµСЂРµР· СЌС‚Рё helper'С‹.
-// РћРЅРё Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё "РїРµСЂРµРєР»СЋС‡Р°СЋС‚" С†РµР»РµРІРѕР№ РјР°СЃСЃРёРІ (CustomTexts vs CustomImages)
-// РІ Р·Р°РІРёСЃРёРјРѕСЃС‚Рё РѕС‚ GizmoTargetKind. Р­С‚Рѕ РґР°С‘С‚ РЅР°Рј РѕРґРёРЅ РіРёР·РјРѕ РґР»СЏ РґРІСѓС… С‚РёРїРѕРІ
-// РѕР±СЉРµРєС‚РѕРІ Р±РµР· РєРѕРїРёСЂРѕРІР°РЅРёСЏ РІСЃРµР№ gizmo-Р»РѕРіРёРєРё.
+// Идея: гизмо и UI обращаются к выбранному объекту только через эти helper'ы.
+// Они автоматически "переключают" целевой массив (CustomTexts vs CustomImages)
+// в зависимости от GizmoTargetKind. Это даёт нам один гизмо для двух типов
+// объектов без копирования всей gizmo-логики.
 
 function GT_Valid: Boolean;
 begin
@@ -1335,9 +1411,9 @@ begin
   end;
 end;
 
-// "РџСЃРµРІРґРѕ-Scale" вЂ” РµРґРёРЅС‹Р№ РєРѕСЌС„С„РёС†РёРµРЅС‚ РјР°СЃС€С‚Р°Р±Р°, РІРёРґРёРјС‹Р№ РіРёР·РјРѕ. Р”Р»СЏ С‚РµРєСЃС‚Р°
-// СЌС‚Рѕ T.Scale РЅР°РїСЂСЏРјСѓСЋ. Р”Р»СЏ РєР°СЂС‚РёРЅРєРё вЂ” sqrt(W*H), С‡С‚Рѕ РґР°С‘С‚ В«СЂР°РІРЅРѕРјРµСЂРЅС‹Р№В»
-// СЂР°Р·РјРµСЂ; SetScale С‚РѕРіРґР° РїСЂРѕРїРѕСЂС†РёРѕРЅР°Р»СЊРЅРѕ РјСѓС‚РёСЂСѓРµС‚ W Рё H, СЃРѕС…СЂР°РЅСЏСЏ aspect.
+// "Псевдо-Scale" — единый коэффициент масштаба, видимый гизмо. Для текста
+// это T.Scale напрямую. Для картинки — sqrt(W*H), что даёт «равномерный»
+// размер; SetScale тогда пропорционально мутирует W и H, сохраняя aspect.
 function GT_Scale: Single;
 begin
   Result := 1.0;
@@ -1373,9 +1449,9 @@ begin
   end;
 end;
 
-// Center-offset РґР»СЏ РіРёР·РјРѕ. Origin = (X+HalfW, Y+HalfH) РІ Р»РѕРєР°Р»СЊРЅРѕР№ СЃРёСЃС‚РµРјРµ
-// РїРѕСЃР»Рµ РїРѕРІРѕСЂРѕС‚РѕРІ. Р”Р»СЏ С‚РµРєСЃС‚РѕРІ вЂ” РїРѕР»РѕРІРёРЅР° С€РёСЂРёРЅС‹ СЃС‚СЂРѕРєРё Рё РІС‹СЃРѕС‚С‹ РіР»РёС„Р°,
-// РґР»СЏ РєР°СЂС‚РёРЅРѕРє вЂ” РїРѕР»РѕРІРёРЅР° Width/Height.
+// Center-offset для гизмо. Origin = (X+HalfW, Y+HalfH) в локальной системе
+// после поворотов. Для текстов — половина ширины строки и высоты глифа,
+// для картинок — половина Width/Height.
 procedure GT_GetCenterOffset(out HalfW, HalfH: Single);
 var
   S: string;
@@ -1387,22 +1463,22 @@ begin
   case GizmoTargetKind of
     gtkText:
     begin
-      S := GetKlubSourceValue(CustomTexts[CustomTextSelectedIdx].Source);
+      S := WidgetValue(CustomTexts[CustomTextSelectedIdx]);
       L := Length(S); if L < 1 then L := 1;
-      // Р“Р»РёС„ в‰€ 0.55 em wide, 0.7 em tall (em = font baseline-to-baseline).
+      // Глиф ? 0.55 em wide, 0.7 em tall (em = font baseline-to-baseline).
       HalfW := L * 0.55 * 0.5 * CustomTexts[CustomTextSelectedIdx].Scale;
       HalfH := 0.35 * CustomTexts[CustomTextSelectedIdx].Scale;
     end;
     gtkImage:
     begin
-      // РЈ РєР°СЂС‚РёРЅРєРё origin DrawPlane СѓР¶Рµ РІ С†РµРЅС‚СЂРµ вЂ” РЅР°С€Рё X/Y/Z СЌС‚Рѕ Рё РµСЃС‚СЊ С†РµРЅС‚СЂ.
-      // РџРѕСЌС‚РѕРјСѓ СЃРјРµС‰РµРЅРёРµ РЅСѓР»РµРІРѕРµ.
+      // У картинки origin DrawPlane уже в центре — наши X/Y/Z это и есть центр.
+      // Поэтому смещение нулевое.
       HalfW := 0.0;
       HalfH := 0.0;
     end;
     gtkGroup:
     begin
-      // РЈ РіСЂСѓРїРїС‹ origin вЂ” СЌС‚Рѕ РµС‘ РїРѕР·РёС†РёСЏ, С†РµРЅС‚СЂ-РѕС„СЃРµС‚ РЅСѓР»РµРІРѕР№.
+      // У группы origin — это её позиция, центр-офсет нулевой.
       HalfW := 0.0;
       HalfH := 0.0;
     end;
@@ -1465,7 +1541,7 @@ begin
   end;
 end;
 
-// True РµСЃР»Рё С…РѕС‚СЊ РѕРґРёРЅ СЃР»Р°Р№РґРµСЂ РёР· СЂРµРґР°РєС‚РѕСЂРЅС‹С… СЃРµР№С‡Р°СЃ РїРµСЂРµС‚Р°СЃРєРёРІР°РµС‚СЃСЏ.
+// True если хоть один слайдер из редакторных сейчас перетаскивается.
 function AnyCustomSliderDragging: Boolean;
 begin
   Result := CustomXSlider.IsDragging or CustomYSlider.IsDragging or CustomZSlider.IsDragging or
@@ -1473,7 +1549,7 @@ begin
             CustomScaleSlider.IsDragging;
 end;
 
-// True РµСЃР»Рё С…РѕС‚СЊ РѕРґРёРЅ РѕР±С‹С‡РЅС‹Р№ СЃР»Р°Р№РґРµСЂ РјРµРЅСЋ СЃРµР№С‡Р°СЃ РїРµСЂРµС‚Р°СЃРєРёРІР°РµС‚СЃСЏ.
+// True если хоть один обычный слайдер меню сейчас перетаскивается.
 function AnyMenuSliderDragging: Boolean;
 begin
   Result := Settings.BrightnessSlider.IsDragging or
@@ -1487,28 +1563,28 @@ begin
 end;
 
 // =====================================================================
-//  Per-loco РєРѕРЅС„РёРіРё РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ
-//  РџСѓС‚СЊ: data\<loc_name>\<loc_number>\raildriver\custom_texts.cfg
+//  Per-loco конфиги кастомных текстов
+//  Путь: data\<loc_name>\<loc_number>\raildriver\custom_texts.cfg
 // =====================================================================
-// РљР°Р¶РґРѕРµ СЃРѕС‡РµС‚Р°РЅРёРµ (С‚РёРї Р»РѕРєРѕРјРѕС‚РёРІР° Г— LocNum) РїРѕР»СѓС‡Р°РµС‚ СЃРІРѕР№ С„Р°Р№Р» СЃ РјР°СЃСЃРёРІРѕРј
-// CustomTexts. РџСЂРё СЃРјРµРЅРµ Р»РѕРєРѕ/СЃРѕСЃС‚Р°РІР° вЂ” РїСЂРѕР·СЂР°С‡РЅРѕ РїРµСЂРµР·Р°РіСЂСѓР¶Р°РµРј (СЂР°Р· РІ РєР°РґСЂ
-// РІ DrawCheatMenu). РџСЂРё РёР·РјРµРЅРµРЅРёРё CustomTexts (Add/Delete/РіРёР·РјРѕ/+/-) РїРёС€РµРј
-// С‚СѓРґР° Р¶Рµ вЂ” SaveConfig РїРѕСЃР»Рµ СЃРѕС…СЂР°РЅРµРЅРёСЏ zdbooster.cfg РµС‰С‘ РїРёС€РµС‚ per-loco С„Р°Р№Р».
-// Р“Р»РѕР±Р°Р»СЊРЅС‹Р№ zdbooster.cfg РѕСЃС‚Р°С‘С‚СЃСЏ РґР»СЏ РѕР±СЂР°С‚РЅРѕР№ СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚Рё (РѕРЅ СЃРѕРґРµСЂР¶РёС‚
-// РЅР°СЃС‚СЂРѕР№РєРё Р±СѓСЃС‚РµСЂР° + С‚РµРєСЃС‚С‹ РєР°Рє fallback РїСЂРё РїРµСЂРІРѕРј Р·Р°РїСѓСЃРєРµ РЅР° СЌС‚РѕР№ РєР°Р±РёРЅРµ).
+// Каждое сочетание (тип локомотива ? LocNum) получает свой файл с массивом
+// CustomTexts. При смене локо/состава — прозрачно перезагружаем (раз в кадр
+// в DrawCheatMenu). При изменении CustomTexts (Add/Delete/гизмо/+/-) пишем
+// туда же — SaveConfig после сохранения zdbooster.cfg ещё пишет per-loco файл.
+// Глобальный zdbooster.cfg остаётся для обратной совместимости (он содержит
+// настройки бустера + тексты как fallback при первом запуске на этой кабине).
 
 var
-  // РљСЌС€ вЂ” С‡С‚РѕР±С‹ РґРµС‚РµРєС‚РёС‚СЊ СЃРјРµРЅСѓ Р»РѕРєРѕРјРѕС‚РёРІР° Рё РїРµСЂРµР·Р°РіСЂСѓР·РёС‚СЊСЃСЏ РѕРґРёРЅ СЂР°Р·.
+  // Кэш — чтобы детектить смену локомотива и перезагрузиться один раз.
   LastLocoIdent: string = '';
-  // Throttling: GetLocNum С‡РёС‚Р°РµС‚ settings.ini Р РїРёС€РµС‚ Р»РѕРі РєР°Р¶РґС‹Р№ СЂР°Р· вЂ” РЅРµР»СЊР·СЏ
-  // РґС‘СЂРіР°С‚СЊ РєР°Р¶РґС‹Р№ РєР°РґСЂ. РџСЂРѕРІРµСЂСЏРµРј СЃРјРµРЅСѓ Р»РѕРєРѕ СЂР°Р· РІ LOCO_CHECK_INTERVAL РјСЃ.
+  // Throttling: GetLocNum читает settings.ini И пишет лог каждый раз — нельзя
+  // дёргать каждый кадр. Проверяем смену локо раз в LOCO_CHECK_INTERVAL мс.
   LastLocoCheckTime: Cardinal = 0;
 const
-  LOCO_CHECK_INTERVAL = 2000; // 2 СЃРµРєСѓРЅРґС‹ РјРµР¶РґСѓ РїСЂРѕРІРµСЂРєР°РјРё СЃРјРµРЅС‹ Р»РѕРєРѕ
+  LOCO_CHECK_INTERVAL = 2000; // 2 секунды между проверками смены локо
 
-// Р РµР·РѕР»РІ РїР°РїРєРё Р»РѕРєРѕРјРѕС‚РёРІР°: СѓС‡РёС‚С‹РІР°РµРј Р Рђ3, Сѓ РєРѕС‚РѕСЂРѕРіРѕ LocNum СЃРѕРґРµСЂР¶РёС‚ "RA3"
-// Рё РєРѕС‚РѕСЂС‹Р№ РЅРµ Р·Р°С€РёС‚ РІ GetLocomotiveFolder (С‚Р°Рј case РїРѕ С‡РёСЃР»РѕРІРѕРјСѓ С‚РёРїСѓ).
-// Р’СЃРµ РѕСЃС‚Р°Р»СЊРЅС‹Рµ РєР°Р±РёРЅС‹ вЂ” Р±РµСЂС‘Рј РїР°РїРєСѓ С‡РµСЂРµР· GetLocomotiveFolder(GetLocomotiveTypeFromMemory).
+// Резолв папки локомотива: учитываем РА3, у которого LocNum содержит "RA3"
+// и который не зашит в GetLocomotiveFolder (там case по числовому типу).
+// Все остальные кабины — берём папку через GetLocomotiveFolder(GetLocomotiveTypeFromMemory).
 function ResolveLocoFolder(const Num: string): string;
 var
   LocType: Integer;
@@ -1522,9 +1598,9 @@ begin
   if Result = '' then Result := 'unknown';
 end;
 
-// РќРѕСЂРјР°Р»РёР·СѓРµРј РЅРѕРјРµСЂ РґР»СЏ РёСЃРїРѕР»СЊР·РѕРІР°РЅРёСЏ РєР°Рє РёРјСЏ РїР°РїРєРё. РџРѕРґРґРµСЂР¶РёРІР°РµС‚ Р Рђ3 (РЅР°РїСЂРёРјРµСЂ
-// "RA3-068" в†’ "RA3-068") вЂ” РѕСЃС‚Р°РІР»СЏРµРј РєР°Рє РµСЃС‚СЊ, РёРЅР°С‡Рµ РёСЃРїРѕР»СЊР·СѓРµРј РєР°Рє РµСЃС‚СЊ СЃ
-// fallback "000" РµСЃР»Рё РїСѓСЃС‚Рѕ.
+// Нормализуем номер для использования как имя папки. Поддерживает РА3 (например
+// "RA3-068" > "RA3-068") — оставляем как есть, иначе используем как есть с
+// fallback "000" если пусто.
 function ResolveLocoNumber: string;
 begin
   try
@@ -1544,7 +1620,7 @@ begin
     Folder := ResolveLocoFolder(Num);
     Result := Folder + '|' + Num;
   except
-    // Р•СЃР»Рё С‡С‚Рѕ-С‚Рѕ РїРѕС€Р»Рѕ РЅРµ С‚Р°Рє вЂ” РІРѕР·РІСЂР°С‰Р°РµРј РїСѓСЃС‚Рѕ, С‚РѕРіРґР° reload РЅРµ СЃСЂР°Р±РѕС‚Р°РµС‚.
+    // Если что-то пошло не так — возвращаем пусто, тогда reload не сработает.
     Result := '';
   end;
 end;
@@ -1553,11 +1629,11 @@ function GetCustomTextsConfigPath: string;
 var
   Folder, Num: string;
 begin
-  // Р¤РѕСЂРјР°С‚ РїСѓС‚Рё: data\<loc_name>\<loc_number>\raildriver\custom_texts.cfg
-  //   <loc_name>   вЂ” РїР°РїРєР° Р»РѕРєРѕРјРѕС‚РёРІР° (ra3, chs7, vl80t, ...). Р”Р»СЏ Р Рђ3 Р¶С‘СЃС‚РєРѕ
-  //                  СЃС‚Р°РІРёРј 'ra3' вЂ” Сѓ РЅРµС‘ РЅРµС‚ С‡РёСЃР»РѕРІРѕРіРѕ LocomotiveType.
-  //   <loc_number> вЂ” РЅРѕРјРµСЂ РёР· settings.ini (LocNum), РЅРѕСЂРјР°Р»РёР·РѕРІР°РЅ РґРѕ РЅРµРїСѓСЃС‚РѕР№ СЃС‚СЂРѕРєРё.
-  //   custom_texts.cfg вЂ” С„РёРєСЃРёСЂРѕРІР°РЅРЅРѕРµ РёРјСЏ С„Р°Р№Р»Р° РІРЅСѓС‚СЂРё per-loco/per-num РїР°РїРєРё.
+  // Формат пути: data\<loc_name>\<loc_number>\raildriver\custom_texts.cfg
+  //   <loc_name>   — папка локомотива (ra3, chs7, vl80t, ...). Для РА3 жёстко
+  //                  ставим 'ra3' — у неё нет числового LocomotiveType.
+  //   <loc_number> — номер из settings.ini (LocNum), нормализован до непустой строки.
+  //   custom_texts.cfg — фиксированное имя файла внутри per-loco/per-num папки.
   try
     Num := ResolveLocoNumber;
     Folder := ResolveLocoFolder(Num);
@@ -1567,9 +1643,9 @@ begin
   end;
 end;
 
-// РђРЅР°Р»РѕРіРёС‡РЅС‹Р№ РїСѓС‚СЊ РґР»СЏ 3D-РєР°СЂС‚РёРЅРѕРє (CustomImages3D). РҐСЂР°РЅСЏС‚СЃСЏ РІ С‚РѕР№ Р¶Рµ
-// per-loco РґРёСЂРµРєС‚РѕСЂРёРё, СЂСЏРґРѕРј СЃ custom_texts.cfg, РЅРѕ РІ РѕС‚РґРµР»СЊРЅРѕРј С„Р°Р№Р»Рµ
-// custom_images.cfg вЂ” С‡С‚РѕР±С‹ РЅРµ СЃРјРµС€РёРІР°С‚СЊ С„РѕСЂРјР°С‚С‹ Рё РЅРµ РїСѓС‚Р°С‚СЊ РїР°СЂСЃРµСЂС‹.
+// Аналогичный путь для 3D-картинок (CustomImages3D). Хранятся в той же
+// per-loco директории, рядом с custom_texts.cfg, но в отдельном файле
+// custom_images.cfg — чтобы не смешивать форматы и не путать парсеры.
 function GetCustomImagesConfigPath: string;
 var
   Folder, Num: string;
@@ -1583,7 +1659,7 @@ begin
   end;
 end;
 
-// РЎРѕР·РґР°С‘С‚ РґРёСЂРµРєС‚РѕСЂРёСЋ (СЃРѕ РІСЃРµРјРё СЂРѕРґРёС‚РµР»СЏРјРё).
+// Создаёт директорию (со всеми родителями).
 function EnsureDirExists(const Path: string): Boolean;
 var
   Dir: string;
@@ -1595,8 +1671,8 @@ begin
   Result := ForceDirectories(Dir);
 end;
 
-// РЎРѕС…СЂР°РЅСЏРµРј CustomTexts РІ per-loco С„Р°Р№Р». Р¤РѕСЂРјР°С‚ С‚РѕС‚ Р¶Рµ, С‡С‚Рѕ РІ SaveConfig
-// РґР»СЏ СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚Рё Р»РѕРіРёРєРё РїР°СЂСЃРёРЅРіР°.
+// Сохраняем CustomTexts в per-loco файл. Формат тот же, что в SaveConfig
+// для совместимости логики парсинга.
 procedure SaveCustomTextsForCurrentLoco;
 var
   Path: string;
@@ -1610,8 +1686,8 @@ begin
     AssignFile(F, Path);
     Rewrite(F);
     try
-      WriteLn(F, '# ZDSimulator Booster вЂ” Custom texts for this loco/LocNum.');
-      WriteLn(F, '# Auto-generated. Edit via in-game F12 в†’ РњРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР°.');
+      WriteLn(F, '# ZDSimulator Booster — Custom texts for this loco/LocNum.');
+      WriteLn(F, '# Auto-generated. Edit via in-game F12 > Меню разработчика.');
       WriteLn(F, 'custom_text_count: ' + IntToStr(Length(CustomTexts)));
       for i := 0 to Length(CustomTexts) - 1 do
       begin
@@ -1631,7 +1707,7 @@ begin
           WriteLn(F, 'ct' + IntToStr(i) + '_visible: 0');
         WriteLn(F, 'ct' + IntToStr(i) + '_groupidx: ' + IntToStr(CustomTexts[i].GroupIdx));
       end;
-      // Р“СЂСѓРїРїС‹
+      // Группы
       WriteLn(F, 'custom_group_count: ' + IntToStr(Length(CustomTextGroups)));
       for i := 0 to Length(CustomTextGroups) - 1 do
       begin
@@ -1652,13 +1728,13 @@ begin
       CloseFile(F);
     end;
   except
-    // РќРµ РІР°Р»РёРј РїСЂРѕРіСЂР°РјРјСѓ РёР·-Р·Р° РїСЂРѕР±Р»РµРј СЃ Р·Р°РїРёСЃСЊСЋ.
+    // Не валим программу из-за проблем с записью.
   end;
 end;
 
-// Р—Р°РіСЂСѓР¶Р°РµРј CustomTexts РёР· per-loco С„Р°Р№Р»Р°. Р•СЃР»Рё С„Р°Р№Р»Р° РЅРµС‚ вЂ” РѕСЃС‚Р°РІР»СЏРµРј РєР°Рє РµСЃС‚СЊ
-// (С‚.Рµ. СЃРѕРґРµСЂР¶РёРјРѕРµ РїРѕСЃР»РµРґРЅРµРіРѕ LoadConfig'Р° / С‚Рѕ С‡С‚Рѕ Р±С‹Р»Рѕ РІ РїСЂРµРґС‹РґСѓС‰РµР№ РєР°Р±РёРЅРµ).
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ True РµСЃР»Рё С„Р°Р№Р» Р±С‹Р» Рё Р·Р°РіСЂСѓР·РєР° РїСЂРѕС€Р»Р°.
+// Загружаем CustomTexts из per-loco файла. Если файла нет — оставляем как есть
+// (т.е. содержимое последнего LoadConfig'а / то что было в предыдущей кабине).
+// Возвращает True если файл был и загрузка прошла.
 function LoadCustomTextsForCurrentLoco: Boolean;
 var
   Path, Line, Key, Value: string;
@@ -1676,7 +1752,7 @@ begin
     AssignFile(F, Path);
     Reset(F);
     try
-      // РћС‡РёС‰Р°РµРј С‚РµРєСѓС‰РёРµ С‚РµРєСЃС‚С‹ Рё РіСЂСѓРїРїС‹ РїРµСЂРµРґ Р·Р°РіСЂСѓР·РєРѕР№ РЅРѕРІРѕРіРѕ РЅР°Р±РѕСЂР°.
+      // Очищаем текущие тексты и группы перед загрузкой нового набора.
       SetLength(CustomTexts, 0);
       SetLength(CustomTextGroups, 0);
       CustomTextSelectedIdx := -1;
@@ -1757,7 +1833,7 @@ begin
           else if CTPrefix = 'visible' then CustomTexts[CTIdx].Visible := (Value = '1')
           else if CTPrefix = 'groupidx' then CustomTexts[CTIdx].GroupIdx := StrToIntDef(Value, -1);
         end
-        // Р“СЂСѓРїРїС‹ вЂ” РєР»СЋС‡Рё РІРёРґР° grpN_xxx
+        // Группы — ключи вида grpN_xxx
         else if (Length(Key) > 3) and (Copy(Key, 1, 3) = 'grp') then
         begin
           USCorePos := Pos('_', Key);
@@ -1776,7 +1852,7 @@ begin
           else if GrpPrefix = 'expanded' then CustomTextGroups[GrpIdx].Expanded := (Value = '1');
         end;
       end;
-      // Р’Р°Р»РёРґРёСЂСѓРµРј GroupIdx вЂ” РµСЃР»Рё СѓРєР°Р·С‹РІР°РµС‚ Р·Р° РіСЂР°РЅРёС†С‹ РјР°СЃСЃРёРІР° РіСЂСѓРїРї, СЃР±СЂР°СЃС‹РІР°РµРј
+      // Валидируем GroupIdx — если указывает за границы массива групп, сбрасываем
       for CTIdx := 0 to Length(CustomTexts) - 1 do
         if (CustomTexts[CTIdx].GroupIdx >= Length(CustomTextGroups)) then
           CustomTexts[CTIdx].GroupIdx := -1;
@@ -1785,17 +1861,17 @@ begin
       CloseFile(F);
     end;
   except
-    // РРіРЅРѕСЂРёРј вЂ” РѕСЃС‚Р°РІРёРј С‚РµРєСѓС‰РёРµ С‚РµРєСЃС‚С‹.
+    // Игнорим — оставим текущие тексты.
   end;
   if (CustomTextSelectedIdx >= Length(CustomTexts)) then
     CustomTextSelectedIdx := -1;
   CustomGroupSelectedIdx := -1;
 end;
 
-// Per-frame: РїСЂРѕРІРµСЂСЏРµРј, РЅРµ СЃРјРµРЅРёР»СЃСЏ Р»Рё Р»РѕРєРѕРјРѕС‚РёРІ. Р•СЃР»Рё РґР° вЂ” Р·Р°РіСЂСѓР¶Р°РµРј
-// РµРіРѕ РєРѕРЅС„РёРі СЃ РґРёСЃРєР°. Р—РѕРІС‘С‚СЃСЏ РёР· DrawCheatMenu.
-// Throttle: GetLocNum РґРѕСЂРѕРіРѕР№ (С‡РёС‚Р°РµС‚ settings.ini + РїРёС€РµС‚ Р»РѕРі) вЂ” РїРѕСЌС‚РѕРјСѓ
-// СЂРµР°Р»СЊРЅРѕ РїСЂРѕРІРµСЂСЏРµРј СЃРјРµРЅСѓ РЅРµ С‡Р°С‰Рµ СЂР°Р·Р° РІ LOCO_CHECK_INTERVAL РјСЃ.
+// Per-frame: проверяем, не сменился ли локомотив. Если да — загружаем
+// его конфиг с диска. Зовётся из DrawCheatMenu.
+// Throttle: GetLocNum дорогой (читает settings.ini + пишет лог) — поэтому
+// реально проверяем смену не чаще раза в LOCO_CHECK_INTERVAL мс.
 procedure CheckLocoChangeAndReloadTexts;
 var
   Cur: string;
@@ -1806,23 +1882,23 @@ begin
     Exit;
   LastLocoCheckTime := Now_;
   Cur := GetCurrentLocoIdent;
-  if Cur = '' then Exit; // РЅРµ СЃРјРѕРіР»Рё РѕРїСЂРµРґРµР»РёС‚СЊ вЂ” РїСЂРѕРїСѓСЃРєР°РµРј
+  if Cur = '' then Exit; // не смогли определить — пропускаем
   if Cur = LastLocoIdent then Exit;
   LastLocoIdent := Cur;
-  // РЎРЅР°С‡Р°Р»Р° СЃР±СЂР°СЃС‹РІР°РµРј РІС‹Р±РѕСЂ вЂ” РёРЅРґРµРєСЃС‹ СЃС‚Р°СЂС‹С… РѕР±СЉРµРєС‚РѕРІ РЅРµРІР°Р»РёРґРЅС‹ РґР»СЏ РЅРѕРІРѕРіРѕ
-  // Р·Р°РіСЂСѓР¶РµРЅРЅРѕРіРѕ СЃРїРёСЃРєР°, Рё GizmoTargetKind РґРѕР»Р¶РµРЅ РЅР°С‡РёРЅР°С‚СЊСЃСЏ СЃ gtkNone.
+  // Сначала сбрасываем выбор — индексы старых объектов невалидны для нового
+  // загруженного списка, и GizmoTargetKind должен начинаться с gtkNone.
   GT_DeselectAll;
-  // РџС‹С‚Р°РµРјСЃСЏ Р·Р°РіСЂСѓР·РёС‚СЊ per-loco С„Р°Р№Р». Р•СЃР»Рё РµРіРѕ РЅРµС‚ вЂ” РѕСЃС‚Р°РІРёРј С‚Рѕ, С‡С‚Рѕ Р±С‹Р»Рѕ,
-  // Рё РїСЂРё СЃР»РµРґСѓСЋС‰РµРј СЃРѕС…СЂР°РЅРµРЅРёРё СЃРѕР·РґР°РґРёРј С„Р°Р№Р» РґР»СЏ СЌС‚РѕР№ РєР°Р±РёРЅС‹.
+  // Пытаемся загрузить per-loco файл. Если его нет — оставим то, что было,
+  // и при следующем сохранении создадим файл для этой кабины.
   LoadCustomTextsForCurrentLoco;
-  // РџР°СЂР°Р»Р»РµР»СЊРЅРѕ РїРѕРґРіСЂСѓР¶Р°РµРј 3D-РєР°СЂС‚РёРЅРєРё РґР»СЏ СЌС‚РѕР№ РєР°Р±РёРЅС‹. Р•СЃР»Рё С„Р°Р№Р»Р° РЅРµС‚ вЂ”
-  // CustomImages3D РїСЂРѕСЃС‚Рѕ РѕС‡РёСЃС‚РёС‚ СЃРІРѕР№ СЃРїРёСЃРѕРє (СЃС‚Р°СЂС‹Рµ РєР°СЂС‚РёРЅРєРё РЅРµ РґРѕР»Р¶РЅС‹
-  // В«РІРёСЃРµС‚СЊВ» РІ РЅРѕРІРѕР№ РєР°Р±РёРЅРµ вЂ” Сѓ РЅРёС… РєРѕРѕСЂРґРёРЅР°С‚С‹ РІ РґСЂСѓРіРѕР№ СЃРёСЃС‚РµРјРµ).
+  // Параллельно подгружаем 3D-картинки для этой кабины. Если файла нет —
+  // CustomImages3D просто очистит свой список (старые картинки не должны
+  // «висеть» в новой кабине — у них координаты в другой системе).
   try
     if not LoadCustomImagesFromFile(GetCustomImagesConfigPath) then
       ClearAllCustomImages;
   except
-    // РќРµ РІР°Р»РёРј CheckLoco вЂ” РґР°Р¶Рµ РµСЃР»Рё IO СѓРїР°Р»Рѕ, РґРІРёР¶РѕРє РґРѕР»Р¶РµРЅ Р¶РёС‚СЊ.
+    // Не валим CheckLoco — даже если IO упало, движок должен жить.
   end;
 end;
 
@@ -1837,16 +1913,19 @@ begin
   T.X := 0.0;
   T.Y := 0.0;
   T.Z := 0.2;
-  T.RX := -90.0; // РєР°Рє РІ DrawTextSimple вЂ” С‚РµРєСЃС‚ Р»РµР¶РёС‚ РЅР° В«РїРѕР»СѓВ» РєР°Р±РёРЅС‹
+  T.RX := -90.0; // как в DrawTextSimple — текст лежит на «полу» кабины
   T.RY := 0.0;
   T.RZ := 0.0;
   T.Scale := CUSTOM_TEXT_DEFAULT_SCALE;
   T.Visible := True;
-  T.Color := $FFFFFF; // Р±РµР»С‹Р№ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
-  T.GroupIdx := -1;   // РєРѕСЂРЅРµРІРѕР№ СѓСЂРѕРІРµРЅСЊ
+  T.Color := $FFFFFF; // белый по умолчанию
+  T.GroupIdx := -1;   // корневой уровень
   SetLength(CustomTexts, N + 1);
   CustomTexts[N] := T;
   GT_SelectText(N);
+  GizmoMode:=gmTranslate;
+  GizmoCacheValid:=False;
+  PendingText:=N;
   SyncSlidersFromSelected;
 end;
 
@@ -1878,12 +1957,57 @@ begin
   CustomTexts[CustomTextSelectedIdx].Source := TKlubSource(V);
 end;
 
-// Write3D Р¶РёРІС‘С‚ РІ DGLEngine.dll (СЃРј. DGLEngine.dpr exports). DrawFunc3D РґРµСЂР¶РёС‚
-// СЃРѕР±СЃС‚РІРµРЅРЅСѓСЋ РїСЂРёРІР°С‚РЅСѓСЋ РѕР±С‘СЂС‚РєСѓ DrawText3D, РїРѕСЌС‚РѕРјСѓ РїРѕРґРєР»СЋС‡Р°РµРј Write3D РЅР°РїСЂСЏРјСѓСЋ.
+// Write3D живёт в DGLEngine.dll (см. DGLEngine.dpr exports). DrawFunc3D держит
+// собственную приватную обёртку DrawText3D, поэтому подключаем Write3D напрямую.
 procedure Write3DExt(FontID: Integer; Text: PChar); stdcall; external 'DGLEngine.dll' name 'Write3D';
 
-// Р РµРЅРґРµСЂ РІСЃРµС… РІРёРґРёРјС‹С… РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёС… С‚РµРєСЃС‚РѕРІ РІ Р»РѕРєР°Р»СЊРЅРѕР№ СЃРёСЃС‚РµРјРµ РєРѕРѕСЂРґРёРЅР°С‚
-// РєР°Р±РёРЅС‹ Р Рђ-3. Р’С‹Р·С‹РІР°РµС‚СЃСЏ РёР· RA3.DrawRA3 РєР°Р¶РґС‹Р№ РєР°РґСЂ.
+// Рендер всех видимых пользовательских текстов в локальной системе координат
+// кабины РА-3. Вызывается из RA3.DrawRA3 каждый кадр.
+// All positions use the current cab modelview, independent of the instrument or data source.
+function OnViewPlane(px,py:Integer;depth:Double;out v:TVertex):Boolean;
+var x,y,z:GLdouble;
+begin
+ Result:=gluUnProject(px,DragViewport[3]-1-py,depth,DragModel,DragProjection,DragViewport,@x,@y,@z)<>0;
+ if Result then begin v.X:=x;v.Y:=y;v.Z:=z end
+end;
+procedure ReadViewBasis;
+begin
+ glGetDoublev(GL_MODELVIEW_MATRIX,@DragModel);
+ glGetDoublev(GL_PROJECTION_MATRIX,@DragProjection);
+ glGetIntegerv(GL_VIEWPORT,@DragViewport)
+end;
+procedure SpawnTextInView;
+var eye,ray:TVertex;len,h:Double;idx:Integer;
+begin
+ idx:=PendingText; PendingText:=-1;
+ if (idx<0) or (idx>High(CustomTexts)) or (idx<>CustomTextSelectedIdx) then Exit;
+ ReadViewBasis;
+ if not OnViewPlane(DragViewport[2] div 2,DragViewport[3] div 2,0,eye) then Exit;
+ if not OnViewPlane(DragViewport[2] div 2,DragViewport[3] div 2,0.8,ray) then Exit;
+ ray.X:=ray.X-eye.X;ray.Y:=ray.Y-eye.Y;ray.Z:=ray.Z-eye.Z;
+ h:=Hypot(ray.X,ray.Y); len:=Hypot(h,ray.Z);
+ if len<1E-7 then Exit;
+ with CustomTexts[idx] do begin
+   X:=eye.X+0.26*ray.X/len;Y:=eye.Y+0.26*ray.Y/len;Z:=eye.Z+0.26*ray.Z/len;
+   RX:=-90-ArcTan2(ray.Z,h)*180/Pi;
+   RZ:=0;RY:=0
+ end;
+ SyncSlidersFromSelected;SaveConfig
+end;
+
+function HasRA3BlockText(AField: TKlubSource): Boolean;
+var i: Integer;
+begin
+  Result := False;
+  // Only free labels on the left readout area of the RA3 display replace its text.
+  for i := 0 to High(CustomTexts) do
+    with CustomTexts[i] do
+      if Visible and (Scale > 0) and (Source = AField) and (GroupIdx < 0)
+         and (X >= 0.409) and (X <= 0.461)
+         and (Z >= 2.718) and (Z <= 2.766)
+         and (Abs(Y - 10.7768 - (Z - 2.7418)*0.7) < 0.012) then
+      begin Result := True; Exit end;
+end;
 procedure DrawCustomTextsRA3;
 var
   i, g: Integer;
@@ -1891,17 +2015,18 @@ var
   Buf: PChar;
   Grp: TCustomTextGroup;
 begin
+  if PendingText>=0 then SpawnTextInView;
   if Length(CustomTexts) = 0 then Exit;
   for i := 0 to Length(CustomTexts) - 1 do
   begin
     if not CustomTexts[i].Visible then Continue;
-    S := GetKlubSourceValue(CustomTexts[i].Source);
+    S := WidgetValue(CustomTexts[i]);
     if S = '' then Continue;
     g := CustomTexts[i].GroupIdx;
     if (g >= 0) and (g < Length(CustomTextGroups)) then
     begin
-      // Р РµРЅРґРµСЂРёРј СЃ СЂРѕРґРёС‚РµР»СЊСЃРєРёРј transform РіСЂСѓРїРїС‹:
-      // BeginObj в†’ group transform в†’ BeginObj в†’ local transform в†’ end в†’ end
+      // Рендерим с родительским transform группы:
+      // BeginObj > group transform > BeginObj > local transform > end > end
       Grp := CustomTextGroups[g];
       BeginObj3D;
       glDisable(GL_LIGHTING);
@@ -1910,7 +2035,7 @@ begin
       RotateY(Grp.RY);
       RotateZ(Grp.RZ);
       Scale3D(Grp.Scale);
-      // Р’Р»РѕР¶РµРЅРЅС‹Р№ РѕР±СЉРµРєС‚ вЂ” Р»РѕРєР°Р»СЊРЅС‹Р№ transform СЌР»РµРјРµРЅС‚Р°
+      // Вложенный объект — локальный transform элемента
       BeginObj3D;
       Position3D(CustomTexts[i].X, CustomTexts[i].Y, CustomTexts[i].Z);
       RotateX(CustomTexts[i].RX);
@@ -1927,7 +2052,7 @@ begin
     end
     else
     begin
-      // РљРѕСЂРЅРµРІРѕР№ СЌР»РµРјРµРЅС‚ (Р±РµР· РіСЂСѓРїРїС‹) вЂ” РєР°Рє СЂР°РЅСЊС€Рµ
+      // Корневой элемент (без группы) — как раньше
       BeginObj3D;
       glDisable(GL_LIGHTING);
       Position3D(CustomTexts[i].X, CustomTexts[i].Y, CustomTexts[i].Z);
@@ -1946,7 +2071,7 @@ begin
 end;
 
 // =====================================================================
-//  Per-frame РґРµРґСѓРїР»РµРєСЃ вЂ” С„Р»Р°Рі СЃР±СЂР°СЃС‹РІР°РµС‚СЃСЏ РІ DrawCheatMenu (СЂР°Р· РІ РєР°РґСЂ).
+//  Per-frame дедуплекс — флаг сбрасывается в DrawCheatMenu (раз в кадр).
 // =====================================================================
 var
   CustomTextsRenderedThisFrame: Boolean = False;
@@ -1955,29 +2080,29 @@ procedure RenderCustomTextsAndGizmoForFrame; stdcall;
 begin
   if CustomTextsRenderedThisFrame then Exit;
   CustomTextsRenderedThisFrame := True;
-  // Р—Р°С‰РёС‚Р° РѕС‚ Р»СЋР±С‹С… РїСЂРѕР±Р»РµРј СЃ РјР°С‚СЂРёС†РµР№/СЃРѕСЃС‚РѕСЏРЅРёРµРј GL вЂ” РЅРµ РІР°Р»РёРј DLL.
+  // Защита от любых проблем с матрицей/состоянием GL — не валим DLL.
   try
-    // 3D-РєР°СЂС‚РёРЅРєРё СЂРёСЃСѓРµРј Р”Рћ С‚РµРєСЃС‚РѕРІ Рё РіРёР·РјРѕ: РѕРЅРё РІРёР·СѓР°Р»СЊРЅРѕ В«С„РѕРЅВ» РІ РєР°Р±РёРЅРµ,
-    // Р° С‚РµРєСЃС‚ Рё РіРёР·РјРѕ РґРѕР»Р¶РЅС‹ РѕРІРµСЂР»РµРёС‚СЊСЃСЏ РїРѕРІРµСЂС…. CustomImages3D СЃР°Рј СЃРѕС…СЂР°РЅСЏРµС‚
-    // Рё РІРѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµС‚ GL-state (BLEND/ALPHA_TEST/LIGHTING).
+    // 3D-картинки рисуем ДО текстов и гизмо: они визуально «фон» в кабине,
+    // а текст и гизмо должны оверлеиться поверх. CustomImages3D сам сохраняет
+    // и восстанавливает GL-state (BLEND/ALPHA_TEST/LIGHTING).
     CustomImages3D.DrawCustomImages3D;
     DrawCustomTextsRA3;
     UpdateGizmoFrameRA3;
     DrawGizmoRA3;
   except
-    // РРіРЅРѕСЂРёСЂСѓРµРј вЂ” СЂРµРЅРґРµСЂ РєР°Р±РёРЅС‹ РґРѕР»Р¶РµРЅ РїСЂРѕРґРѕР»Р¶Р°С‚СЊСЃСЏ.
+    // Игнорируем — рендер кабины должен продолжаться.
   end;
 end;
 
 // ===========================================================================
-//  3D-Р“РР—РњРћ (Translate / Rotate / Scale)
+//  3D-ГИЗМО (Translate / Rotate / Scale)
 // ===========================================================================
 
-// Р¦РІРµС‚ С…СЌРЅРґР»Р° РіРёР·РјРѕ: СЏСЂРєРѕ-СЃРёРЅРёР№ РїСЂРё Р°РєС‚РёРІРЅРѕРј drag'Рµ (РјС‹С€СЊ Р·Р°Р¶Р°С‚Р° РЅР° РѕСЃРё),
-// РѕСЃРІРµС‚Р»С‘РЅРЅС‹Р№ РїСЂРё hover, СЃС‚Р°РЅРґР°СЂС‚РЅС‹Р№ РїРѕ РѕСЃРё РёРЅР°С‡Рµ.
-// РЎРµСЂРёСЏ СЃРІР°РїРѕРІ РєСѓСЂСЃРѕСЂ-feedback'Р°: Р¶С‘Р»С‚С‹Р№в†”СЃРёРЅРёР№, РїРѕС‚РѕРј Р·РµР»в†”СЃРёРЅ, РїРѕС‚РѕРј СЃРЅРѕРІР° СЃРёРЅв†”Р·РµР».
-// Р§РёСЃС‚С‹Р№ РёС‚РѕРі = С‚РѕР»СЊРєРѕ РїРµСЂРІС‹Р№ СЃРІР°Рї: drag = СЃРёРЅРёР№, X = РєСЂР°СЃРЅС‹Р№, Y = Р·РµР»С‘РЅС‹Р№, Z = СЃРёРЅРёР№.
-// РЎС‚Р°С‚РёС‡РµСЃРєРёРµ С†РІРµС‚Р° РѕСЃРµР№ РЅРµ С‚СЂРѕРіР°РµРј.
+// Цвет хэндла гизмо: ярко-синий при активном drag'е (мышь зажата на оси),
+// осветлённый при hover, стандартный по оси иначе.
+// Серия свапов курсор-feedback'а: жёлтый-синий, потом зел-син, потом снова син-зел.
+// Чистый итог = только первый свап: drag = синий, X = красный, Y = зелёный, Z = синий.
+// Статические цвета осей не трогаем.
 // COLORREF: low byte = R, mid = G, high = B.
 function GizmoAxisColor(AxisIdx: Integer): Integer;
 var
@@ -1987,33 +2112,33 @@ begin
   IsHover  := (not GizmoDragging) and (AxisIdx = HoveredGizmoAxis);
   if IsActive then
   begin
-    Result := $FF0000; // СЏСЂРєРѕ-СЃРёРЅРёР№ вЂ” Р°РєС‚РёРІРЅР°СЏ РѕСЃСЊ РїСЂРё drag
+    Result := $FF0000; // ярко-синий — активная ось при drag
     Exit;
   end;
   if IsHover then
   begin
-    // РћСЃРІРµС‚Р»С‘РЅРЅС‹Рµ РїРѕРґСЃРІРµС‚РєРё вЂ” feedback Р”Рћ РєР»РёРєР°.
+    // Осветлённые подсветки — feedback ДО клика.
     case AxisIdx of
-      GIZMO_AXIS_X:    Result := $7F7FFF; // СЃРІРµС‚Р»С‹Р№ РєСЂР°СЃРЅС‹Р№
-      GIZMO_AXIS_Y:    Result := $7FFF7F; // СЃРІРµС‚Р»С‹Р№ Р·РµР»С‘РЅС‹Р№
-      GIZMO_AXIS_Z:    Result := $FFCF7F; // СЃРІРµС‚Р»С‹Р№ СЃРёРЅРёР№
-      GIZMO_AXIS_VIEW: Result := $FFFFFF; // Р±РµР»С‹Р№
+      GIZMO_AXIS_X:    Result := $7F7FFF; // светлый красный
+      GIZMO_AXIS_Y:    Result := $7FFF7F; // светлый зелёный
+      GIZMO_AXIS_Z:    Result := $FFCF7F; // светлый синий
+      GIZMO_AXIS_VIEW: Result := $FFFFFF; // белый
     else
       Result := $FFFFFF;
     end;
     Exit;
   end;
   case AxisIdx of
-    GIZMO_AXIS_X:    Result := $0000FF; // РєСЂР°СЃРЅС‹Р№
-    GIZMO_AXIS_Y:    Result := $00FF00; // Р·РµР»С‘РЅС‹Р№
-    GIZMO_AXIS_Z:    Result := $FF0000; // СЃРёРЅРёР№
-    GIZMO_AXIS_VIEW: Result := $A0A0A0; // СЃРµСЂС‹Р№ вЂ” РїР°СЃСЃРёРІРЅС‹Р№ С†РµРЅС‚СЂ
+    GIZMO_AXIS_X:    Result := $0000FF; // красный
+    GIZMO_AXIS_Y:    Result := $00FF00; // зелёный
+    GIZMO_AXIS_Z:    Result := $FF0000; // синий
+    GIZMO_AXIS_VIEW: Result := $A0A0A0; // серый — пассивный центр
   else
     Result := $FFFFFF;
   end;
 end;
 
-// Р§С‚РµРЅРёРµ РјРѕРґРёС„РёРєР°С‚РѕСЂРѕРІ вЂ” Shift = snap, Ctrl = precision (СЂР°Р· РІ 5 РјРµРґР»РµРЅРЅРµРµ).
+// Чтение модификаторов — Shift = snap, Ctrl = precision (раз в 5 медленнее).
 function GizmoShiftHeld: Boolean;
 begin
   Result := (GetAsyncKeyState(VK_SHIFT) and $8000) <> 0;
@@ -2024,17 +2149,17 @@ begin
   Result := (GetAsyncKeyState(VK_CONTROL) and $8000) <> 0;
 end;
 
-// РћРєСЂСѓРіР»РµРЅРёРµ Рє Р±Р»РёР¶Р°Р№С€РµРјСѓ РєСЂР°С‚РЅРѕРјСѓ Step. Step РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ > 0.
+// Округление к ближайшему кратному Step. Step должен быть > 0.
 function GizmoSnap(V, Step: Single): Single;
 begin
   if Step <= 0 then Result := V
   else Result := Round(V / Step) * Step;
 end;
 
-// Р‘РµР·РѕРїР°СЃРЅРѕРµ С„РѕСЂРјР°С‚РёСЂРѕРІР°РЅРёРµ Single РґР»СЏ overlay: РІСЃРµРіРґР° DecimalSeparator='.',
-// РѕРєСЂСѓРіР»РµРЅРёРµ РґРѕ Decimals С†РёС„СЂ, Р±РµР· Format()-СЃРїРµС†РёС„РёС‡РЅРѕРіРѕ РїР°СЂСЃРёРЅРіР°.
-// РќР° СЂСѓСЃСЃРєРѕР№ Р»РѕРєР°Р»Рё Format('%.3f', [0.5]) РґР°С‘С‚ '0,5' Рё РІ РєР°РєРёС…-С‚Рѕ РјРµСЃС‚Р°С…
-// РґР°Р»СЊС€Рµ РїР°СЂСЃРёС‚СЃСЏ С‡РµСЂРµР· StrToFloat в†’ EConvertError. Р—РґРµСЃСЊ РјС‹ РІСЃС‘ РєРѕРЅС‚СЂРѕР»РёСЂСѓРµРј.
+// Безопасное форматирование Single для overlay: всегда DecimalSeparator='.',
+// округление до Decimals цифр, без Format()-специфичного парсинга.
+// На русской локали Format('%.3f', [0.5]) даёт '0,5' и в каких-то местах
+// дальше парсится через StrToFloat > EConvertError. Здесь мы всё контролируем.
 function FormatGizmoFloat(V: Single; Decimals: Integer): string;
 var
   OldSep: Char;
@@ -2046,16 +2171,16 @@ begin
     if Decimals < 0 then Decimals := 0;
     if Decimals > 8 then Decimals := 8;
     Result := FloatToStrF(V, ffFixed, 15, Decimals);
-    // РџРѕРґСЃС‚СЂР°С…РѕРІРєР° вЂ” РЅР° СЃР»СѓС‡Р°Р№ РµСЃР»Рё FloatToStrF РІСЃС‘-С‚Р°РєРё РІРїРёСЃР°Р» Р·Р°РїСЏС‚СѓСЋ.
+    // Подстраховка — на случай если FloatToStrF всё-таки вписал запятую.
     if Pos(',', Result) > 0 then
       Result := StringReplace(Result, ',', '.', [rfReplaceAll]);
-    // Р¤РѕСЂРјР°С‚ **.*** вЂ” РѕРіСЂР°РЅРёС‡РёРІР°РµРј С†РµР»СѓСЋ С‡Р°СЃС‚СЊ РґРѕ 2 СЃРёРјРІРѕР»РѕРІ (РЅРµ СЃС‡РёС‚Р°СЏ Р·РЅР°РєР°).
-    // Р•СЃР»Рё С‡РёСЃР»Рѕ >= 100 РёР»Рё <= -100, СѓСЃРµРєР°РµРј РґРѕ 99.999/-99.999 РІРёР·СѓР°Р»СЊРЅРѕ.
+    // Формат **.*** — ограничиваем целую часть до 2 символов (не считая знака).
+    // Если число >= 100 или <= -100, усекаем до 99.999/-99.999 визуально.
     DotPos := Pos('.', Result);
     if DotPos = 0 then DotPos := Length(Result) + 1;
-    if (V < 0) then IntLen := DotPos - 2 // РјРёРЅСѓСЃ + С†РёС„СЂС‹
+    if (V < 0) then IntLen := DotPos - 2 // минус + цифры
     else IntLen := DotPos - 1;
-    // Pad: РµСЃР»Рё С†РµР»Р°СЏ С‡Р°СЃС‚СЊ 1 С†РёС„СЂР°, РґРѕР±Р°РІР»СЏРµРј РїСЂРѕР±РµР» СЃРїРµСЂРµРґРё РґР»СЏ РІС‹СЂР°РІРЅРёРІР°РЅРёСЏ.
+    // Pad: если целая часть 1 цифра, добавляем пробел спереди для выравнивания.
     if (V >= 0) and (IntLen < 2) then
       Result := ' ' + Result;
   finally
@@ -2063,7 +2188,7 @@ begin
   end;
 end;
 
-// "+0.123" / "-0.456" вЂ” РїРѕРґРїРёСЃР°РЅРЅР°СЏ РІРµСЂСЃРёСЏ РґР»СЏ СѓРіР»РѕРІ/СЃРјРµС‰РµРЅРёР№.
+// "+0.123" / "-0.456" — подписанная версия для углов/смещений.
 function FormatGizmoFloatSigned(V: Single; Decimals: Integer): string;
 begin
   if V >= 0 then
@@ -2072,11 +2197,11 @@ begin
     Result := FormatGizmoFloat(V, Decimals);
 end;
 
-// 2D-РѕРІРµСЂР»РµР№ РіРёР·РјРѕ: Р·РЅР°С‡РµРЅРёРµ РІРѕ РІСЂРµРјСЏ drag + РёРЅРґРёРєР°С‚РѕСЂ Р°СЂРєРё РґР»СЏ rotate +
-// РјР°Р»РµРЅСЊРєРёР№ Р·РЅР°С‡РѕРє С‚РµРєСѓС‰РµРіРѕ СЂРµР¶РёРјР°. Р РёСЃСѓРµС‚СЃСЏ РІ РѕС‚РґРµР»СЊРЅРѕРј Begin2D/End2D,
-// РїРѕСЃР»Рµ С‚РѕРіРѕ РєР°Рє 3D-С‡Р°СЃС‚СЊ РіРёР·РјРѕ СѓР¶Рµ РѕС‚СЂРёСЃРѕРІР°РЅР°. Р‘РµР·РѕРїР°СЃРЅРѕ РІС‹Р·С‹РІР°С‚СЊ РІСЃРµРіРґР° вЂ”
-// СЃР°Рј СЂРµС€Р°РµС‚, С‡С‚Рѕ РїРѕРєР°Р·С‹РІР°С‚СЊ. РџРѕР»РЅРѕСЃС‚СЊСЋ РѕР±С‘СЂРЅСѓС‚ РІ try/except, С‡С‚РѕР±С‹ Р»СЋР±РѕР№
-// СЃР±РѕР№ С„РѕСЂРјР°С‚РёСЂРѕРІР°РЅРёСЏ / OpenGL-РѕРїРµСЂР°С†РёРё РЅРµ РІР°Р»РёР» DLL.
+// 2D-оверлей гизмо: значение во время drag + индикатор арки для rotate +
+// маленький значок текущего режима. Рисуется в отдельном Begin2D/End2D,
+// после того как 3D-часть гизмо уже отрисована. Безопасно вызывать всегда —
+// сам решает, что показывать. Полностью обёрнут в try/except, чтобы любой
+// сбой форматирования / OpenGL-операции не валил DLL.
 procedure DrawGizmoOverlay2D;
 var
   S, DegSym: string;
@@ -2091,16 +2216,22 @@ var
 begin
   if not GizmoCacheValid then Exit;
   if not GT_Valid then Exit;
-  // Р—РЅР°Рє РіСЂР°РґСѓСЃР° Р±РµСЂС‘Рј РєР°Рє РѕРґРёРЅРѕС‡РЅС‹Р№ Р±Р°Р№С‚ CP1251 (B0). Р•СЃР»Рё С€СЂРёС„С‚ РЅРµ СѓРјРµРµС‚ вЂ”
-  // РІ Р»СЋР±РѕРј СЃР»СѓС‡Р°Рµ РЅРµ СѓРїР°РґС‘С‚.
+  // Знак градуса берём как одиночный байт CP1251 (B0). Если шрифт не умеет —
+  // в любом случае не упадёт.
   DegSym := Chr(176);
   Begin2DActive := False;
 
   try
     Begin2D;
     Begin2DActive := True;
+    if GizmoMode=gmTranslate then begin
+      DrawRectangle2D(GizmoOriginScreen.X-11,GizmoOriginScreen.Y-11,22,22,$101010,240,False);
+      DrawRectangle2D(GizmoOriginScreen.X-10,GizmoOriginScreen.Y-10,20,20,$FFFFFF,255,False);
+      if HoveredGizmoAxis=GIZMO_AXIS_VIEW then
+        DrawRectangle2D(GizmoOriginScreen.X-8,GizmoOriginScreen.Y-8,16,16,$51FFFF,255,False)
+    end;
 
-    // 1) Р›РµР№Р±Р» СЂРµР¶РёРјР° Сѓ origin'Р° вЂ” РїРѕСЃС‚РѕСЏРЅРЅР°СЏ РїРѕРґСЃРєР°Р·РєР°, С‡С‚Рѕ СЃРµР№С‡Р°СЃ Р°РєС‚РёРІРЅРѕ.
+    // 1) Лейбл режима у origin'а — постоянная подсказка, что сейчас активно.
     case GizmoMode of
       gmTranslate: begin ModeLetter := 'MOVE';   ModeColor := $00BFFF; end;
       gmRotate:    begin ModeLetter := 'ROTATE'; ModeColor := $00FF80; end;
@@ -2116,7 +2247,7 @@ begin
       DrawText2D(0, TX,     TY,     ModeLetter, ModeColor, 200, 0.55);
     end;
 
-    // 2) РРЅРґРёРєР°С‚РѕСЂ Р°СЂРєРё Рё СЃС‚Р°СЂС‚РѕРІРѕР№/С‚РµРєСѓС‰РµР№ СЂР°РґРёР°Р»СЊРЅС‹С… Р»РёРЅРёР№ вЂ” С‚РѕР»СЊРєРѕ РІРѕ РІСЂРµРјСЏ rotate-drag.
+    // 2) Индикатор арки и стартовой/текущей радиальных линий — только во время rotate-drag.
     if GizmoDragging and (GizmoMode = gmRotate) and
        (GizmoActiveAxis >= 0) and (GizmoActiveAxis <= 2) then
     begin
@@ -2127,12 +2258,12 @@ begin
       CurX := GizmoOriginScreen.X + Round(Cos(Ang1) * 57.2);
       CurY := GizmoOriginScreen.Y + Round(Sin(Ang1) * 57.2);
 
-      // Р—Р°Р»РёРІРєР° Р°СЂРєРё вЂ” Р»СѓС‡Рё, СЂР°СЃС…РѕРґСЏС‰РёРµСЃСЏ РѕС‚ origin'Р°; РїРѕР»СѓРїСЂРѕР·СЂР°С‡РЅС‹Р№ СЃРёРЅРёР№.
+      // Заливка арки — лучи, расходящиеся от origin'а; полупрозрачный синий.
       ArcSegments := 48;
       ArcA := Ang0;
       ArcB := Ang1;
-      // Р•СЃР»Рё РѕР±РѕСЂРѕС‚РѕРІ Р±РѕР»СЊС€Рµ РѕРґРЅРѕРіРѕ вЂ” РЅРѕСЂРјР°Р»РёР·СѓРµРј РІРёР·СѓР°Р»СЊРЅРѕ Рє РѕРґРЅРѕРјСѓ РѕР±РѕСЂРѕС‚Сѓ,
-      // РёРЅР°С‡Рµ Р°СЂРєР° РїСЂРµРІСЂР°С‚РёС‚СЃСЏ РІ РєР°С€Сѓ. РЎР°РјР° РІРµР»РёС‡РёРЅР° СѓРіР»Р° РѕСЃС‚Р°РЅРµС‚СЃСЏ С‡РµСЃС‚РЅРѕР№ РІ С‚РµРєСЃС‚Рµ.
+      // Если оборотов больше одного — нормализуем визуально к одному обороту,
+      // иначе арка превратится в кашу. Сама величина угла останется честной в тексте.
       if Abs(ArcB - ArcA) > 2 * PI then
       begin
         if ArcB > ArcA then ArcB := ArcA + 2 * PI - 0.001
@@ -2141,7 +2272,7 @@ begin
       glDisable(GL_TEXTURE_2D);
       glEnable(GL_BLEND);
       glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-      glColor4ub($00, $00, $FF, 70); // СЃРёРЅРёР№ (СЃРІР°Рї РІРµСЂРЅСѓР» РёР· Р·РµР»С‘РЅРѕРіРѕ)
+      glColor4ub($00, $00, $FF, 70); // синий (свап вернул из зелёного)
       glBegin(GL_TRIANGLE_FAN);
         glVertex2f(GizmoOriginScreen.X + 0.0, GizmoOriginScreen.Y + 0.0);
         for i := 0 to ArcSegments do
@@ -2155,12 +2286,12 @@ begin
       glColor4ub(255, 255, 255, 255);
       glEnable(GL_TEXTURE_2D);
 
-      // Р›СѓС‡Рё: СЃС‚Р°СЂС‚РѕРІС‹Р№ вЂ” Р±РµР»С‹Р№, С‚РµРєСѓС‰РёР№ вЂ” СЃРёРЅРёР№ (СЃРІР°Рї РІРµСЂРЅСѓР» РёР· Р·РµР»С‘РЅРѕРіРѕ).
+      // Лучи: стартовый — белый, текущий — синий (свап вернул из зелёного).
       DrawLine2D(GizmoOriginScreen.X, GizmoOriginScreen.Y, StartX, StartY, $FFFFFF, 180, 1.5, True);
       DrawLine2D(GizmoOriginScreen.X, GizmoOriginScreen.Y, CurX,   CurY,   $FF0000, 230, 2.0, True);
     end;
 
-    // 3) Р§РёСЃР»РµРЅРЅС‹Р№ readout РІРѕ РІСЂРµРјСЏ drag вЂ” СЂСЏРґРѕРј СЃ РєСѓСЂСЃРѕСЂРѕРј РјС‹С€Рё.
+    // 3) Численный readout во время drag — рядом с курсором мыши.
     if GizmoDragging then
     begin
       S := '';
@@ -2175,7 +2306,7 @@ begin
                                             FormatGizmoFloat(GT_Z, 3);
           end;
         gmRotate:
-          // РЎРІР°Рї Yв†”Z: РїРѕРєР°Р·С‹РІР°РµРј С‚РѕС‚ СѓРіРѕР», РєРѕС‚РѕСЂС‹Р№ СЂРµР°Р»СЊРЅРѕ РјРµРЅСЏРµС‚СЃСЏ РєРѕР»СЊС†РѕРј.
+          // Свап Y-Z: показываем тот угол, который реально меняется кольцом.
           case GizmoActiveAxis of
             GIZMO_AXIS_X: S := 'RX: ' + FormatGizmoFloatSigned(GT_RX, 1) + DegSym;
             GIZMO_AXIS_Y: S := 'RZ: ' + FormatGizmoFloatSigned(GT_RZ, 1) + DegSym;
@@ -2191,7 +2322,7 @@ begin
       begin
         TX := Round(MoveXcoord) + 18;
         TY := Round(MoveYcoord) + 18;
-        // РџРѕР»СѓРїСЂРѕР·СЂР°С‡РЅС‹Р№ РїР»Р°С€РµС‡РЅС‹Р№ С„РѕРЅ РїРѕРґ С‚РµРєСЃС‚ РґР»СЏ С‡РёС‚Р°РµРјРѕСЃС‚Рё.
+        // Полупрозрачный плашечный фон под текст для читаемости.
         PadX := 6; PadY := 4;
         DrawRectangle2D(TX - PadX, TY - PadY,
           Length(S) * 8 + PadX * 2, 18 + PadY, $000000, 160, True);
@@ -2203,7 +2334,7 @@ begin
     end
     else if HoveredGizmoAxis <> GIZMO_AXIS_NONE then
     begin
-      // Р›С‘РіРєР°СЏ РїРѕРґСЃРєР°Р·РєР° РїСЂРё РЅР°РІРµРґРµРЅРёРё (Р±РµР· drag).
+      // Лёгкая подсказка при наведении (без drag).
       TX := GizmoOriginScreen.X + 18;
       TY := GizmoOriginScreen.Y + 6;
       DrawText2D(0, TX + 1, TY + 1, 'Shift=snap  Ctrl=precise  Esc=cancel',
@@ -2212,8 +2343,8 @@ begin
         $C0C0C0, 180, 0.45);
     end;
   except
-    // Р›СЋР±РѕР№ СЃР±РѕР№ РІ overlay вЂ” РіР»РѕС‚Р°РµРј, С‡С‚РѕР±С‹ РЅРµ РІР°Р»РёС‚СЊ СЂРµРЅРґРµСЂ РєР°Р±РёРЅС‹.
-    // Р­С‚Рѕ С‡РёСЃС‚Рѕ РєРѕСЃРјРµС‚РёРєР°, Р±РµР· РЅРµС‘ РіРёР·РјРѕ РІСЃС‘ СЂР°РІРЅРѕ СЂР°Р±РѕС‚Р°РµС‚.
+    // Любой сбой в overlay — глотаем, чтобы не валить рендер кабины.
+    // Это чисто косметика, без неё гизмо всё равно работает.
   end;
   if Begin2DActive then End2D;
 end;
@@ -2229,33 +2360,33 @@ var
   g: Integer;
   Grp: TCustomTextGroup;
 begin
-  // Р’РђР–РќРћ: РіРёР·РјРѕ СЂРёСЃСѓРµС‚СЃСЏ РІСЃРµРіРґР°, РєРѕРіРґР° РµСЃС‚СЊ РІС‹Р±СЂР°РЅРЅС‹Р№ РѕР±СЉРµРєС‚ (С‚РµРєСЃС‚ РР›Р
-  // РєР°СЂС‚РёРЅРєР°) вЂ” РґР°Р¶Рµ Р±РµР· F12-РјРµРЅСЋ, С‡С‚РѕР±С‹ РјРѕР¶РЅРѕ Р±С‹Р»Рѕ СЂРµРґР°РєС‚РёСЂРѕРІР°С‚СЊ РїСЂСЏРјРѕ РІ РєР°Р±РёРЅРµ.
+  // ВАЖНО: гизмо рисуется всегда, когда есть выбранный объект (текст ИЛИ
+  // картинка) — даже без F12-меню, чтобы можно было редактировать прямо в кабине.
   if not GT_Valid then
   begin
     GizmoCacheValid := False;
     Exit;
   end;
 
-  // РЎРЅСЌРїС€РѕС‚ С‚СЂР°РЅСЃС„РѕСЂРјР° РІС‹Р±СЂР°РЅРЅРѕРіРѕ РѕР±СЉРµРєС‚Р° (РѕРґРЅРѕ С‡С‚РµРЅРёРµ С‡РµСЂРµР· GT_*).
+  // Снэпшот трансформа выбранного объекта (одно чтение через GT_*).
   PosX := GT_X;  PosY := GT_Y;  PosZ := GT_Z;
   RotX := GT_RX; RotY := GT_RY; RotZ := GT_RZ;
 
-  // === Р’РЎРЃ Р’ РћР”РќРћРњ BeginObj3D: РјР°С‚СЂРёС†Р° РЅРµ В«РіСѓР»СЏРµС‚В» РјРµР¶РґСѓ РѕР±СЉРµРєС‚Р°РјРё. ===
+  // === ВСЁ В ОДНОМ BeginObj3D: матрица не «гуляет» между объектами. ===
   BeginObj3D;
   glDisable(GL_LIGHTING);
   glDisable(GL_DEPTH_TEST);
 
-  // ---- Origin РіРёР·РјРѕ = РІРёР·СѓР°Р»СЊРЅС‹Р№ С†РµРЅС‚СЂ РѕР±СЉРµРєС‚Р° ----
-  // GT_GetCenterOffset РІРѕР·РІСЂР°С‰Р°РµС‚ half-width / half-height РІ Р»РѕРєР°Р»СЊРЅС‹С…
-  // world-units. Р”Р»СЏ С‚РµРєСЃС‚Р° вЂ” РЅР° РѕСЃРЅРѕРІРµ С‚РµРєСѓС‰РµР№ СЃС‚СЂРѕРєРё Рё Scale, РґР»СЏ
-  // РєР°СЂС‚РёРЅРєРё вЂ” 0 (DrawPlane СѓР¶Рµ С†РµРЅС‚СЂРёСЂСѓРµС‚ quad РЅР° (X,Y,Z)).
+  // ---- Origin гизмо = визуальный центр объекта ----
+  // GT_GetCenterOffset возвращает half-width / half-height в локальных
+  // world-units. Для текста — на основе текущей строки и Scale, для
+  // картинки — 0 (DrawPlane уже центрирует quad на (X,Y,Z)).
   GT_GetCenterOffset(HalfWWorld, HalfHWorld);
 
-  // Р•СЃР»Рё РІС‹Р±СЂР°РЅРЅС‹Р№ С‚РµРєСЃС‚ РїСЂРёРЅР°РґР»РµР¶РёС‚ РіСЂСѓРїРїРµ вЂ” СЃРЅР°С‡Р°Р»Р° РїСЂРёРјРµРЅСЏРµРј РіСЂСѓРїРїРѕРІРѕР№
-  // С‚СЂР°РЅСЃС„РѕСЂРј, С‡С‚РѕР±С‹ РіРёР·РјРѕ РѕРєР°Р·Р°Р»РѕСЃСЊ РЅР° С‚РѕРј Р¶Рµ РјРµСЃС‚Рµ, РіРґРµ СЂРµРЅРґРµСЂРёС‚СЃСЏ СЌР»РµРјРµРЅС‚.
-  // РћСЃРё РіРёР·РјРѕ РїРѕСЃР»Рµ undo-rotation Р±СѓРґСѓС‚ РІ group-space: drag X РґРІРёРіР°РµС‚ Р»РѕРєР°Р»СЊРЅС‹Р№ X
-  // СЌР»РµРјРµРЅС‚Р° РІРґРѕР»СЊ РѕСЃРё X РіСЂСѓРїРїС‹ вЂ” РІРёР·СѓР°Р»СЊРЅРѕ СЃРѕРІРїР°РґР°РµС‚.
+  // Если выбранный текст принадлежит группе — сначала применяем групповой
+  // трансформ, чтобы гизмо оказалось на том же месте, где рендерится элемент.
+  // Оси гизмо после undo-rotation будут в group-space: drag X двигает локальный X
+  // элемента вдоль оси X группы — визуально совпадает.
   if (GizmoTargetKind = gtkText) and (CustomTextSelectedIdx >= 0) and
      (CustomTextSelectedIdx < Length(CustomTexts)) then
   begin
@@ -2269,8 +2400,8 @@ begin
     end;
   end;
 
-  // РњР°С‚СЂРёС‡РЅС‹Р№ С‚СЂСЋРє: T(anchor) * R * T(local_offset) * R^-1.
-  // в†’ origin СЃРґРІРёРЅСѓС‚ РЅР° R * (HalfW, HalfH, 0), Р° РѕСЃРё РѕСЃС‚Р°СЋС‚СЃСЏ РІ parent-space.
+  // Матричный трюк: T(anchor) * R * T(local_offset) * R^-1.
+  // > origin сдвинут на R * (HalfW, HalfH, 0), а оси остаются в parent-space.
   Position3D(PosX, PosY, PosZ);
   RotateX(RotX); RotateY(RotY); RotateZ(RotZ);
   glTranslatef(HalfWWorld, HalfHWorld, 0);
@@ -2279,8 +2410,8 @@ begin
   SetTexture(0);
 
   // -----------------------------------------------------------------------
-  // РЎРќРђР§РђР›Рђ вЂ” РєСЌС€РёСЂСѓРµРј РІСЃРµ СЌРєСЂР°РЅРЅС‹Рµ РїРѕР·РёС†РёРё (Get2DPos РЅРµР»СЊР·СЏ Р·РІР°С‚СЊ РІРЅСѓС‚СЂРё
-  // glBegin/glEnd вЂ” СЌС‚Рѕ UB РІ OpenGL, gluProject РІРѕР·РІСЂР°С‰Р°РµС‚ РјСѓСЃРѕСЂ).
+  // СНАЧАЛА — кэшируем все экранные позиции (Get2DPos нельзя звать внутри
+  // glBegin/glEnd — это UB в OpenGL, gluProject возвращает мусор).
   // -----------------------------------------------------------------------
   V.X := 0; V.Y := 0; V.Z := 0;
   GizmoOriginScreen := Get2DPos(V);
@@ -2297,21 +2428,21 @@ begin
   else // gmRotate
   begin
     R := GIZMO_ROTATE_RADIUS;
-    // РљРѕР»СЊС†Рѕ X (РїР»РѕСЃРєРѕСЃС‚СЊ YZ)
+    // Кольцо X (плоскость YZ)
     for i := 0 to GIZMO_RING_SAMPLES - 1 do
     begin
       Theta := i * 2 * PI / GIZMO_RING_SAMPLES;
       V.X := 0; V.Y := R * Cos(Theta); V.Z := R * Sin(Theta);
       GizmoRingScreen[GIZMO_AXIS_X, i] := Get2DPos(V);
     end;
-    // РљРѕР»СЊС†Рѕ Y (РїР»РѕСЃРєРѕСЃС‚СЊ XZ)
+    // Кольцо Y (плоскость XZ)
     for i := 0 to GIZMO_RING_SAMPLES - 1 do
     begin
       Theta := i * 2 * PI / GIZMO_RING_SAMPLES;
       V.X := R * Cos(Theta); V.Y := 0; V.Z := R * Sin(Theta);
       GizmoRingScreen[GIZMO_AXIS_Y, i] := Get2DPos(V);
     end;
-    // РљРѕР»СЊС†Рѕ Z (РїР»РѕСЃРєРѕСЃС‚СЊ XY)
+    // Кольцо Z (плоскость XY)
     for i := 0 to GIZMO_RING_SAMPLES - 1 do
     begin
       Theta := i * 2 * PI / GIZMO_RING_SAMPLES;
@@ -2321,11 +2452,11 @@ begin
   end;
 
   // -----------------------------------------------------------------------
-  // РўР•РџР•Р Р¬ вЂ” СЂРµРЅРґРµСЂРёРј РІСЃС‘ Р±РµР· РІС‹Р·РѕРІРѕРІ Get2DPos.
+  // ТЕПЕРЬ — рендерим всё без вызовов Get2DPos.
   // -----------------------------------------------------------------------
   if (GizmoMode = gmTranslate) or (GizmoMode = gmScale) then
   begin
-    // Р›РёРЅРёРё-РѕСЃРё (С‡СѓС‚СЊ С‚РѕР»С‰Рµ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹С… вЂ” Р»СѓС‡С€Рµ РІРёРґРЅРѕ РёР·РґР°Р»РµРєР°).
+    // Линии-оси (чуть толще оригинальных — лучше видно издалека).
     Color3D(GizmoAxisColor(GIZMO_AXIS_X), 255, False, 0.0);
     DrawLine(0, 0, 0, GIZMO_ARROW_LEN, 0, 0, 3.5, True);
     Color3D(GizmoAxisColor(GIZMO_AXIS_Y), 255, False, 0.0);
@@ -2333,12 +2464,12 @@ begin
     Color3D(GizmoAxisColor(GIZMO_AXIS_Z), 255, False, 0.0);
     DrawLine(0, 0, 0, 0, 0, GIZMO_ARROW_LEN, 3.5, True);
 
-    // РљСѓР±РёРєРё РЅР° РєРѕРЅС†Р°С…. glPushMatrix/glPopMatrix РІРѕРєСЂСѓРі РєР°Р¶РґРѕРіРѕ, С‡С‚РѕР±С‹
-    // glTranslatef'С‹ РќР• СЃСѓРјРјРёСЂРѕРІР°Р»РёСЃСЊ (DrawCube СЃР°Рј РґРµР»Р°РµС‚ push/scale/pop).
+    // Кубики на концах. glPushMatrix/glPopMatrix вокруг каждого, чтобы
+    // glTranslatef'ы НЕ суммировались (DrawCube сам делает push/scale/pop).
     if GizmoMode = gmTranslate then BoxSize := GIZMO_BOX_TRANSLATE
     else BoxSize := GIZMO_BOX_SCALE;
 
-    // РђРєС‚РёРІРЅС‹Р№/hover-РєСѓР±РёРє С‡СѓС‚СЊ Р±РѕР»СЊС€Рµ вЂ” РґР°С‘Рј С‚Р°РєС‚РёР»СЊРЅС‹Р№ feedback.
+    // Активный/hover-кубик чуть больше — даём тактильный feedback.
     Color3D(GizmoAxisColor(GIZMO_AXIS_X), 255, False, 0.0);
     glPushMatrix;
       glTranslatef(GIZMO_ARROW_LEN, 0, 0);
@@ -2366,17 +2497,17 @@ begin
         DrawCube(BoxSize, BoxSize, BoxSize);
     glPopMatrix;
 
-    // Р¦РµРЅС‚СЂР°Р»СЊРЅС‹Р№ В«СЃРІРѕР±РѕРґРЅС‹Р№В» С…СЌРЅРґР» СѓР±СЂР°РЅ вЂ” РѕРЅ РїРµСЂРµРєСЂС‹РІР°Р» СЃР°Рј СЂРµРґР°РєС‚РёСЂСѓРµРјС‹Р№
-    // С‚РµРєСЃС‚РѕРІС‹Р№ СЌР»РµРјРµРЅС‚. Free-move С‡РµСЂРµР· GIZMO_AXIS_VIEW С‚РѕР¶Рµ РѕС‚РєР»СЋС‡С‘РЅ РІ
-    // PickGizmoAxis РЅРёР¶Рµ.
+    // Центральный «свободный» хэндл убран — он перекрывал сам редактируемый
+    // текстовый элемент. Free-move через GIZMO_AXIS_VIEW тоже отключён в
+    // PickGizmoAxis ниже.
   end
   else // gmRotate
   begin
     R := GIZMO_ROTATE_RADIUS;
-    // РђРєС‚РёРІРЅРѕРµ/hover-РєРѕР»СЊС†Рѕ С‚РѕР»С‰Рµ вЂ” Р»СѓС‡С€Рµ РІРёРґРЅРѕ, С‡С‚Рѕ РІС‹Р±СЂР°РЅРѕ.
+    // Активное/hover-кольцо толще — лучше видно, что выбрано.
     glLineWidth(2.0);
 
-    // РљРѕР»СЊС†Рѕ X (YZ)
+    // Кольцо X (YZ)
     for i := 0 to GIZMO_RING_SAMPLES - 1 do
     begin
       Theta := i * 2 * PI / GIZMO_RING_SAMPLES;
@@ -2392,7 +2523,7 @@ begin
         glVertex3f(RingV[i].X, RingV[i].Y, RingV[i].Z);
     glEnd;
 
-    // РљРѕР»СЊС†Рѕ Y (XZ)
+    // Кольцо Y (XZ)
     for i := 0 to GIZMO_RING_SAMPLES - 1 do
     begin
       Theta := i * 2 * PI / GIZMO_RING_SAMPLES;
@@ -2408,7 +2539,7 @@ begin
         glVertex3f(RingV[i].X, RingV[i].Y, RingV[i].Z);
     glEnd;
 
-    // РљРѕР»СЊС†Рѕ Z (XY)
+    // Кольцо Z (XY)
     for i := 0 to GIZMO_RING_SAMPLES - 1 do
     begin
       Theta := i * 2 * PI / GIZMO_RING_SAMPLES;
@@ -2433,12 +2564,12 @@ begin
 
   GizmoCacheValid := True;
 
-  // 2D-РѕРІРµСЂР»РµР№: С†РёС„СЂС‹/Р°СЂРєР°/РїРѕРґСЃРєР°Р·РєРё. Р‘РµР·РѕРїР°СЃРЅРѕ РІС‹Р·С‹РІР°С‚СЊ РїРѕСЃР»Рµ EndObj3D вЂ”
-  // Begin2D/End2D СЃР°РјРё РІРѕСЃСЃС‚Р°РЅР°РІР»РёРІР°СЋС‚ СЃРѕСЃС‚РѕСЏРЅРёРµ GL.
+  // 2D-оверлей: цифры/арка/подсказки. Безопасно вызывать после EndObj3D —
+  // Begin2D/End2D сами восстанавливают состояние GL.
   DrawGizmoOverlay2D;
 end;
 
-// РљРІР°РґСЂР°С‚ СЂР°СЃСЃС‚РѕСЏРЅРёСЏ РѕС‚ С‚РѕС‡РєРё РґРѕ РѕС‚СЂРµР·РєР° РІ 2D вЂ” РґР»СЏ С€РёСЂРѕРєРѕРіРѕ РїРёРєР° РїРѕ РѕСЃРё.
+// Квадрат расстояния от точки до отрезка в 2D — для широкого пика по оси.
 function DistPointToSegmentSq(PX, PY, AX, AY, BX, BY: Integer): Integer;
 var
   ABX, ABY, APX, APY: Integer;
@@ -2476,9 +2607,9 @@ begin
   Result := Sqr(P.X - X) + Sqr(P.Y - Y);
 end;
 
-// РљР°РєСѓСЋ РѕСЃСЊ РіРёР·РјРѕ РјС‹С€СЊ СЃРµР№С‡Р°СЃ В«РЅР°РєСЂС‹РІР°РµС‚В». РџСЂРёРѕСЂРёС‚РµС‚: С†РµРЅС‚СЂР°Р»СЊРЅС‹Р№ С…СЌРЅРґР»
-// (С‚РѕР»СЊРєРѕ РІ translate) в†’ РѕСЃРё/РєРѕР»СЊС†Р°. Translate/Scale вЂ” РїРёРє РїРѕ Р»РёРЅРёРё originв†’tip.
-// Rotate вЂ” РїРёРє РїРѕ Р±Р»РёР¶Р°Р№С€РµР№ С‚РѕС‡РєРµ РєРѕР»СЊС†Р° (32 СЃРµРјРїР»Р° РЅР° РєР°Р¶РґРѕРµ).
+// Какую ось гизмо мышь сейчас «накрывает». Приоритет: центральный хэндл
+// (только в translate) > оси/кольца. Translate/Scale — пик по линии origin>tip.
+// Rotate — пик по ближайшей точке кольца (32 семпла на каждое).
 function PickGizmoAxis(MX, MY: Integer): Integer;
 var
   i, j, d, bestD, best: Integer;
@@ -2486,8 +2617,9 @@ begin
   Result := GIZMO_AXIS_NONE;
   if not GizmoCacheValid then Exit;
 
-  // Р¦РµРЅС‚СЂР°Р»СЊРЅС‹Р№ С…СЌРЅРґР» (free-move, GIZMO_AXIS_VIEW) РѕС‚РєР»СЋС‡С‘РЅ вЂ” РѕРЅ РїРµСЂРµРєСЂС‹РІР°Р»
-  // СЃР°Рј СЂРµРґР°РєС‚РёСЂСѓРµРјС‹Р№ С‚РµРєСЃС‚РѕРІС‹Р№ СЌР»РµРјРµРЅС‚. РџРµСЂРµРјРµС‰РµРЅРёРµ РґРµР»Р°РµС‚СЃСЏ РѕСЃСЏРјРё XYZ.
+  if (GizmoMode=gmTranslate) and
+     (Hypot(MX-GizmoOriginScreen.X,MY-GizmoOriginScreen.Y)<=GIZMO_PICK_CENTER_R+5) then
+  begin Result:=GIZMO_AXIS_VIEW;Exit end;
 
   best := GIZMO_AXIS_NONE;
   bestD := GIZMO_PICK_RADIUS * GIZMO_PICK_RADIUS;
@@ -2523,16 +2655,22 @@ begin
 end;
 
 procedure GizmoStartDrag(MX, MY, AxisIdx: Integer);
+var cx,cy:GLdouble;
 begin
   if not GT_Valid then Exit;
 
+  DragBasisReady:=False;
+  if (AxisIdx=GIZMO_AXIS_VIEW) and (GizmoTargetKind=gtkText) and (CustomTexts[CustomTextSelectedIdx].GroupIdx<0) then begin
+    ReadViewBasis;
+    DragBasisReady:=gluProject(GT_X,GT_Y,GT_Z,DragModel,DragProjection,DragViewport,@cx,@cy,@DragDepth)<>0
+  end;
   GizmoDragging := True;
   GizmoActiveAxis := AxisIdx;
   GizmoDragMouseStartX := MX;
   GizmoDragMouseStartY := MY;
 
-  // РџРѕР»РЅС‹Р№ СЃРЅРёРјРѕРє С‚СЂР°РЅСЃС„РѕСЂРјР° РЅР° РЅР°С‡Р°Р»Рѕ drag вЂ” С‡С‚РѕР±С‹ Esc РјРѕРі РѕС‚РєР°С‚РёС‚СЊ РІСЃС‘.
-  // Р§РµСЂРµР· GT_* вЂ” СЂР°Р±РѕС‚Р°РµС‚ Рё СЃ С‚РµРєСЃС‚Р°РјРё, Рё СЃ РєР°СЂС‚РёРЅРєР°РјРё.
+  // Полный снимок трансформа на начало drag — чтобы Esc мог откатить всё.
+  // Через GT_* — работает и с текстами, и с картинками.
   GizmoCancelX     := GT_X;
   GizmoCancelY     := GT_Y;
   GizmoCancelZ     := GT_Z;
@@ -2543,8 +2681,8 @@ begin
 
   if GizmoMode = gmTranslate then
   begin
-    // X/Y/Z РїРѕ РѕР±С‹С‡РЅРѕР№ РѕСЃРё Р»РёР±Рѕ РїРѕ С†РµРЅС‚СЂСѓ (free-move) вЂ” Рё РІ С‚РѕРј Рё РІ РґСЂСѓРіРѕРј
-    // СЃР»СѓС‡Р°Рµ Р·Р°РїРѕРјРёРЅР°РµРј СЃС‚Р°СЂС‚РѕРІС‹Рµ РїРѕР·РёС†РёРё РїРѕ РІСЃРµРј С‚СЂС‘Рј РѕСЃСЏРј.
+    // X/Y/Z по обычной оси либо по центру (free-move) — и в том и в другом
+    // случае запоминаем стартовые позиции по всем трём осям.
     GizmoDragValueStart[0] := GT_X;
     GizmoDragValueStart[1] := GT_Y;
     GizmoDragValueStart[2] := GT_Z;
@@ -2554,7 +2692,7 @@ begin
     GizmoDragValueStart[0] := GT_RX;
     GizmoDragValueStart[1] := GT_RY;
     GizmoDragValueStart[2] := GT_RZ;
-    // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ angular tracking: Р·Р°РїРѕРјРёРЅР°РµРј СѓРіРѕР» РѕС‚ С†РµРЅС‚СЂР° РіРёР·РјРѕ РґРѕ РєСѓСЂСЃРѕСЂР°.
+    // Инициализация angular tracking: запоминаем угол от центра гизмо до курсора.
     GizmoRotStartAngle := ArcTan2(MY - GizmoOriginScreen.Y, MX - GizmoOriginScreen.X);
     GizmoRotPrevAngle := GizmoRotStartAngle;
     GizmoRotAccum := 0.0;
@@ -2563,9 +2701,9 @@ begin
     GizmoDragScaleStart := GT_Scale;
 end;
 
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ РјРёСЂРѕРІРѕР№ СЃРґРІРёРі РїРѕ РѕСЃРё axis_idx (0/1/2) РґР»СЏ С‚РµРєСѓС‰РµРіРѕ РєСѓСЂСЃРѕСЂР°.
-// РЎС‡РёС‚Р°РµС‚ signed-projection СЌРєСЂР°РЅРЅРѕРіРѕ РґРµР»СЊС‚Р° (DX,DY) РЅР° screen-axis.
-// РџСЂРёРјРµРЅСЏРµС‚ Ctrl-precision Рё Shift-snap.
+// Возвращает мировой сдвиг по оси axis_idx (0/1/2) для текущего курсора.
+// Считает signed-projection экранного дельта (DX,DY) на screen-axis.
+// Применяет Ctrl-precision и Shift-snap.
 function GizmoTranslateDelta(AxisIdx, DX, DY: Integer): Single;
 var
   AxisVecX, AxisVecY: Single;
@@ -2579,7 +2717,7 @@ begin
   AxisLenSq := AxisVecX * AxisVecX + AxisVecY * AxisVecY;
   if AxisLenSq < 4 then Exit;
   DotI := DX * AxisVecX + DY * AxisVecY;
-  // pixels_along / axis_len, Р·Р°С‚РµРј * world_per_pixel = (1/axis_len) * GIZMO_ARROW_LEN
+  // pixels_along / axis_len, затем * world_per_pixel = (1/axis_len) * GIZMO_ARROW_LEN
   WorldDelta := (DotI / AxisLenSq) * GIZMO_ARROW_LEN;
   if GizmoCtrlHeld  then WorldDelta := WorldDelta * GIZMO_PRECISION_FACTOR;
   if GizmoShiftHeld then WorldDelta := GizmoSnap(WorldDelta, GIZMO_SNAP_TRANSLATE);
@@ -2591,29 +2729,40 @@ var
   DX, DY: Integer;
   WorldDelta, AngleDelta, ScaleFactor, NewScale: Single;
   AxisVecX, AxisVecY, AxisLenSq, DotI, PixelsAlongAxis: Single;
-  // Р”Р»СЏ view-handle (free-2D translate): РІС‹Р±РёСЂР°РµРј 2 РЅР°РёР±РѕР»РµРµ В«СЌРєСЂР°РЅРЅС‹С…В» РѕСЃРё
-  // (СЃ РЅР°РёР±РѕР»СЊС€РµР№ РґР»РёРЅРѕР№ screen-РїСЂРѕРµРєС†РёРё), СЂРµС€Р°РµРј 2x2 СЃРёСЃС‚РµРјСѓ, С‚СЂРµС‚СЊСЏ = 0.
+  // Для view-handle (free-2D translate): выбираем 2 наиболее «экранных» оси
+  // (с наибольшей длиной screen-проекции), решаем 2x2 систему, третья = 0.
   Sx0, Sy0, Sx1, Sy1, Sx2, Sy2: Single;
   Len0, Len1, Len2: Single;
   AxA, AxB, AxSkip: Integer;
   Det, A, B: Single;
   DeltaA, DeltaB: Single;
   DAxis: array[0..2] of Single;
+  va,vb:TVertex;
 begin
   if (GizmoActiveAxis = GIZMO_AXIS_NONE) or (not GT_Valid) then Exit;
   if not GizmoCacheValid then Exit;
 
   DX := MX - GizmoDragMouseStartX;
   DY := MY - GizmoDragMouseStartY;
+  if DragBasisReady and (GizmoActiveAxis=GIZMO_AXIS_VIEW) and (GizmoMode=gmTranslate) then begin
+    if GizmoCtrlHeld then begin DX:=Round(DX*GIZMO_PRECISION_FACTOR); DY:=Round(DY*GIZMO_PRECISION_FACTOR) end;
+    if OnViewPlane(GizmoDragMouseStartX,GizmoDragMouseStartY,DragDepth,va) and
+       OnViewPlane(GizmoDragMouseStartX+DX,GizmoDragMouseStartY+DY,DragDepth,vb) then begin
+      DAxis[0]:=vb.X-va.X; DAxis[1]:=vb.Y-va.Y; DAxis[2]:=vb.Z-va.Z;
+      if GizmoShiftHeld then for AxA:=0 to 2 do DAxis[AxA]:=GizmoSnap(DAxis[AxA],GIZMO_SNAP_TRANSLATE);
+      GT_SetX(GizmoCancelX+DAxis[0]); GT_SetY(GizmoCancelY+DAxis[1]); GT_SetZ(GizmoCancelZ+DAxis[2])
+    end;
+    Exit
+  end;
 
   case GizmoMode of
     gmTranslate:
     begin
       if GizmoActiveAxis = GIZMO_AXIS_VIEW then
       begin
-        // Free-move РІ РїР»РѕСЃРєРѕСЃС‚Рё СЌРєСЂР°РЅР°: РїСЂРѕРїСѓСЃРєР°РµРј РѕСЃСЊ, РЅР°РёР±РѕР»РµРµ
-        // В«СѓС…РѕРґСЏС‰СѓСЋ РѕС‚ РєР°РјРµСЂС‹В» (СЃ РЅР°РёРјРµРЅСЊС€РµР№ РґР»РёРЅРѕР№ screen-РїСЂРѕРµРєС†РёРё),
-        // СЂРµС€Р°РµРј 2x2-СЃРёСЃС‚РµРјСѓ РїРѕ РґРІСѓРј РѕСЃС‚Р°РІС€РёРјСЃСЏ.
+        // Free-move в плоскости экрана: пропускаем ось, наиболее
+        // «уходящую от камеры» (с наименьшей длиной screen-проекции),
+        // решаем 2x2-систему по двум оставшимся.
         Sx0 := GizmoTipScreen[0].X - GizmoOriginScreen.X;
         Sy0 := GizmoTipScreen[0].Y - GizmoOriginScreen.Y;
         Sx1 := GizmoTipScreen[1].X - GizmoOriginScreen.X;
@@ -2637,7 +2786,7 @@ begin
                (GizmoTipScreen[AxB].X - GizmoOriginScreen.X);
         if Abs(Det) < 4.0 then
         begin
-          // Р’С‹СЂРѕРґРёРІС€РёР№СЃСЏ СЃР»СѓС‡Р°Р№ (РґРІРµ РѕСЃРё РїРѕС‡С‚Рё РїР°СЂР°Р»Р»РµР»СЊРЅС‹) вЂ” fallback РЅР° РѕРґРЅСѓ РѕСЃСЊ.
+          // Выродившийся случай (две оси почти параллельны) — fallback на одну ось.
           DeltaA := GizmoTranslateDelta(AxA, DX, DY);
           DAxis[AxA] := DeltaA; DAxis[AxB] := 0; DAxis[AxSkip] := 0;
         end
@@ -2677,24 +2826,24 @@ begin
     end;
     gmRotate:
     begin
-      // РЈРіРѕР» РєСѓСЂСЃРѕСЂР° РѕС‚ С†РµРЅС‚СЂР° РіРёР·РјРѕ (РІ СЌРєСЂР°РЅРЅС‹С… РїРёРєСЃРµР»СЏС…). РљР°Р¶РґС‹Р№ С‚РёРє Р±РµСЂС‘Рј
-      // РїСЂРёСЂР°С‰РµРЅРёРµ РїСЂРѕС€Р»РѕРіРѕ СѓРіР»Р°, РґРµР»Р°РµРј unwrap (С‡РµСЂРµР· В±ПЂ), Рё Р°РєРєСѓРјСѓР»РёСЂСѓРµРј.
-      // РўР°Рє РґСЂР°Рі СЃР»РµРґСѓРµС‚ Р·Р° РєСЂСѓРіРѕРІС‹Рј РґРІРёР¶РµРЅРёРµРј РјС‹С€Рё вЂ” РєР°Рє РІ Р‘Р»РµРЅРґРµСЂРµ.
+      // Угол курсора от центра гизмо (в экранных пикселях). Каждый тик берём
+      // приращение прошлого угла, делаем unwrap (через ±?), и аккумулируем.
+      // Так драг следует за круговым движением мыши — как в Блендере.
       AngleDelta := ArcTan2(MY - GizmoOriginScreen.Y, MX - GizmoOriginScreen.X) - GizmoRotPrevAngle;
       if AngleDelta >  PI then AngleDelta := AngleDelta - 2 * PI;
       if AngleDelta < -PI then AngleDelta := AngleDelta + 2 * PI;
-      // Ctrl: РґРµР»СЊС‚Р° РјРµРґР»РµРЅРЅРµРµ РЅР° РєР°Р¶РґС‹Р№ С‚РёРє вЂ” РјС‹С€СЊ РґРІРёР¶РµС‚СЃСЏ Р±С‹СЃС‚СЂРµРµ, РїРѕРІРѕСЂРѕС‚ С‚РѕРЅРєРёР№.
+      // Ctrl: дельта медленнее на каждый тик — мышь движется быстрее, поворот тонкий.
       if GizmoCtrlHeld then AngleDelta := AngleDelta * GIZMO_PRECISION_FACTOR;
       GizmoRotAccum := GizmoRotAccum + AngleDelta;
       GizmoRotPrevAngle := ArcTan2(MY - GizmoOriginScreen.Y, MX - GizmoOriginScreen.X);
-      // РџСЂРµРѕР±СЂР°Р·СѓРµРј РЅР°РєРѕРїР»РµРЅРЅС‹Р№ СѓРіРѕР» РІ РіСЂР°РґСѓСЃС‹ вЂ” РЅР°С€Рё RX/RY/RZ РІ РіСЂР°РґСѓСЃР°С….
+      // Преобразуем накопленный угол в градусы — наши RX/RY/RZ в градусах.
       AngleDelta := GizmoRotAccum * 180.0 / PI;
-      // Snap: РїСЂРёРјРµРЅСЏРµС‚СЃСЏ Рє РёС‚РѕРіРѕРІРѕРјСѓ offset'Сѓ, Р° РЅРµ Рє РєР°Р¶РґРѕРјСѓ РїСЂРёСЂР°С‰РµРЅРёСЋ,
-      // РёРЅР°С‡Рµ РїСЂРё Ctrl/РјРµР»РєРёС… РґРІРёР¶РµРЅРёСЏС… РЅРёС‡РµРіРѕ РЅРµ РґРІРёРіР°Р»РѕСЃСЊ Р±С‹.
+      // Snap: применяется к итоговому offset'у, а не к каждому приращению,
+      // иначе при Ctrl/мелких движениях ничего не двигалось бы.
       if GizmoShiftHeld then AngleDelta := GizmoSnap(AngleDelta, GIZMO_SNAP_ROTATE);
-      // РЎРІР°Рї СЂРѕС‚Р°С†РёРё Yв†”Z: РєР»РёРє РїРѕ Р·РµР»С‘РЅРѕРјСѓ (Y) РєРѕР»СЊС†Сѓ РєСЂСѓС‚РёС‚ RZ, РїРѕ СЃРёРЅРµРјСѓ (Z)
-      // РєРѕР»СЊС†Сѓ вЂ” RY. Р­С‚Рѕ РґР°С‘С‚ РѕР¶РёРґР°РµРјРѕРµ РІРёР·СѓР°Р»СЊРЅРѕРµ РїРѕРІРµРґРµРЅРёРµ РґР»СЏ С‚РµРєСЃС‚РѕРІ
-      // СЃ Р±Р°Р·РѕРІС‹Рј RX = -90 (РєРѕРіРґР° С‚РµРєСЃС‚ Р»РµР¶РёС‚ РЅР° РїРѕР»Сѓ РєР°Р±РёРЅС‹).
+      // Свап ротации Y-Z: клик по зелёному (Y) кольцу крутит RZ, по синему (Z)
+      // кольцу — RY. Это даёт ожидаемое визуальное поведение для текстов
+      // с базовым RX = -90 (когда текст лежит на полу кабины).
       case GizmoActiveAxis of
         GIZMO_AXIS_X: GT_SetRX(GizmoDragValueStart[0] + AngleDelta);
         GIZMO_AXIS_Y: GT_SetRZ(GizmoDragValueStart[2] + AngleDelta);
@@ -2703,11 +2852,11 @@ begin
     end;
     gmScale:
     begin
-      // Р”РІРѕР№РЅРѕР№ СЂРµР¶РёРј:
-      //  вЂў signed projection РІРґРѕР»СЊ ScreenAxis РІС‹Р±СЂР°РЅРЅРѕР№ РѕСЃРё
-      //    (drag tip-РєСѓР±РёРєР° РЅР°СЂСѓР¶Сѓ = Р±РѕР»СЊС€Рµ, РІРЅСѓС‚СЂСЊ Рє С†РµРЅС‚СЂСѓ = РјРµРЅСЊС€Рµ).
-      //  вЂў СЃ Ctrl/Shift вЂ” РїРѕРІРµРґРµРЅРёРµ В«РєР°Рє Сѓ translateВ».
-      // ScaleFactor = 1 + РїСЂРѕРµРєС†РёСЏ_РІ_РїРёРєСЃ / РґР»РёРЅР°_РѕСЃРё_РІ_РїРёРєСЃ
+      // Двойной режим:
+      //  • signed projection вдоль ScreenAxis выбранной оси
+      //    (drag tip-кубика наружу = больше, внутрь к центру = меньше).
+      //  • с Ctrl/Shift — поведение «как у translate».
+      // ScaleFactor = 1 + проекция_в_пикс / длина_оси_в_пикс
       //             = 1 + DotI / AxisLenSq
       if (GizmoActiveAxis >= 0) and (GizmoActiveAxis <= 2) then
       begin
@@ -2721,7 +2870,7 @@ begin
       end
       else
       begin
-        // Fallback (РЅР° РІСЃСЏРєРёР№ СЃР»СѓС‡Р°Р№) вЂ” СЃС‚Р°СЂР°СЏ РіРѕСЂРёР·РѕРЅС‚Р°Р»СЊРЅР°СЏ Р»РѕРіРёРєР°.
+        // Fallback (на всякий случай) — старая горизонтальная логика.
         ScaleFactor := 1.0 + DX * 0.005;
       end;
 
@@ -2735,14 +2884,14 @@ begin
       GT_SetScale(NewScale);
     end;
   end;
-  // РЎР»Р°Р№РґРµСЂС‹ РІ Locomotive РѕРєРЅРµ РµСЃС‚СЊ С‚РѕР»СЊРєРѕ РґР»СЏ С‚РµРєСЃС‚РѕРІ; РµСЃР»Рё РІС‹Р±СЂР°РЅ С‚РµРєСЃС‚ вЂ”
-  // Р·РµСЂРєР°Р»РёРј. Р”Р»СЏ РєР°СЂС‚РёРЅРѕРє UI РїРѕРєР° С‡РµСЂРµР· РєР°СЂС‚РѕС‡РєРё РІ DevEditor (РЅРµС‚ СЃР»Р°Р№РґРµСЂРѕРІ).
+  // Слайдеры в Locomotive окне есть только для текстов; если выбран текст —
+  // зеркалим. Для картинок UI пока через карточки в DevEditor (нет слайдеров).
   if GizmoTargetKind = gtkText then
     SyncSlidersFromSelected;
 end;
 
-// РћС‚РєР°С‚ drag'Р° вЂ” РІРѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РІСЃРµ РїРѕР»СЏ РїРѕ СЃРЅСЌРїС€РѕС‚Сѓ, РєРѕС‚РѕСЂС‹Р№ СЃРґРµР»Р°Р»Рё
-// РІ GizmoStartDrag. Р—РѕРІС‘С‚СЃСЏ РёР· UpdateGizmoFrameRA3 РїСЂРё РЅР°Р¶Р°С‚РёРё Esc.
+// Откат drag'а — восстанавливаем все поля по снэпшоту, который сделали
+// в GizmoStartDrag. Зовётся из UpdateGizmoFrameRA3 при нажатии Esc.
 procedure GizmoCancelDrag;
 begin
   if not GizmoDragging then Exit;
@@ -2762,16 +2911,16 @@ begin
   GizmoActiveAxis := GIZMO_AXIS_NONE;
 end;
 
-// Per-frame state machine вЂ” РєРѕРїРёСЏ РїР°С‚С‚РµСЂРЅР° Р Рђ-3 РєРѕРЅС‚СЂРѕР»Р»РµСЂР°. Р’С‹Р·С‹РІР°РµС‚СЃСЏ РёР· RA3.DrawRA3
-// РєР°Р¶РґС‹Р№ РєР°РґСЂ; С‡РёС‚Р°РµС‚ РјС‹С€СЊ РЅР°РїСЂСЏРјСѓСЋ (MoveXcoord/MoveYcoord + GetAsyncKeyState),
-// РїРѕСЌС‚РѕРјСѓ СЂР°Р±РѕС‚Р°РµС‚ Р‘Р•Р— РѕС‚РєСЂС‹С‚РѕРіРѕ F12-РјРµРЅСЋ. РЎР°РјР° Р·РѕРІС‘С‚ ApplyMenuPatch/RemoveMenuPatch
-// РїСЂРё hover/drag вЂ” С‚РѕС‡РЅРѕ РєР°Рє UpdateHover РґР»СЏ РєРѕРЅС‚СЂРѕР»Р»РµСЂР°.
+// Per-frame state machine — копия паттерна РА-3 контроллера. Вызывается из RA3.DrawRA3
+// каждый кадр; читает мышь напрямую (MoveXcoord/MoveYcoord + GetAsyncKeyState),
+// поэтому работает БЕЗ открытого F12-меню. Сама зовёт ApplyMenuPatch/RemoveMenuPatch
+// при hover/drag — точно как UpdateHover для контроллера.
 procedure UpdateGizmoFrameRA3;
 var
   MX, MY: Integer;
   LMB, EscNow: Boolean;
 begin
-  // РќРµС‚ РІС‹Р±СЂР°РЅРЅРѕРіРѕ РѕР±СЉРµРєС‚Р° (С‚РµРєСЃС‚ РёР»Рё РєР°СЂС‚РёРЅРєР°) вЂ” РїРѕРіР°СЃРёС‚СЊ РІСЃС‘.
+  // Нет выбранного объекта (текст или картинка) — погасить всё.
   if not GT_Valid then
   begin
     HoveredGizmoAxis := GIZMO_AXIS_NONE;
@@ -2780,7 +2929,7 @@ begin
       GizmoDragging := False;
       GizmoActiveAxis := GIZMO_AXIS_NONE;
     end;
-    // ZDS-Booster: hover-РїР°С‚С‡ ($743B9E NOP) РґР»СЏ РіРёР·РјРѕ РѕС‚РєР»СЋС‡С‘РЅ.
+    // ZDS-Booster: hover-патч ($743B9E NOP) для гизмо отключён.
     GizmoLastLMB := False;
     GizmoLastEsc := False;
     Exit;
@@ -2798,7 +2947,10 @@ begin
   LMB := (GetAsyncKeyState(VK_LBUTTON) and $8000) <> 0;
   EscNow := (GetAsyncKeyState(VK_ESCAPE) and $8000) <> 0;
 
-  // Esc РІРѕ РІСЂРµРјСЏ drag в†’ РѕС‚РєР°С‚.
+  if not GizmoDragging and not MenuVisible and EscNow and not GizmoLastEsc then begin
+    GT_DeselectAll; GizmoCacheValid:=False;HoveredGizmoAxis:=-1;Exit
+  end;
+  // Esc во время drag > откат.
   if GizmoDragging and EscNow and (not GizmoLastEsc) then
   begin
     GizmoCancelDrag;
@@ -2809,14 +2961,14 @@ begin
   end;
   GizmoLastEsc := EscNow;
 
-  // Rising edge в†’ СЃС‚Р°СЂС‚ drag'Р° (РµСЃР»Рё РЅРµ РЅР°Рґ РѕРєРЅРѕРј РјРµРЅСЋ).
-  // DevEditor вЂ” РїРѕР»РЅРѕСЌРєСЂР°РЅРЅС‹Р№ РѕРІРµСЂР»РµР№, РЅРѕ РіРёР·РјРѕ РґРѕР»Р¶РЅРѕ СЂР°Р±РѕС‚Р°С‚СЊ РґР°Р¶Рµ РєРѕРіРґР° РѕРЅ
-  // РѕС‚РєСЂС‹С‚, РёРЅР°С‡Рµ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РІРёРґРёС‚ РіРёР·РјРѕ РЅРѕ РЅРµ РјРѕР¶РµС‚ РµРіРѕ С‚Р°СЃРєР°С‚СЊ.
+  // Rising edge > старт drag'а (если не над окном меню).
+  // DevEditor — полноэкранный оверлей, но гизмо должно работать даже когда он
+  // открыт, иначе пользователь видит гизмо но не может его таскать.
   if (not GizmoDragging) and LMB and (not GizmoLastLMB) and (HoveredGizmoAxis <> GIZMO_AXIS_NONE) then
   begin
     if MenuVisible and PointInAnyMenuWindow(MX, MY) then
     begin
-      // РљР»РёРє РїРѕРїР°Р» РІ РѕРєРЅРѕ РјРµРЅСЋ вЂ” РїСѓСЃРєР°Р№ РµРіРѕ РѕР±СЂР°Р±РѕС‚Р°РµС‚ СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓСЋС‰РёР№ РєРѕРґ.
+      // Клик попал в окно меню — пускай его обработает соответствующий код.
     end
     else
     begin
@@ -2824,15 +2976,15 @@ begin
     end;
   end;
 
-  // РџСЂРѕРґРѕР»Р¶РµРЅРёРµ drag'Р° вЂ” РєР°Р¶РґС‹Р№ С‚РёРє РїРµСЂРµСЃС‡РёС‚С‹РІР°РµРј С‚СЂР°РЅСЃС„РѕСЂРј, РќРћ РќР• РїРёС€РµРј
-  // РЅР° РґРёСЃРє (СЌС‚Рѕ РґР°РІР°Р»Рѕ 60fps Г— 3 С„Р°Р№Р»Р° = Р·Р°РјРµС‚РЅС‹Рµ Р»Р°РіРё РїСЂРё РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёРё).
-  // Р”СЂРёС„С‚ РѕС‚ LoadConfigThrottled РїР°СЂРёСЂСѓРµС‚СЃСЏ С‡РµСЂРµР· С‚РѕС‚ Р¶Рµ GizmoDragging С„Р»Р°Рі вЂ”
-  // СЃР°РјР° С„СѓРЅРєС†РёСЏ LoadConfigThrottled СЂР°РЅРѕ РІС‹С…РѕРґРёС‚ РІРѕ РІСЂРµРјСЏ drag (СЃРј. РµС‘ РєРѕРґ).
+  // Продолжение drag'а — каждый тик пересчитываем трансформ, НО НЕ пишем
+  // на диск (это давало 60fps ? 3 файла = заметные лаги при перетаскивании).
+  // Дрифт от LoadConfigThrottled парируется через тот же GizmoDragging флаг —
+  // сама функция LoadConfigThrottled рано выходит во время drag (см. её код).
   if GizmoDragging and LMB then
     GizmoApplyDrag(MX, MY);
 
-  // Falling edge в†’ РєРѕРЅРµС† drag'Р°. РћРґРёРЅ SaveConfig СЃРµР№С‡Р°СЃ С„РёРєСЃРёСЂСѓРµС‚ РёС‚РѕРіРѕРІС‹Р№
-  // С‚СЂР°РЅСЃС„РѕСЂРј РЅР° РґРёСЃРє.
+  // Falling edge > конец drag'а. Один SaveConfig сейчас фиксирует итоговый
+  // трансформ на диск.
   if GizmoDragging and (not LMB) then
   begin
     GizmoDragging := False;
@@ -2840,7 +2992,7 @@ begin
     SaveConfig;
   end;
 
-  // ZDS-Booster: hover-РїР°С‚С‡ РёРіСЂРѕРІРѕРіРѕ РјРµРЅСЋ ($743B9E NOP) РґР»СЏ РіРёР·РјРѕ РѕС‚РєР»СЋС‡С‘РЅ.
+  // ZDS-Booster: hover-патч игрового меню ($743B9E NOP) для гизмо отключён.
 
   GizmoLastLMB := LMB;
 end;
@@ -2850,7 +3002,7 @@ begin
   Result := GizmoDragging or (HoveredGizmoAxis <> GIZMO_AXIS_NONE);
 end;
 
-// Р¤СѓРЅРєС†РёСЏ Р·Р°РїРёСЃРё float Р·РЅР°С‡РµРЅРёСЏ РІ РїР°РјСЏС‚СЊ
+// Функция записи float значения в память
 procedure WriteFloatToMemory(Address: Cardinal; Value: Single);
 var
   OldProtect: Cardinal;
@@ -2865,11 +3017,11 @@ begin
       VirtualProtect(Pointer(Address), 4, OldProtect, OldProtect);
     end;
   except
-    // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
+    // Игнорируем ошибки
   end;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ С‡С‚РµРЅРёСЏ float Р·РЅР°С‡РµРЅРёСЏ РёР· РїР°РјСЏС‚Рё
+// Функция чтения float значения из памяти
 function ReadFloatFromMemory(Address: Cardinal): Single;
 var
   OldProtect: Cardinal;
@@ -2886,67 +3038,67 @@ begin
       Result := PSingle(@FloatBytes[0])^;
     end;
   except
-    // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
+    // Игнорируем ошибки
   end;
 end;
 
-// Р§С‚РµРЅРёРµ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹С… Р·РЅР°С‡РµРЅРёР№ РѕСЃРІРµС‰РµРЅРёСЏ
+// Чтение оригинальных значений освещения
 procedure ReadOriginalLightingValues;
 begin
   if LightingValuesRead then Exit;
   
-  AddToLogFile(EngineLog, 'Р§РёС‚Р°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РѕСЃРІРµС‰РµРЅРёСЏ...');
+  AddToLogFile(EngineLog, 'Читаем оригинальные значения освещения...');
   OrigMainLightValue := ReadFloatFromMemory(MainLightAddr);
   OrigAdditionalLightValue := ReadFloatFromMemory(AdditionalLightAddr);
   OrigSunOrbitValue := ReadFloatFromMemory(SunOrbitAddr);
   OrigSunHeightValue := ReadFloatFromMemory(SunHeightAddr);
   LightingValuesRead := True;
-  AddToLogFile(EngineLog, 'РћСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РѕСЃРІРµС‰РµРЅРёСЏ СЃРѕС…СЂР°РЅРµРЅС‹');
+  AddToLogFile(EngineLog, 'Оригинальные значения освещения сохранены');
 end;
 
-// Р§С‚РµРЅРёРµ РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРіРѕ Р·РЅР°С‡РµРЅРёСЏ СѓРіР»Р° РѕР±Р·РѕСЂР°
+// Чтение оригинального значения угла обзора
 procedure ReadOriginalViewAngleValues;
 begin
   if ViewAngleValuesRead then Exit;
   
-  AddToLogFile(EngineLog, 'Р§РёС‚Р°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ СѓРіР»Р° РѕР±Р·РѕСЂР°...');
+  AddToLogFile(EngineLog, 'Читаем оригинальные значения угла обзора...');
   OrigViewAngleValue := ReadFloatFromMemory(ViewAngleSliderAddr);
   ViewAngleValuesRead := True;
-  AddToLogFile(EngineLog, 'РћСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ СѓРіР»Р° РѕР±Р·РѕСЂР° СЃРѕС…СЂР°РЅРµРЅС‹');
+  AddToLogFile(EngineLog, 'Оригинальные значения угла обзора сохранены');
 end;
 
-// Р§С‚РµРЅРёРµ РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРіРѕ Р·РЅР°С‡РµРЅРёСЏ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+// Чтение оригинального значения чувствительности камеры
 procedure ReadOriginalCameraSensitivityValues;
 begin
   if CameraSensitivityValuesRead then Exit;
   
-  AddToLogFile(EngineLog, 'Р§РёС‚Р°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹...');
+  AddToLogFile(EngineLog, 'Читаем оригинальные значения чувствительности камеры...');
   OrigCameraSensitivityValue := ReadFloatFromMemory(CameraSensitivityAddr);
   CameraSensitivityValuesRead := True;
-  AddToLogFile(EngineLog, 'РћСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹ СЃРѕС…СЂР°РЅРµРЅС‹');
+  AddToLogFile(EngineLog, 'Оригинальные значения чувствительности камеры сохранены');
 end;
 
-// РџСЂРёРјРµРЅРµРЅРёРµ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+// Применение чувствительности камеры
 procedure ApplyCameraSensitivity;
 begin
   if not Settings.MainCamera or not Settings.CameraSensitivity then Exit;
   
-  AddToLogFile(EngineLog, 'РџСЂРёРјРµРЅСЏРµРј С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚СЊ РєР°РјРµСЂС‹...');
+  AddToLogFile(EngineLog, 'Применяем чувствительность камеры...');
   WriteFloatToMemory(CameraSensitivityAddr, Settings.CameraSensitivitySlider.Value);
-  AddToLogFile(EngineLog, 'Р§СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚СЊ РєР°РјРµСЂС‹ РїСЂРёРјРµРЅРµРЅР°');
+  AddToLogFile(EngineLog, 'Чувствительность камеры применена');
 end;
 
-// Р’РѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРµ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+// Восстановление чувствительности камеры
 procedure RestoreCameraSensitivity;
 begin
   if not CameraSensitivityValuesRead then Exit;
   
-  AddToLogFile(EngineLog, 'Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚СЊ РєР°РјРµСЂС‹...');
+  AddToLogFile(EngineLog, 'Восстанавливаем чувствительность камеры...');
   WriteFloatToMemory(CameraSensitivityAddr, OrigCameraSensitivityValue);
-  AddToLogFile(EngineLog, 'Р§СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚СЊ РєР°РјРµСЂС‹ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅР°');
+  AddToLogFile(EngineLog, 'Чувствительность камеры восстановлена');
 end;
 
-// РџСЂРёРјРµРЅРµРЅРёРµ РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР°
+// Применение патча угла обзора
 procedure ApplyViewAnglePatch;
 var
   OldProtect: Cardinal;
@@ -2960,17 +3112,17 @@ begin
   if not Settings.MainCamera or not Settings.NewViewAngle then Exit;
   
   try
-    AddToLogFile(EngineLog, 'РџСЂРёРјРµРЅСЏРµРј РїР°С‚С‡ СѓРіР»Р° РѕР±Р·РѕСЂР°...');
+    AddToLogFile(EngineLog, 'Применяем патч угла обзора...');
     
     if not ReadProcessMemory(GetCurrentProcess, Pointer(ViewAngleNopAddr1), @OrigViewAngleBytes1[0], 6, BytesWritten) then
     begin
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹С… Р±Р°Р№С‚РѕРІ СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 1)');
+      AddToLogFile(EngineLog, 'Ошибка чтения оригинальных байтов угла обзора (адрес 1)');
       Exit;
     end;
     
     if not ReadProcessMemory(GetCurrentProcess, Pointer(ViewAngleNopAddr2), @OrigViewAngleBytes2[0], 6, BytesWritten) then
     begin
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹С… Р±Р°Р№С‚РѕРІ СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 2)');
+      AddToLogFile(EngineLog, 'Ошибка чтения оригинальных байтов угла обзора (адрес 2)');
       Exit;
     end;
     
@@ -2983,17 +3135,17 @@ begin
     if VirtualProtect(Pointer(ViewAngleNopAddr1), 6, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
       if WriteProcessMemory(GetCurrentProcess, Pointer(ViewAngleNopAddr1), @NopBytes1[0], 6, BytesWritten) then
-        AddToLogFile(EngineLog, 'РџР°С‚С‡ СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 1) СѓСЃРїРµС€РЅРѕ РїСЂРёРјРµРЅРµРЅ')
+        AddToLogFile(EngineLog, 'Патч угла обзора (адрес 1) успешно применен')
       else
       begin
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° Р·Р°РїРёСЃРё РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 1)');
+        AddToLogFile(EngineLog, 'Ошибка записи патча угла обзора (адрес 1)');
         Exit;
       end;
       VirtualProtect(Pointer(ViewAngleNopAddr1), 6, OldProtect, OldProtect);
     end
     else
     begin
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїРѕР»СѓС‡РµРЅРёСЏ РїСЂР°РІ РЅР° Р·Р°РїРёСЃСЊ РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 1)');
+      AddToLogFile(EngineLog, 'Ошибка получения прав на запись патча угла обзора (адрес 1)');
       Exit;
     end;
     
@@ -3003,25 +3155,25 @@ begin
       begin
         ViewAnglePatched := True;
         WriteFloatToMemory(ViewAngleSliderAddr, Settings.ViewAngleSlider.Value);
-        AddToLogFile(EngineLog, 'РџР°С‚С‡ СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 2) СѓСЃРїРµС€РЅРѕ РїСЂРёРјРµРЅРµРЅ');
+        AddToLogFile(EngineLog, 'Патч угла обзора (адрес 2) успешно применен');
       end
       else
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° Р·Р°РїРёСЃРё РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 2)');
+        AddToLogFile(EngineLog, 'Ошибка записи патча угла обзора (адрес 2)');
       VirtualProtect(Pointer(ViewAngleNopAddr2), 6, OldProtect, OldProtect);
     end
     else
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїРѕР»СѓС‡РµРЅРёСЏ РїСЂР°РІ РЅР° Р·Р°РїРёСЃСЊ РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 2)');
+      AddToLogFile(EngineLog, 'Ошибка получения прав на запись патча угла обзора (адрес 2)');
       
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РСЃРєР»СЋС‡РµРЅРёРµ РїСЂРё РїСЂРёРјРµРЅРµРЅРёРё РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР°: ' + E.Message);
+      AddToLogFile(EngineLog, 'Исключение при применении патча угла обзора: ' + E.Message);
       ViewAnglePatched := False;
     end;
   end;
 end;
 
-// Р’РѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРµ РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР°
+// Восстановление патча угла обзора
 procedure RemoveViewAnglePatch;
 var
   OldProtect: Cardinal;
@@ -3030,50 +3182,53 @@ begin
   if not ViewAnglePatched then Exit;
   
   try
-    AddToLogFile(EngineLog, 'Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РїР°С‚С‡ СѓРіР»Р° РѕР±Р·РѕСЂР°...');
+    AddToLogFile(EngineLog, 'Восстанавливаем патч угла обзора...');
     
     if VirtualProtect(Pointer(ViewAngleNopAddr1), 6, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
       if WriteProcessMemory(GetCurrentProcess, Pointer(ViewAngleNopAddr1), @OrigViewAngleBytes1[0], 6, BytesWritten) then
-        AddToLogFile(EngineLog, 'РџР°С‚С‡ СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 1) СѓСЃРїРµС€РЅРѕ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅ')
+        AddToLogFile(EngineLog, 'Патч угла обзора (адрес 1) успешно восстановлен')
       else
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёСЏ РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 1)');
+        AddToLogFile(EngineLog, 'Ошибка восстановления патча угла обзора (адрес 1)');
       VirtualProtect(Pointer(ViewAngleNopAddr1), 6, OldProtect, OldProtect);
     end
     else
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїРѕР»СѓС‡РµРЅРёСЏ РїСЂР°РІ РЅР° Р·Р°РїРёСЃСЊ РїСЂРё РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРё РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 1)');
+      AddToLogFile(EngineLog, 'Ошибка получения прав на запись при восстановлении патча угла обзора (адрес 1)');
     
-    if VirtualProtect(Pointer(ViewAngleNopAddr2), 7, PAGE_EXECUTE_READWRITE, OldProtect) then
+    // Only 6 bytes were saved/NOPed at address 2 (mov dword ptr [eax],0Ah).
+    // Writing 7 put OrigViewAngleBytes2[6] = 0 over the A1 opcode of the
+    // next instruction ($723852 in 55.008) and broke the game's zoom code.
+    if VirtualProtect(Pointer(ViewAngleNopAddr2), 6, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
-      if WriteProcessMemory(GetCurrentProcess, Pointer(ViewAngleNopAddr2), @OrigViewAngleBytes2[0], 7, BytesWritten) then
+      if WriteProcessMemory(GetCurrentProcess, Pointer(ViewAngleNopAddr2), @OrigViewAngleBytes2[0], 6, BytesWritten) then
       begin
         ViewAnglePatched := False;
         WriteFloatToMemory(ViewAngleSliderAddr, OrigViewAngleValue);
-        AddToLogFile(EngineLog, 'РџР°С‚С‡ СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 2) СѓСЃРїРµС€РЅРѕ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅ');
+        AddToLogFile(EngineLog, 'Патч угла обзора (адрес 2) успешно восстановлен');
       end
       else
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёСЏ РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 2)');
-      VirtualProtect(Pointer(ViewAngleNopAddr2), 7, OldProtect, OldProtect);
+        AddToLogFile(EngineLog, 'Ошибка восстановления патча угла обзора (адрес 2)');
+      VirtualProtect(Pointer(ViewAngleNopAddr2), 6, OldProtect, OldProtect);
     end
     else
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїРѕР»СѓС‡РµРЅРёСЏ РїСЂР°РІ РЅР° Р·Р°РїРёСЃСЊ РїСЂРё РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРё РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР° (Р°РґСЂРµСЃ 2)');
+      AddToLogFile(EngineLog, 'Ошибка получения прав на запись при восстановлении патча угла обзора (адрес 2)');
       
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РСЃРєР»СЋС‡РµРЅРёРµ РїСЂРё РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРё РїР°С‚С‡Р° СѓРіР»Р° РѕР±Р·РѕСЂР°: ' + E.Message);
+      AddToLogFile(EngineLog, 'Исключение при восстановлении патча угла обзора: ' + E.Message);
     end;
   end;
 end;
 
-// Р§С‚РµРЅРёРµ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹С… Р·РЅР°С‡РµРЅРёР№ РґР°Р»СЊРЅРѕСЃС‚Рё
+// Чтение оригинальных значений дальности
 procedure ReadOriginalDistanceValues;
 var
   i: Integer;
 begin
   if DistanceValuesRead then Exit;
   
-  AddToLogFile(EngineLog, 'Р§РёС‚Р°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РґР°Р»СЊРЅРѕСЃС‚Рё...');
+  AddToLogFile(EngineLog, 'Читаем оригинальные значения дальности...');
   
   for i := 0 to 1 do
     OrigWireValues[i] := ReadFloatFromMemory(WireAddrs[i]);
@@ -3084,15 +3239,15 @@ begin
     OrigTrafficLightValues[i] := ReadFloatFromMemory(TrafficLightAddrs[i]);
   
   DistanceValuesRead := True;
-  AddToLogFile(EngineLog, 'РћСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РґР°Р»СЊРЅРѕСЃС‚Рё СЃРѕС…СЂР°РЅРµРЅС‹');
+  AddToLogFile(EngineLog, 'Оригинальные значения дальности сохранены');
 end;
 
-// Р’РѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРµ РґРµС„РѕР»С‚РЅС‹С… Р·РЅР°С‡РµРЅРёР№ РѕСЃРІРµС‰РµРЅРёСЏ
+// Восстановление дефолтных значений освещения
 procedure RestoreOriginalLightingValues;
 begin
   if not LightingValuesRead then Exit;
   
-  AddToLogFile(EngineLog, 'Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РґРµС„РѕР»С‚РЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РѕСЃРІРµС‰РµРЅРёСЏ...');
+  AddToLogFile(EngineLog, 'Восстанавливаем дефолтные значения освещения...');
   
   WriteFloatToMemory(MainLightAddr, OrigMainLightValue);
   WriteFloatToMemory(AdditionalLightAddr, OrigAdditionalLightValue);
@@ -3107,17 +3262,17 @@ begin
   WriteFloatToMemory(SunOrbitAddr, OrigSunOrbitValue);
   WriteFloatToMemory(SunHeightAddr, OrigSunHeightValue);
   
-  AddToLogFile(EngineLog, 'Р”РµС„РѕР»С‚РЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РѕСЃРІРµС‰РµРЅРёСЏ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅС‹');
+  AddToLogFile(EngineLog, 'Дефолтные значения освещения восстановлены');
 end;
 
-// Р’РѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРµ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹С… Р·РЅР°С‡РµРЅРёР№ РґР°Р»СЊРЅРѕСЃС‚Рё
+// Восстановление оригинальных значений дальности
 procedure RestoreOriginalDistanceValues;
 var
   i: Integer;
 begin
   if not DistanceValuesRead then Exit;
   
-  AddToLogFile(EngineLog, 'Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РґР°Р»СЊРЅРѕСЃС‚Рё...');
+  AddToLogFile(EngineLog, 'Восстанавливаем оригинальные значения дальности...');
   
   for i := 0 to 1 do
     WriteFloatToMemory(WireAddrs[i], OrigWireValues[i]);
@@ -3127,15 +3282,15 @@ begin
   for i := 0 to 2 do
     WriteFloatToMemory(TrafficLightAddrs[i], OrigTrafficLightValues[i]);
   
-  AddToLogFile(EngineLog, 'РћСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РґР°Р»СЊРЅРѕСЃС‚Рё РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅС‹');
+  AddToLogFile(EngineLog, 'Оригинальные значения дальности восстановлены');
 end;
 
-// РџСЂРёРјРµРЅРµРЅРёРµ РЅР°СЃС‚СЂРѕРµРє РѕСЃРІРµС‰РµРЅРёСЏ
+// Применение настроек освещения
 procedure ApplyLightingSettings;
 begin
   if not Settings.Lighting then Exit;
   
-  AddToLogFile(EngineLog, 'РџСЂРёРјРµРЅСЏРµРј РЅР°СЃС‚СЂРѕР№РєРё РѕСЃРІРµС‰РµРЅРёСЏ...');
+  AddToLogFile(EngineLog, 'Применяем настройки освещения...');
   
   WriteFloatToMemory(MainLightAddr, Settings.MainLightIntensitySlider.Value);
   WriteFloatToMemory(AdditionalLightAddr, Settings.AdditionalLightIntensitySlider.Value);
@@ -3150,10 +3305,10 @@ begin
   WriteFloatToMemory(SunOrbitAddr, Settings.SunOrbitRadiusSlider.Value);
   WriteFloatToMemory(SunHeightAddr, Settings.SunHeightSlider.Value);
   
-  AddToLogFile(EngineLog, 'РќР°СЃС‚СЂРѕР№РєРё РѕСЃРІРµС‰РµРЅРёСЏ РїСЂРёРјРµРЅРµРЅС‹');
+  AddToLogFile(EngineLog, 'Настройки освещения применены');
 end;
 
-// РџСЂРёРјРµРЅРµРЅРёРµ РЅР°СЃС‚СЂРѕРµРє РґР°Р»СЊРЅРѕСЃС‚Рё СЃ РёСЃРїРѕР»СЊР·РѕРІР°РЅРёРµРј СЃР»Р°Р№РґРµСЂР°
+// Применение настроек дальности с использованием слайдера
 procedure ApplyDistanceSettings;
 var
   SliderDistance: Single;
@@ -3167,7 +3322,7 @@ begin
   
   SliderDistance := Settings.MaxVisibleDistanceSlider.Value;
   
-  AddToLogFile(EngineLog, 'РџСЂРёРјРµРЅСЏРµРј РЅР°СЃС‚СЂРѕР№РєРё РґР°Р»СЊРЅРѕСЃС‚Рё...');
+  AddToLogFile(EngineLog, 'Применяем настройки дальности...');
   
   if Settings.ShowWires then
   begin
@@ -3196,10 +3351,10 @@ begin
       WriteFloatToMemory(TrafficLightAddrs[i], OrigTrafficLightValues[i]);
   end;
   
-  AddToLogFile(EngineLog, 'РќР°СЃС‚СЂРѕР№РєРё РґР°Р»СЊРЅРѕСЃС‚Рё РїСЂРёРјРµРЅРµРЅС‹');
+  AddToLogFile(EngineLog, 'Настройки дальности применены');
 end;
 
-// РћС‚Р»РѕР¶РµРЅРЅРѕРµ РїСЂРёРјРµРЅРµРЅРёРµ РЅР°СЃС‚СЂРѕРµРє
+// Отложенное применение настроек
 procedure ApplySettingsThrottled;
 var
   CurrentTime: Cardinal;
@@ -3234,8 +3389,8 @@ var
   GrpCount, GrpIdx: Integer;
   GrpPrefix: string;
 
-  // Р’РѕР·РІСЂР°С‰Р°РµС‚ True, РµСЃР»Рё Key РЅР°С‡РёРЅР°РµС‚СЃСЏ СЃ 'ctN_' Рё РїРѕРјРµС‰Р°РµС‚ РёРЅРґРµРєСЃ N РІ CTIdx,
-  // Р° СЃСѓС„С„РёРєСЃ (Р±РµР· РїСЂРµС„РёРєСЃР° 'ctN_') вЂ” РІ Out.
+  // Возвращает True, если Key начинается с 'ctN_' и помещает индекс N в CTIdx,
+  // а суффикс (без префикса 'ctN_') — в Out.
   function MatchCT(const K: string; out Idx: Integer; out Suffix: string): Boolean;
   var
     P, J: Integer;
@@ -3258,7 +3413,7 @@ var
     Result := True;
   end;
 
-  // РђРЅР°Р»РѕРіРёС‡РЅРѕ MatchCT, РЅРѕ РґР»СЏ 'grpN_'.
+  // Аналогично MatchCT, но для 'grpN_'.
   function MatchGrp(const K: string; out Idx: Integer; out Suffix: string): Boolean;
   var
     J: Integer;
@@ -3281,7 +3436,8 @@ var
     Result := True;
   end;
 begin
-  if not FileExists('zdbooster.cfg') then Exit;
+  ConfigFileStamp := BoosterFileStamp('zdbooster.cfg');
+  if ConfigFileStamp = 0 then Exit;
 
   OldFreecamState := Settings.Freecam;
   
@@ -3299,7 +3455,7 @@ begin
         Key := SysUtils.Trim(Copy(Line, 1, ColonPos - 1));
         Value := SysUtils.Trim(Copy(Line, ColonPos + 1, Length(Line)));
         
-        // Р”РћР‘РђР’Р›РЇР•Рњ Р—РђР“Р РЈР—РљРЈ РЇР—Р«РљРђ
+        // ДОБАВЛЯЕМ ЗАГРУЗКУ ЯЗЫКА
         if Key = 'language' then 
         begin
           LangValue := StrToIntDef(Value, 0);
@@ -3307,7 +3463,7 @@ begin
             CurrentLanguage := TLanguage(LangValue);
         end;
         
-        // РЎРѕСЃС‚РѕСЏРЅРёСЏ РјРѕРґСѓР»РµР№ (0/1)
+        // Состояния модулей (0/1)
         if Key = 'freecam' then 
         begin
           Settings.Freecam := (Value = '1');
@@ -3317,16 +3473,20 @@ begin
         if Key = 'max_distance' then Settings.MaxVisibleDistance := (Value = '1');
         if Key = 'newsky' then Settings.NewSky := (Value = '1');
         if Key = 'new_club_positions' then Settings.NewClubPositions := (Value = '1');
+        if Key='ra3_mic' then PAEnabled:=Value='1';
+        if Key='ra3_mic_device' then PADevice:=Value;
         if Key = 'ra3_hover' then Settings.RA3Hover := (Value = '1');
         if Key = 'block160' then begin Settings.Block160 := (Value = '1'); BilBlock160 := Settings.Block160; end;
         if Key = 'freecam_collision' then begin Settings.FreecamCollisionEnabled := (Value = '1'); FreecamCollision := Settings.FreecamCollisionEnabled; end;
+        if Key = 'freecam_stationary' then SetStationaryCamera(Value='1');
         if Key = 'freecam_walk' then begin Settings.FreecamWalkEnabled := (Value = '1'); FreecamWalkMode := Settings.FreecamWalkEnabled; end;
         if Key = 'freecam_control_mode' then begin Settings.FreecamControlMode := StrToIntDef(Value, 0); if Settings.FreecamControlMode >= FREECAM_CONTROL_COUNT then Settings.FreecamControlMode := 0; FreecamControlMode := Settings.FreecamControlMode; end;
         if Key = 'collision_disable_key' then begin Settings.CollisionDisableKey := StrToIntDef(Value, 0); if Settings.CollisionDisableKey >= COLLISION_DISABLE_COUNT then Settings.CollisionDisableKey := 0; FreecamCollisionDisableKey := Settings.CollisionDisableKey; end;
         if Key = 'new_view_angle' then Settings.NewViewAngle := (Value = '1');
         if Key = 'camera_sensitivity' then Settings.CameraSensitivity := (Value = '1');
+        if Key = 'unlock_camera' then Settings.UnlockCamera := (Value = '1');
 
-        // Р§РµРєР±РѕРєСЃС‹ РґР°Р»СЊРЅРѕСЃС‚Рё
+        // Чекбоксы дальности
         if Key = 'show_wires' then Settings.ShowWires := (Value = '1');
         if Key = 'show_distant_models' then Settings.ShowDistantModels := (Value = '1');
         if Key = 'show_traffic_lights' then Settings.ShowTrafficLights := (Value = '1');
@@ -3338,6 +3498,10 @@ begin
         end;
 
         // MegaRealism
+        if Key = 'astro_flags' then AstroFlags:=StrToIntDef(Value,63) and 63;
+        if Key = 'astro_saved' then Settings.SavedLighting:=StrToIntDef(Value,63) and 63;
+        if Key = 'astro_quality' then AstroQuality:=EnsureRange(StrToIntDef(Value,0),0,2);
+        if Key = 'astro_range' then AstroRange:=EnsureRange(StrToIntDef(Value,1),0,2);
         if Key = 'mega_realism' then Settings.MegaRealism := (Value = '1');
         if Key = 'mega_realism_city' then
         begin
@@ -3394,7 +3558,7 @@ begin
           InitDOFEnable := Settings.DOFEnable;
         end;
         
-        // Р—РЅР°С‡РµРЅРёСЏ СЃР»Р°Р№РґРµСЂРѕРІ (ParseFloat РЅРѕСЂРјР°Р»РёР·СѓРµС‚ Р·Р°РїСЏС‚СѓСЋ/С‚РѕС‡РєСѓ)
+        // Значения слайдеров (ParseFloat нормализует запятую/точку)
         if Key = 'basespeed' then Settings.BasespeedSlider.Value := ParseFloat(Value, 1.0);
         if Key = 'fastspeed' then Settings.FastspeedSlider.Value := ParseFloat(Value, 2.0);
         if Key = 'turnspeed' then Settings.TurnspeedSlider.Value := ParseFloat(Value, 1.5);
@@ -3403,10 +3567,13 @@ begin
         if Key = 'view_angle' then Settings.ViewAngleSlider.Value := ParseFloat(Value, 3.0);
         if Key = 'camera_sensitivity_value' then Settings.CameraSensitivitySlider.Value := ParseFloat(Value, 5.0);
 
-        // Р“Р»РѕР±Р°Р»СЊРЅС‹Р№ СЃР»Р°Р№РґРµСЂ СЏСЂРєРѕСЃС‚Рё
+        // Глобальный слайдер яркости
         if Key = 'brightness' then Settings.BrightnessSlider.Value := ParseFloat(Value, 0.0);
 
-        // Р РµР¶РёРј РіРёР·РјРѕ
+        // Режим гизмо
+        if Key='gizmo_pos_step' then GizmoPosIndex:=EnsureRange(StrToIntDef(Value,0),0,3);
+        if Key='gizmo_rot_step' then GizmoRotIndex:=EnsureRange(StrToIntDef(Value,0),0,3);
+        if Key='gizmo_scale_step' then GizmoScaleIndex:=EnsureRange(StrToIntDef(Value,0),0,3);
         if Key = 'gizmo_mode' then
         begin
           SrcVal := StrToIntDef(Value, 0);
@@ -3414,12 +3581,12 @@ begin
             GizmoMode := TGizmoMode(SrcVal);
         end;
 
-        // --- РљР°СЃС‚РѕРјРЅС‹Рµ 3D-С‚РµРєСЃС‚С‹ ---
-        // Per-loco СЃРёСЃС‚РµРјР°: С‚РµРєСЃС‚С‹ Р·Р°РіСЂСѓР¶Р°СЋС‚СЃСЏ РёР· per-loco С„Р°Р№Р»Р°
-        // (CheckLocoChangeAndReloadTexts в†’ LoadCustomTextsForCurrentLoco).
-        // zdbooster.cfg СЃРѕРґРµСЂР¶РёС‚ С‚РµРєСЃС‚С‹ РўРћР›Р¬РљРћ РєР°Рє fallback РїСЂРё СЃР°РјРѕРј РїРµСЂРІРѕРј Р·Р°РїСѓСЃРєРµ
-        // (РєРѕРіРґР° per-loco С„Р°Р№Р»Р° РµС‰С‘ РЅРµС‚). Р•СЃР»Рё per-loco С„Р°Р№Р» СѓР¶Рµ Р·Р°РіСЂСѓР¶РµРЅ
-        // (LastLocoIdent <> ''), РїСЂРѕРїСѓСЃРєР°РµРј С‚РµРєСЃС‚РѕРІС‹Рµ РєР»СЋС‡Рё РёР· РіР»РѕР±Р°Р»СЊРЅРѕРіРѕ cfg.
+        // --- Кастомные 3D-тексты ---
+        // Per-loco система: тексты загружаются из per-loco файла
+        // (CheckLocoChangeAndReloadTexts > LoadCustomTextsForCurrentLoco).
+        // zdbooster.cfg содержит тексты ТОЛЬКО как fallback при самом первом запуске
+        // (когда per-loco файла ещё нет). Если per-loco файл уже загружен
+        // (LastLocoIdent <> ''), пропускаем текстовые ключи из глобального cfg.
         if (LastLocoIdent = '') then
         begin
           if Key = 'custom_text_count' then
@@ -3467,7 +3634,7 @@ begin
             else if CTPrefix = 'groupidx' then CustomTexts[CTIdx].GroupIdx := StrToIntDef(Value, -1);
           end;
 
-          // Р“СЂСѓРїРїС‹ (fallback РёР· zdbooster.cfg)
+          // Группы (fallback из zdbooster.cfg)
           if Key = 'custom_group_count' then
           begin
             GrpCount := StrToIntDef(Value, 0);
@@ -3505,12 +3672,12 @@ begin
     end;
     CloseFile(F);
 
-    // Р’Р°Р»РёРґРёСЂСѓРµРј GroupIdx С‚РµРєСЃС‚РѕРІ
+    // Валидируем GroupIdx текстов
     for CTIdx := 0 to Length(CustomTexts) - 1 do
       if CustomTexts[CTIdx].GroupIdx >= Length(CustomTextGroups) then
         CustomTexts[CTIdx].GroupIdx := -1;
 
-    // Р•СЃР»Рё С‡С‚Рѕ-С‚Рѕ РІС‹Р±СЂР°РЅРѕ, СЃРёРЅС…СЂРѕРЅРёР·РёСЂСѓРµРј СЃР»Р°Р№РґРµСЂС‹ (Р·РЅР°С‡РµРЅРёСЏ РёР·РјРµРЅРёР»РёСЃСЊ РЅР° РґРёСЃРєРµ).
+    // Если что-то выбрано, синхронизируем слайдеры (значения изменились на диске).
     if (CustomTextSelectedIdx >= 0) and (CustomTextSelectedIdx < Length(CustomTexts)) then
       SyncSlidersFromSelected;
 
@@ -3521,43 +3688,46 @@ begin
     maxvisibledistance := Settings.MaxVisibleDistanceSlider.Value;
     newsky := Settings.NewSky;
 
+    SetCameraUnlockEnabled(Settings.MainCamera and Settings.UnlockCamera);
+    SetCameraZoomEnabled(Settings.MainCamera and Settings.NewViewAngle);
     SyncConfigFromMenu(Settings.Freecam, Settings.MainCamera, Settings.MaxVisibleDistance, Settings.NewSky);
     SyncMegaRealismConfig(Settings.MegaRealism, Settings.MegaRealismCityIndex);
 
   except on E: Exception do
-    AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ РєРѕРЅС„РёРіР°: ' + E.Message);
+    AddToLogFile(EngineLog, 'Ошибка чтения конфига: ' + E.Message);
   end;
 end;
 
-// РћРїС‚РёРјРёР·РёСЂРѕРІР°РЅРЅРѕРµ С‡С‚РµРЅРёРµ РєРѕРЅС„РёРіР°
+// Оптимизированное чтение конфига
 procedure LoadConfigThrottled;
 var
   CurrentTime: Cardinal;
 begin
-  // Р’Рѕ РІСЂРµРјСЏ gizmo-drag'Р° РќР• С‡РёС‚Р°РµРј РєРѕРЅС„РёРі. РРЅР°С‡Рµ РѕС‡РµСЂРµРґРЅРѕР№ throttle-tick
-  // РїСЂРѕС‡РёС‚Р°Р» Р±С‹ СЃС‚Р°СЂС‹Рµ Р·РЅР°С‡РµРЅРёСЏ СЃ РґРёСЃРєР° Рё Р·Р°С‚С‘СЂ Р±С‹ С‚Рѕ, С‡С‚Рѕ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ
-  // Р°РєС‚РёРІРЅРѕ С‚СЏРЅРµС‚ РјС‹С€РєРѕР№ (drag Р¶РёРІС‘С‚ С‚РѕР»СЊРєРѕ РІ RAM РґРѕ falling edge Р›РљРњ).
+  // Во время gizmo-drag'а НЕ читаем конфиг. Иначе очередной throttle-tick
+  // прочитал бы старые значения с диска и затёр бы то, что пользователь
+  // активно тянет мышкой (drag живёт только в RAM до falling edge ЛКМ).
   if GizmoDragging then Exit;
 
-  // РўРѕ Р¶Рµ РґР»СЏ UI-СЃР»Р°Р№РґРµСЂРѕРІ: РІРѕ РІСЂРµРјСЏ drag'Р° Р·РЅР°С‡РµРЅРёСЏ Р¶РёРІСѓС‚ РІ RAM, Р° С‡С‚РµРЅРёРµ
-  // cfg СЂР°Р· РІ 200 РјСЃ РґР°С‘С‚ РјРёРєСЂРѕС„СЂРёР·С‹ Рё РјРѕР¶РµС‚ РѕС‚РєР°С‚РёС‚СЊ Р·РЅР°С‡РµРЅРёРµ Рє СЃС‚Р°СЂРѕРјСѓ.
+  // То же для UI-слайдеров: во время drag'а значения живут в RAM, а чтение
+  // cfg раз в 200 мс даёт микрофризы и может откатить значение к старому.
   if AnyMenuSliderDragging or AnyCustomSliderDragging then Exit;
 
-  // РђРЅР°Р»РѕРіРёС‡РЅРѕ вЂ” РЅРµ С‡РёС‚Р°РµРј РІРѕ РІСЂРµРјСЏ auto-repeat +/в€’ РєРЅРѕРїРѕРє РІ DevEditor:
-  // РёС… С€Р°РіРё РїРёС€СѓС‚СЃСЏ СЃСЂР°Р·Сѓ РІ РјР°СЃСЃРёРІ, Р° LoadConfig РёС… РїСЂРѕС‡РёС‚Р°РµС‚ РѕР±СЂР°С‚РЅРѕ СЃ РґРёСЃРєР°
-  // (СЃС‚Р°СЂРѕРµ Р·РЅР°С‡РµРЅРёРµ!) Рё СЃСЉРµСЃС‚ РїСЂРёСЂР°С‰РµРЅРёРµ.
+  // Аналогично — не читаем во время auto-repeat +/? кнопок в DevEditor:
+  // их шаги пишутся сразу в массив, а LoadConfig их прочитает обратно с диска
+  // (старое значение!) и съест приращение.
   if DevEditorBtnHeldHotspot <> DE_HOT_NONE then Exit;
 
   CurrentTime := GetTickCount;
 
   if (CurrentTime - LastConfigReadTime) >= ConfigReadInterval then
   begin
-    LoadConfig;
     LastConfigReadTime := CurrentTime;
+    if BoosterFileStamp('zdbooster.cfg') <> ConfigFileStamp then
+      LoadConfig;
   end;
 end;
 
-// РџСЂРёРЅСѓРґРёС‚РµР»СЊРЅРѕРµ С‡С‚РµРЅРёРµ РєРѕРЅС„РёРіР°
+// Принудительное чтение конфига
 procedure LoadConfigForced;
 begin
   LoadConfig;
@@ -3573,42 +3743,46 @@ begin
     AssignFile(F, 'zdbooster.cfg');
     Rewrite(F);
     
-    // Р”РћР‘РђР’Р›РЇР•Рњ РЎРћРҐР РђРќР•РќРР• РЇР—Р«РљРђ
+    // ДОБАВЛЯЕМ СОХРАНЕНИЕ ЯЗЫКА
     WriteLn(F, 'language: ' + IntToStr(Integer(CurrentLanguage)));
     
-    // РЎРѕСЃС‚РѕСЏРЅРёСЏ РјРѕРґСѓР»РµР№ (0/1)
+    // Состояния модулей (0/1)
     if Settings.Freecam then WriteLn(F, 'freecam: 1') else WriteLn(F, 'freecam: 0');
     if Settings.MainCamera then WriteLn(F, 'main_camera: 1') else WriteLn(F, 'main_camera: 0');
     if Settings.MaxVisibleDistance then WriteLn(F, 'max_distance: 1') else WriteLn(F, 'max_distance: 0');
     if Settings.NewSky then WriteLn(F, 'newsky: 1') else WriteLn(F, 'newsky: 0');
     if Settings.NewClubPositions then WriteLn(F, 'new_club_positions: 1') else WriteLn(F, 'new_club_positions: 0');
+    WriteLn(F,'ra3_mic: ',Ord(PAEnabled));
+    WriteLn(F,'ra3_mic_device: ',PADevice);
     if Settings.RA3Hover then WriteLn(F, 'ra3_hover: 1') else WriteLn(F, 'ra3_hover: 0');
     if Settings.Block160 then WriteLn(F, 'block160: 1') else WriteLn(F, 'block160: 0');
     if Settings.FreecamCollisionEnabled then WriteLn(F, 'freecam_collision: 1') else WriteLn(F, 'freecam_collision: 0');
+    WriteLn(F,'freecam_stationary: ',Ord(WorldAnchorEnabled));
     if Settings.FreecamWalkEnabled then WriteLn(F, 'freecam_walk: 1') else WriteLn(F, 'freecam_walk: 0');
     WriteLn(F, 'freecam_control_mode: ' + IntToStr(Settings.FreecamControlMode));
     WriteLn(F, 'collision_disable_key: ' + IntToStr(Settings.CollisionDisableKey));
     if Settings.NewViewAngle then WriteLn(F, 'new_view_angle: 1') else WriteLn(F, 'new_view_angle: 0');
     if Settings.CameraSensitivity then WriteLn(F, 'camera_sensitivity: 1') else WriteLn(F, 'camera_sensitivity: 0');
+    if Settings.UnlockCamera then WriteLn(F, 'unlock_camera: 1') else WriteLn(F, 'unlock_camera: 0');
     
-    // Р§РµРєР±РѕРєСЃС‹ РґР°Р»СЊРЅРѕСЃС‚Рё
+    // Чекбоксы дальности
     if Settings.ShowWires then WriteLn(F, 'show_wires: 1') else WriteLn(F, 'show_wires: 0');
     if Settings.ShowDistantModels then WriteLn(F, 'show_distant_models: 1') else WriteLn(F, 'show_distant_models: 0');
     if Settings.ShowTrafficLights then WriteLn(F, 'show_traffic_lights: 1') else WriteLn(F, 'show_traffic_lights: 0');
 
-    // ZDS-Booster: System time override (WORLD-РІРєР»Р°РґРєР°).
+    // ZDS-Booster: System time override (WORLD-вкладка).
     if Settings.SystemTimeEnable then WriteLn(F, 'system_time: 1') else WriteLn(F, 'system_time: 0');
 
     // MegaRealism
     if Settings.MegaRealism then WriteLn(F, 'mega_realism: 1') else WriteLn(F, 'mega_realism: 0');
+    WriteLn(F,'astro_flags: '+IntToStr(AstroFlags));
+    WriteLn(F,'astro_saved: '+IntToStr(Settings.SavedLighting));
+    WriteLn(F,'astro_quality: '+IntToStr(AstroQuality));
+    WriteLn(F,'astro_range: '+IntToStr(AstroRange));
     WriteLn(F, 'mega_realism_city: ' + IntToStr(Settings.MegaRealismCityIndex));
 
-    // ZDS-Booster: graphics-effects toggles. PostFX re-reads each
-    // Init*Enable global every frame, so simply mirroring the menu state
-    // here keeps .cfg, in-memory globals and the live pipeline in sync
-    // after SaveConfig(). `postfx:` is the master ("Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹"); when
-    // 0, all individual flags will also be 0 because SetPostFXMasterEnabled
-    // forced them off when the user disabled the master.
+    // Keep legacy post-processing preferences separate from the lighting panel.
+
     if Settings.PostFXEnable    then WriteLn(F, 'postfx: 1')      else WriteLn(F, 'postfx: 0');
     if Settings.FXAAEnable      then WriteLn(F, 'fxaa: 1')        else WriteLn(F, 'fxaa: 0');
     if Settings.BloomEnable     then WriteLn(F, 'bloom: 1')       else WriteLn(F, 'bloom: 0');
@@ -3621,7 +3795,7 @@ begin
     if Settings.FogEnable       then WriteLn(F, 'fog: 1')         else WriteLn(F, 'fog: 0');
     if Settings.DOFEnable       then WriteLn(F, 'dof: 1')         else WriteLn(F, 'dof: 0');
     
-    // Р—РЅР°С‡РµРЅРёСЏ СЃР»Р°Р№РґРµСЂРѕРІ
+    // Значения слайдеров
     WriteLn(F, 'basespeed: ' + FormatValue(Settings.BasespeedSlider.Value));
     WriteLn(F, 'fastspeed: ' + FormatValue(Settings.FastspeedSlider.Value));
     WriteLn(F, 'turnspeed: ' + FormatValue(Settings.TurnspeedSlider.Value));
@@ -3630,13 +3804,16 @@ begin
     WriteLn(F, 'view_angle: ' + FormatValue(Settings.ViewAngleSlider.Value));
     WriteLn(F, 'camera_sensitivity_value: ' + FormatValue(Settings.CameraSensitivitySlider.Value));
     
-    // Р“Р»РѕР±Р°Р»СЊРЅС‹Р№ СЃР»Р°Р№РґРµСЂ СЏСЂРєРѕСЃС‚Рё
+    // Глобальный слайдер яркости
     WriteLn(F, 'brightness: ' + FormatValue(Settings.BrightnessSlider.Value));
 
-    // Р РµР¶РёРј РіРёР·РјРѕ
+    // Режим гизмо
     WriteLn(F, 'gizmo_mode: ' + IntToStr(Integer(GizmoMode)));
+    WriteLn(F,'gizmo_pos_step: ',GizmoPosIndex);
+    WriteLn(F,'gizmo_rot_step: ',GizmoRotIndex);
+    WriteLn(F,'gizmo_scale_step: ',GizmoScaleIndex);
 
-    // РљР°СЃС‚РѕРјРЅС‹Рµ 3D-С‚РµРєСЃС‚С‹ РІ РєР°Р±РёРЅРµ Р Рђ-3
+    // Кастомные 3D-тексты в кабине РА-3
     WriteLn(F, 'custom_text_count: ' + IntToStr(Length(CustomTexts)));
     for I_SAVE := 0 to Length(CustomTexts) - 1 do
     begin
@@ -3657,7 +3834,7 @@ begin
       WriteLn(F, 'ct' + IntToStr(I_SAVE) + '_groupidx: ' + IntToStr(CustomTexts[I_SAVE].GroupIdx));
     end;
 
-    // Р“СЂСѓРїРїС‹ РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ
+    // Группы кастомных текстов
     WriteLn(F, 'custom_group_count: ' + IntToStr(Length(CustomTextGroups)));
     for I_SAVE := 0 to Length(CustomTextGroups) - 1 do
     begin
@@ -3676,32 +3853,34 @@ begin
     end;
 
     CloseFile(F);
+    // Свою же запись не перечитываем в LoadConfigThrottled.
+    ConfigFileStamp := BoosterFileStamp('zdbooster.cfg');
   except
     on E: Exception do
     begin
       try CloseFile(F); except end;
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° СЃРѕС…СЂР°РЅРµРЅРёСЏ РєРѕРЅС„РёРіР° (CheatMenu): ' + E.Message);
+      AddToLogFile(EngineLog, 'Ошибка сохранения конфига (CheatMenu): ' + E.Message);
     end;
   end;
 
-  // Р—РµСЂРєР°Р»РёРј CustomTexts РІ per-loco С„Р°Р№Р» data\<folder>\<num>\raildriver\custom_texts.cfg
-  // Р­С‚Рѕ РѕСЃРЅРѕРІРЅРѕР№ store: РїСЂРё СЃРјРµРЅРµ РєР°Р±РёРЅС‹ РѕС‚С‚СѓРґР° Р¶Рµ РїРѕРґРіСЂСѓР¶Р°РµС‚СЃСЏ. Р“Р»РѕР±Р°Р»СЊРЅС‹Р№
-  // zdbooster.cfg РѕСЃС‚Р°С‘С‚СЃСЏ РєР°Рє fallback / РѕР±С‰Р°СЏ РєРѕРЅС„РёРіСѓСЂР°С†РёСЏ Р±СѓСЃС‚РµСЂР°.
+  // Зеркалим CustomTexts в per-loco файл data\<folder>\<num>\raildriver\custom_texts.cfg
+  // Это основной store: при смене кабины оттуда же подгружается. Глобальный
+  // zdbooster.cfg остаётся как fallback / общая конфигурация бустера.
   try
     SaveCustomTextsForCurrentLoco;
   except
-    // РќРµ РІР°Р»РёРј SaveConfig РёР·-Р·Р° per-loco С„Р°Р№Р»Р°.
+    // Не валим SaveConfig из-за per-loco файла.
   end;
 
-  // РђРЅР°Р»РѕРіРёС‡РЅРѕ вЂ” СЃРѕС…СЂР°РЅСЏРµРј 3D-РєР°СЂС‚РёРЅРєРё РІ custom_images.cfg.
+  // Аналогично — сохраняем 3D-картинки в custom_images.cfg.
   try
     SaveCustomImagesToFile(GetCustomImagesConfigPath);
   except
-    // РќРµ РІР°Р»РёРј SaveConfig.
+    // Не валим SaveConfig.
   end;
 end;
 
-// РџСЂРёРјРµРЅРµРЅРёРµ РїР°С‚С‡Р° РљР›РЈР‘
+// Применение патча КЛУБ
 procedure ApplyClubPositionsPatch;
 var
   OldProtect: Cardinal;
@@ -3710,7 +3889,7 @@ begin
   if ClubPositionsPatched then Exit;
   
   try
-    AddToLogFile(EngineLog, 'РџСЂРёРјРµРЅСЏРµРј РљР›РЈР‘ РїР°С‚С‡...');
+    AddToLogFile(EngineLog, 'Применяем КЛУБ патч...');
     
     // Speed X
     if VirtualProtect(Pointer(SpeedXAddr), 4, PAGE_EXECUTE_READWRITE, OldProtect) then
@@ -3776,7 +3955,7 @@ begin
       VirtualProtect(Pointer(AdditionalAddr), 4, OldProtect, OldProtect);
     end;
     
-    // Radius (10 Р±Р°Р№С‚)
+    // Radius (10 байт)
     if VirtualProtect(Pointer(RadiusAddr), 10, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
       for i := 0 to 9 do
@@ -3785,18 +3964,18 @@ begin
     end;
     
     ClubPositionsPatched := True;
-    AddToLogFile(EngineLog, 'РљР›РЈР‘ РїР°С‚С‡ СѓСЃРїРµС€РЅРѕ РїСЂРёРјРµРЅРµРЅ');
+    AddToLogFile(EngineLog, 'КЛУБ патч успешно применен');
     
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїСЂРёРјРµРЅРµРЅРёСЏ РљР›РЈР‘ РїР°С‚С‡Р°: ' + E.Message);
+      AddToLogFile(EngineLog, 'Ошибка применения КЛУБ патча: ' + E.Message);
       ClubPositionsPatched := False;
     end;
   end;
 end;
 
-// Р’РѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРµ РљР›РЈР‘ РїР°С‚С‡Р°
+// Восстановление КЛУБ патча
 procedure RemoveClubPositionsPatch;
 var
   OldProtect: Cardinal;
@@ -3805,7 +3984,7 @@ begin
   if not ClubPositionsPatched then Exit;
   
   try
-    AddToLogFile(EngineLog, 'Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РљР›РЈР‘...');
+    AddToLogFile(EngineLog, 'Восстанавливаем оригинальные значения КЛУБ...');
     
     // Speed X
     if VirtualProtect(Pointer(SpeedXAddr), 4, PAGE_EXECUTE_READWRITE, OldProtect) then
@@ -3871,7 +4050,7 @@ begin
       VirtualProtect(Pointer(AdditionalAddr), 4, OldProtect, OldProtect);
     end;
     
-    // Radius (10 Р±Р°Р№С‚)
+    // Radius (10 байт)
     if VirtualProtect(Pointer(RadiusAddr), 10, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
       for i := 0 to 9 do
@@ -3880,17 +4059,17 @@ begin
     end;
     
     ClubPositionsPatched := False;
-    AddToLogFile(EngineLog, 'РљР›РЈР‘ РїР°С‚С‡ СѓСЃРїРµС€РЅРѕ СѓРґР°Р»РµРЅ, РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅС‹');
+    AddToLogFile(EngineLog, 'КЛУБ патч успешно удален, оригинальные значения восстановлены');
     
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёСЏ РљР›РЈР‘ РїР°С‚С‡Р°: ' + E.Message);
+      AddToLogFile(EngineLog, 'Ошибка восстановления КЛУБ патча: ' + E.Message);
     end;
   end;
 end;
 
-// РџСЂРёРјРµРЅРµРЅРёРµ РјРµРЅСЋ РїР°С‚С‡Р°
+// Применение меню патча
 procedure ApplyMenuPatch;
 var
   OldProtect: Cardinal;
@@ -3900,11 +4079,11 @@ begin
   if MenuCallPatched then Exit;
   
   try
-    AddToLogFile(EngineLog, 'РџСЂРёРјРµРЅСЏРµРј РјРµРЅСЋ РїР°С‚С‡...');
+    AddToLogFile(EngineLog, 'Применяем меню патч...');
     
     if not ReadProcessMemory(GetCurrentProcess, Pointer(MenuCallAddr), @OrigMenuCallBytes[0], 5, BytesWritten) then
     begin
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹С… Р±Р°Р№С‚РѕРІ РјРµРЅСЋ РїР°С‚С‡Р°');
+      AddToLogFile(EngineLog, 'Ошибка чтения оригинальных байтов меню патча');
       Exit;
     end;
     
@@ -3919,19 +4098,19 @@ begin
       if WriteProcessMemory(GetCurrentProcess, Pointer(MenuCallAddr), @NopBytes[0], 5, BytesWritten) then
       begin
         MenuCallPatched := True;
-        AddToLogFile(EngineLog, 'РњРµРЅСЋ РїР°С‚С‡ СѓСЃРїРµС€РЅРѕ РїСЂРёРјРµРЅРµРЅ');
+        AddToLogFile(EngineLog, 'Меню патч успешно применен');
       end
       else
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° Р·Р°РїРёСЃРё РјРµРЅСЋ РїР°С‚С‡Р°');
+        AddToLogFile(EngineLog, 'Ошибка записи меню патча');
       VirtualProtect(Pointer(MenuCallAddr), 5, OldProtect, OldProtect);
     end
     else
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїРѕР»СѓС‡РµРЅРёСЏ РїСЂР°РІ РЅР° Р·Р°РїРёСЃСЊ РјРµРЅСЋ РїР°С‚С‡Р°');
+      AddToLogFile(EngineLog, 'Ошибка получения прав на запись меню патча');
     
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РСЃРєР»СЋС‡РµРЅРёРµ РїСЂРё РїСЂРёРјРµРЅРµРЅРёРё РјРµРЅСЋ РїР°С‚С‡Р°: ' + E.Message);
+      AddToLogFile(EngineLog, 'Исключение при применении меню патча: ' + E.Message);
       MenuCallPatched := False;
     end;
   end;
@@ -3945,49 +4124,47 @@ begin
   if not MenuCallPatched then Exit;
   
   try
-    AddToLogFile(EngineLog, 'Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РјРµРЅСЋ РїР°С‚С‡...');
+    AddToLogFile(EngineLog, 'Восстанавливаем меню патч...');
     
     if VirtualProtect(Pointer(MenuCallAddr), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
       if WriteProcessMemory(GetCurrentProcess, Pointer(MenuCallAddr), @OrigMenuCallBytes[0], 5, BytesWritten) then
       begin
         MenuCallPatched := False;
-        AddToLogFile(EngineLog, 'РњРµРЅСЋ РїР°С‚С‡ СѓСЃРїРµС€РЅРѕ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅ');
+        AddToLogFile(EngineLog, 'Меню патч успешно восстановлен');
       end
       else
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёСЏ РјРµРЅСЋ РїР°С‚С‡Р°');
+        AddToLogFile(EngineLog, 'Ошибка восстановления меню патча');
       VirtualProtect(Pointer(MenuCallAddr), 5, OldProtect, OldProtect);
     end
     else
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїРѕР»СѓС‡РµРЅРёСЏ РїСЂР°РІ РЅР° Р·Р°РїРёСЃСЊ РїСЂРё РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРё РјРµРЅСЋ РїР°С‚С‡Р°');
+      AddToLogFile(EngineLog, 'Ошибка получения прав на запись при восстановлении меню патча');
     
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РСЃРєР»СЋС‡РµРЅРёРµ РїСЂРё РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёРё РјРµРЅСЋ РїР°С‚С‡Р°: ' + E.Message);
+      AddToLogFile(EngineLog, 'Исключение при восстановлении меню патча: ' + E.Message);
     end;
   end;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ С‚СЂР°РЅСЃС„РѕСЂРјР°С†РёРё РєРѕРѕСЂРґРёРЅР°С‚ СЃ РїРѕРІРѕСЂРѕС‚РѕРј
-procedure TransformCoords(var X, Y: Integer; CenterX, CenterY: Integer; Scale, Rotation: Single);
+// Функция трансформации координат с поворотом
+// Монотонные часы высокого разрешения для анимаций меню (секунды).
 var
-  DX, DY: Single;
-  NewX, NewY: Single;
-begin
-  // РЎРјРµС‰Р°РµРј РІ РЅР°С‡Р°Р»Рѕ РєРѕРѕСЂРґРёРЅР°С‚
-  DX := (X - CenterX) * Scale;
-  DY := (Y - CenterY) * Scale;
-  
-  // РџРѕРІРѕСЂР°С‡РёРІР°РµРј
-  NewX := DX * Cos(Rotation) - DY * Sin(Rotation);
-  NewY := DX * Sin(Rotation) + DY * Cos(Rotation);
-  
-  // Р’РѕР·РІСЂР°С‰Р°РµРј РѕР±СЂР°С‚РЅРѕ
-  X := Round(CenterX + NewX);
-  Y := Round(CenterY + NewY);
-end;
+  MenuClockFreq: Int64 = 0;
 
+function MenuClockSeconds: Double;
+var
+  Counter: Int64;
+begin
+  if MenuClockFreq = 0 then
+    if not QueryPerformanceFrequency(MenuClockFreq) then
+      MenuClockFreq := -1;
+  if (MenuClockFreq > 0) and QueryPerformanceCounter(Counter) then
+    Result := Counter / MenuClockFreq
+  else
+    Result := GetTickCount / 1000.0;
+end;
 
 procedure AnimateWindow(var Win: TWindow; DeltaTime: Single; CanAnimate: Boolean; Progress: Single; CenterX, CenterY: Integer);
 const
@@ -3998,25 +4175,20 @@ const
   TY_SPEED   = 9.0;
   DRAG_SPEED = 14.0;
 begin
+  // Approach() = 1-exp(-speed*dt): та же «скорость» на 60 и на 240 Гц и
+  // без перелёта цели на просадках FPS (раньше x += d*speed*dt).
   if CanAnimate then
   begin
-    if Abs(Win.Alpha - Win.TargetAlpha) > 0.005 then
-      Win.Alpha := Win.Alpha + (Win.TargetAlpha - Win.Alpha) * FADE_SPEED * DeltaTime;
-    if Abs(Win.Scale - Win.TargetScale) > 0.005 then
-      Win.Scale := Win.Scale + (Win.TargetScale - Win.Scale) * SCALE_SPEED * DeltaTime;
-    if Abs(Win.Rotation - Win.TargetRotation) > 0.001 then
-      Win.Rotation := Win.Rotation + (Win.TargetRotation - Win.Rotation) * ROT_SPEED * DeltaTime;
-    if Abs(Win.TranslateY - Win.TargetTranslateY) > 0.5 then
-      Win.TranslateY := Win.TranslateY + (Win.TargetTranslateY - Win.TranslateY) * TY_SPEED * DeltaTime;
-    if Abs(Win.TransformProgress - Win.TargetTransformProgress) > 0.005 then
-      Win.TransformProgress := Win.TransformProgress + (Win.TargetTransformProgress - Win.TransformProgress) * POS_SPEED * DeltaTime;
-    if Abs(Win.ShadowIntensity - Win.TargetShadowIntensity) > 0.005 then
-      Win.ShadowIntensity := Win.ShadowIntensity + (Win.TargetShadowIntensity - Win.ShadowIntensity) * FADE_SPEED * DeltaTime;
+    Win.Alpha := Approach(Win.Alpha, Win.TargetAlpha, FADE_SPEED, DeltaTime);
+    Win.Scale := Approach(Win.Scale, Win.TargetScale, SCALE_SPEED, DeltaTime);
+    Win.Rotation := Approach(Win.Rotation, Win.TargetRotation, ROT_SPEED, DeltaTime);
+    Win.TranslateY := Approach(Win.TranslateY, Win.TargetTranslateY, TY_SPEED, DeltaTime);
+    Win.TransformProgress := Approach(Win.TransformProgress, Win.TargetTransformProgress, POS_SPEED, DeltaTime);
+    Win.ShadowIntensity := Approach(Win.ShadowIntensity, Win.TargetShadowIntensity, FADE_SPEED, DeltaTime);
   end;
-  // РЁРёСЂРёРЅР° РїСЂРё РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёРё Р°РЅРёРјРёСЂСѓРµС‚СЃСЏ РІСЃРµРіРґР°, РЅРµР·Р°РІРёСЃРёРјРѕ РѕС‚ SpawnDelay
-  if Abs(Win.DragWidthExpansion - Win.TargetDragWidthExpansion) > 0.1 then
-    Win.DragWidthExpansion := Win.DragWidthExpansion + (Win.TargetDragWidthExpansion - Win.DragWidthExpansion) * DRAG_SPEED * DeltaTime;
-  // РџРѕР·РёС†РёСЏ (С†РµРЅС‚СЂ -> С„РёРЅР°Р»СЊРЅР°СЏ) РґРІРёР¶РµС‚СЃСЏ РїРѕ РѕР±С‰РµРјСѓ MenuAnimationProgress
+  // Ширина при перетаскивании анимируется всегда, независимо от SpawnDelay
+  Win.DragWidthExpansion := Approach(Win.DragWidthExpansion, Win.TargetDragWidthExpansion, DRAG_SPEED, DeltaTime);
+  // Позиция (центр -> финальная) движется по общему MenuAnimationProgress
   if not Win.IsDragging then
   begin
     Win.X := Round(CenterX + (Win.OriginalX - CenterX) * Progress);
@@ -4024,27 +4196,41 @@ begin
   end;
 end;
 
-// Forward вЂ” СЂРµР°Р»РёР·Р°С†РёСЏ РЅРёР¶Рµ Сѓ DrawModernCheckbox/Toggle РІРјРµСЃС‚Рµ СЃ РґСЂСѓРіРёРјРё
-// helpers; UpdateAnimations РґРѕР»Р¶РЅР° РІС‹Р·РІР°С‚СЊ PaperDragTick РЅР° РєР°Р¶РґРѕРј РєР°РґСЂРµ.
+// Forward — реализация ниже у DrawModernCheckbox/Toggle вместе с другими
+// helpers; UpdateAnimations должна вызвать PaperDragTick на каждом кадре.
 procedure PaperDragTick(var Win: TWindow); forward;
+
+// Плавное приближение секции к 0/1 (expand/collapse). Скорость та же, что
+// была у ручных копий этого кода (5.0/сек), плюс ease при отрисовке.
+procedure AnimateSection(var Section: TExpandableSection; DeltaTime: Single);
+begin
+  if Section.Expanded then
+    Section.AnimProgress := Section.AnimProgress + 5.0 * DeltaTime
+  else
+    Section.AnimProgress := Section.AnimProgress - 5.0 * DeltaTime;
+  if Section.AnimProgress < 0 then Section.AnimProgress := 0;
+  if Section.AnimProgress > 1 then Section.AnimProgress := 1;
+end;
 
 procedure UpdateAnimations;
 var
-  CurrentTime: Cardinal;
+  CurrentTime: Double;
   DeltaTime: Single;
   CenterX, CenterY: Integer;
 begin
-  CurrentTime := GetTickCount;
+  CurrentTime := MenuClockSeconds;
   if LastFrameTime = 0 then LastFrameTime := CurrentTime;
 
-  DeltaTime := (CurrentTime - LastFrameTime) / 1000.0;
+  DeltaTime := CurrentTime - LastFrameTime;
+  if DeltaTime < 0 then DeltaTime := 0;
   if DeltaTime > 0.1 then DeltaTime := 0.1;
   LastFrameTime := CurrentTime;
+  FrameDeltaTime := DeltaTime;
 
-  if PendingApply and ((CurrentTime - LastApplyTime) >= ApplyInterval) then
+  if PendingApply and ((GetTickCount - LastApplyTime) >= ApplyInterval) then
     ApplySettingsThrottled;
 
-  // РўР°Р№РјРµСЂ РґР»СЏ РєР°СЃРєР°РґР° РїРѕСЏРІР»РµРЅРёСЏ РѕРєРѕРЅ: СЂР°СЃС‚С‘С‚ РІРѕ РІСЂРµРјСЏ РѕС‚РєСЂС‹С‚РёСЏ, СЃР±СЂР°СЃС‹РІР°РµС‚СЃСЏ РїСЂРё Р·Р°РєСЂС‹С‚РёРё
+  // Таймер для каскада появления окон: растёт во время открытия, сбрасывается при закрытии
   if MenuVisible then
   begin
     MenuOpenTimer := MenuOpenTimer + DeltaTime;
@@ -4053,131 +4239,35 @@ begin
   else
     MenuOpenTimer := 0.0;
 
-  // === РђРќРРњРђР¦РРЇ РћР‘Р©Р•Р“Рћ РЎРћРЎРўРћРЇРќРРЇ РњР•РќР® ===
-  if Abs(MenuAnimationProgress - MenuTargetProgress) > 0.005 then
-    MenuAnimationProgress := MenuAnimationProgress + (MenuTargetProgress - MenuAnimationProgress) * MenuAnimationSpeed * DeltaTime;
+  // === АНИМАЦИЯ ОБЩЕГО СОСТОЯНИЯ МЕНЮ ===
+  MenuAnimationProgress := Approach(MenuAnimationProgress, MenuTargetProgress, MenuAnimationSpeed, DeltaTime);
 
   CenterX := InitResX div 2;
   CenterY := InitResY div 2;
 
-  // Paper-drag: РіР°СЃРёРј velocity Рё РѕР±РЅРѕРІР»СЏРµРј TargetRotation РљРђР–Р”Р«Р™ РєР°РґСЂ вЂ”
-  // РґР°Р¶Рµ РµСЃР»Рё РєСѓСЂСЃРѕСЂ РЅРµ РґРІРёРіР°РµС‚СЃСЏ (WM_MOUSEMOVE РЅРµ РїСЂРёС…РѕРґРёС‚). Р‘РµР· СЌС‚РѕРіРѕ
-  // РѕРєРЅРѕ "Р·Р°Р»РёРїР°Р»Рѕ" РїРѕРґ СѓРіР»РѕРј РґРѕ СЃР»РµРґСѓСЋС‰РµРіРѕ РґРІРёР¶РµРЅРёСЏ.
+  // Paper-drag: гасим velocity и обновляем TargetRotation КАЖДЫЙ кадр —
+  // даже если курсор не двигается (WM_MOUSEMOVE не приходит). Без этого
+  // окно "залипало" под углом до следующего движения.
   PaperDragTick(RenderWindow);
   PaperDragTick(WorldWindow);
   PaperDragTick(LocomotiveWindow);
   PaperDragTick(MenuWindow);
 
-  // РџСЂРё РѕС‚РєСЂС‹С‚РёРё РѕРєРЅРѕ РЅР°С‡РёРЅР°РµС‚ Р°РЅРёРјР°С†РёСЋ С‚РѕР»СЊРєРѕ РїРѕСЃР»Рµ СЃРІРѕРµРіРѕ SpawnDelay; РїСЂРё Р·Р°РєСЂС‹С‚РёРё вЂ” РІСЃРµ СЃСЂР°Р·Сѓ
+  // При открытии окно начинает анимацию только после своего SpawnDelay; при закрытии — все сразу
   AnimateWindow(RenderWindow,     DeltaTime, (not MenuVisible) or (MenuOpenTimer >= RenderWindow.SpawnDelay),     MenuAnimationProgress, CenterX, CenterY);
   AnimateWindow(WorldWindow,      DeltaTime, (not MenuVisible) or (MenuOpenTimer >= WorldWindow.SpawnDelay),      MenuAnimationProgress, CenterX, CenterY);
   AnimateWindow(LocomotiveWindow, DeltaTime, (not MenuVisible) or (MenuOpenTimer >= LocomotiveWindow.SpawnDelay), MenuAnimationProgress, CenterX, CenterY);
   AnimateWindow(MenuWindow,       DeltaTime, (not MenuVisible) or (MenuOpenTimer >= MenuWindow.SpawnDelay),       MenuAnimationProgress, CenterX, CenterY);
   
-  // РђРЅРёРјР°С†РёСЏ СЃРµРєС†РёР№
-  with Settings do
-  begin
-    // Freecam СЃРµРєС†РёСЏ
-    if FreecamSection.Expanded then
-    begin
-      if FreecamSection.AnimProgress < 1.0 then
-        FreecamSection.AnimProgress := FreecamSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if FreecamSection.AnimProgress > 0.0 then
-        FreecamSection.AnimProgress := FreecamSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if FreecamSection.AnimProgress < 0 then FreecamSection.AnimProgress := 0;
-    if FreecamSection.AnimProgress > 1 then FreecamSection.AnimProgress := 1;
-    
-    // MainCamera СЃРµРєС†РёСЏ
-    if MainCameraSection.Expanded then
-    begin
-      if MainCameraSection.AnimProgress < 1.0 then
-        MainCameraSection.AnimProgress := MainCameraSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if MainCameraSection.AnimProgress > 0.0 then
-        MainCameraSection.AnimProgress := MainCameraSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if MainCameraSection.AnimProgress < 0 then MainCameraSection.AnimProgress := 0;
-    if MainCameraSection.AnimProgress > 1 then MainCameraSection.AnimProgress := 1;
-    
-    // MaxVisibleDistance СЃРµРєС†РёСЏ
-    if MaxVisibleDistanceSection.Expanded then
-    begin
-      if MaxVisibleDistanceSection.AnimProgress < 1.0 then
-        MaxVisibleDistanceSection.AnimProgress := MaxVisibleDistanceSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if MaxVisibleDistanceSection.AnimProgress > 0.0 then
-        MaxVisibleDistanceSection.AnimProgress := MaxVisibleDistanceSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if MaxVisibleDistanceSection.AnimProgress < 0 then MaxVisibleDistanceSection.AnimProgress := 0;
-    if MaxVisibleDistanceSection.AnimProgress > 1 then MaxVisibleDistanceSection.AnimProgress := 1;
-
-    // PostFX СЃРµРєС†РёСЏ (Phase 1 + Phase 2). РўР° Р¶Рµ 5x exponential glide, С‡С‚Рѕ Рё
-    // Сѓ РѕСЃС‚Р°Р»СЊРЅС‹С… СЂР°СЃРєСЂС‹РІР°СЋС‰РёС…СЃСЏ СЃРµРєС†РёР№ вЂ” РіР»Р°Р· РЅРµ СЂР°Р·Р»РёС‡Р°РµС‚ СЂР°Р·РЅРёС†С‹.
-    if PostFXSection.Expanded then
-    begin
-      if PostFXSection.AnimProgress < 1.0 then
-        PostFXSection.AnimProgress := PostFXSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if PostFXSection.AnimProgress > 0.0 then
-        PostFXSection.AnimProgress := PostFXSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if PostFXSection.AnimProgress < 0 then PostFXSection.AnimProgress := 0;
-    if PostFXSection.AnimProgress > 1 then PostFXSection.AnimProgress := 1;
-
-    // Developer СЃРµРєС†РёСЏ
-    if DeveloperSection.Expanded then
-    begin
-      if DeveloperSection.AnimProgress < 1.0 then
-        DeveloperSection.AnimProgress := DeveloperSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if DeveloperSection.AnimProgress > 0.0 then
-        DeveloperSection.AnimProgress := DeveloperSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if DeveloperSection.AnimProgress < 0 then DeveloperSection.AnimProgress := 0;
-    if DeveloperSection.AnimProgress > 1 then DeveloperSection.AnimProgress := 1;
-
-    // Free Walk СЃРµРєС†РёСЏ
-    if FreeWalkSection.Expanded then
-    begin
-      if FreeWalkSection.AnimProgress < 1.0 then
-        FreeWalkSection.AnimProgress := FreeWalkSection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if FreeWalkSection.AnimProgress > 0.0 then
-        FreeWalkSection.AnimProgress := FreeWalkSection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if FreeWalkSection.AnimProgress < 0 then FreeWalkSection.AnimProgress := 0;
-    if FreeWalkSection.AnimProgress > 1 then FreeWalkSection.AnimProgress := 1;
-
-    // NewSky СЃРµРєС†РёСЏ
-    if NewSkySection.Expanded then
-    begin
-      if NewSkySection.AnimProgress < 1.0 then
-        NewSkySection.AnimProgress := NewSkySection.AnimProgress + 5.0 * DeltaTime;
-    end
-    else
-    begin
-      if NewSkySection.AnimProgress > 0.0 then
-        NewSkySection.AnimProgress := NewSkySection.AnimProgress - 5.0 * DeltaTime;
-    end;
-    if NewSkySection.AnimProgress < 0 then NewSkySection.AnimProgress := 0;
-    if NewSkySection.AnimProgress > 1 then NewSkySection.AnimProgress := 1;
-  end;
+  // Анимация секций
+  AnimateSection(Settings.FreecamSection, DeltaTime);
+  AnimateSection(Settings.MainCameraSection, DeltaTime);
+  AnimateSection(Settings.MaxVisibleDistanceSection, DeltaTime);
+  AnimateSection(Settings.PostFXSection, DeltaTime);
+  AnimateSection(Settings.DeveloperSection, DeltaTime);
+  AnimateSection(Settings.FreeWalkSection, DeltaTime);
+  AnimateSection(Settings.NewSkySection, DeltaTime);
 end;
-
 
 procedure InitCheatMenu; stdcall;
 begin
@@ -4189,7 +4279,7 @@ begin
   Settings.BloomFogSuppress := InitBloomFogSuppress;
   // Seed system-time toggle from its global.
   Settings.SystemTimeEnable := InitSystemTimeEnable;
-  // PostFX (Phase 1 + Phase 2) вЂ” seed from Variables.pas defaults.
+  // PostFX (Phase 1 + Phase 2) — seed from Variables.pas defaults.
   Settings.PostFXEnable    := InitPostFXEnable;
   Settings.TonemapEnable   := InitTonemapEnable;
   Settings.SharpenEnable   := InitSharpenEnable;
@@ -4199,13 +4289,13 @@ begin
   Settings.FogEnable       := InitFogEnable;
   Settings.DOFEnable       := InitDOFEnable;
 
-  // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ Р“Р›РћР‘РђР›Р¬РќРћР“Рћ СЃР»Р°Р№РґРµСЂР° СЏСЂРєРѕСЃС‚Рё
+  // Инициализация ГЛОБАЛЬНОГО слайдера яркости
   Settings.BrightnessSlider.Value := 0.0;
   Settings.BrightnessSlider.MinValue := 0.0;
   Settings.BrightnessSlider.MaxValue := 255.0;
   Settings.BrightnessSlider.HoverProgress := 0.0;
   
-  // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ СЃР»Р°Р№РґРµСЂРѕРІ FREECAM
+  // Инициализация слайдеров FREECAM
   Settings.BasespeedSlider.Value := 0.01;
   Settings.BasespeedSlider.MinValue := 0.01;
   Settings.BasespeedSlider.MaxValue := 1.00;
@@ -4228,37 +4318,37 @@ begin
   
   Settings.MaxVisibleDistanceSlider.Value := 1200;
   Settings.MaxVisibleDistanceSlider.MinValue := 800;
-  // Р Р°СЃС€РёСЂРёР»Рё РїРѕС‚РѕР»РѕРє РґРѕ 6000Рј: Р±СѓСЃС‚РµСЂ РїР°С‚С‡РёС‚ РѕР±Рµ fcomp-РёРЅСЃС‚СЂСѓРєС†РёРё culling'Р°
-  // РїРѕ $4942CC (700Рј), РїР»СЋСЃ РїРµСЂРµР·Р°РїРёСЃС‹РІР°РµС‚ РєРѕРЅСЃС‚Р°РЅС‚С‹ РґР»СЏ РїСЂРѕРІРѕРґРѕРІ / РґР°Р»СЊРЅРёС…
-  // РјРѕРґРµР»РµР№ / СЃРІРµС‚РѕС„РѕСЂРѕРІ. Р РµР°Р»СЊРЅРѕ 6000Рј РЅРµ В«РєСѓРїРѕР»В» СЃ РѕРґРЅРѕРіРѕ С„СЂРµР№РјР° РґР°СЃС‚
-  // вЂ” СѓРїСЂС‘С‚СЃСЏ РµС‰С‘ РІ С„РѕРі/skybox, РµСЃР»Рё РµСЃС‚СЊ. Р®Р·РµСЂ СЃР°Рј РїРѕРґР±РµСЂС‘С‚ Р·РЅР°С‡РµРЅРёРµ.
+  // Расширили потолок до 6000м: бустер патчит обе fcomp-инструкции culling'а
+  // по $4942CC (700м), плюс перезаписывает константы для проводов / дальних
+  // моделей / светофоров. Реально 6000м не «купол» с одного фрейма даст
+  // — упрётся ещё в фог/skybox, если есть. Юзер сам подберёт значение.
   Settings.MaxVisibleDistanceSlider.MaxValue := 6000;
   Settings.MaxVisibleDistanceSlider.HoverProgress := 0.0;
   
-  // РЎР»Р°Р№РґРµСЂ СѓРіР»Р° РѕР±Р·РѕСЂР°
+  // Слайдер угла обзора
   Settings.ViewAngleSlider.Value := 3.0;
   Settings.ViewAngleSlider.MinValue := 0.0;
   Settings.ViewAngleSlider.MaxValue := 7.0;
   Settings.ViewAngleSlider.HoverProgress := 0.0;
   
-  // РЎР»Р°Р№РґРµСЂ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+  // Слайдер чувствительности камеры
   Settings.CameraSensitivitySlider.Value := 5.0;
   Settings.CameraSensitivitySlider.MinValue := 1.0;
   Settings.CameraSensitivitySlider.MaxValue := 9.0;
   Settings.CameraSensitivitySlider.HoverProgress := 0.0;
 
-  // РЎР»Р°Р№РґРµСЂС‹ СЂРµРґР°РєС‚РѕСЂР° РєР°СЃС‚РѕРјРЅС‹С… 3D-С‚РµРєСЃС‚РѕРІ
+  // Слайдеры редактора кастомных 3D-текстов
   InitCustomTextSliders;
   SetLength(CustomTexts, 0);
   SetLength(CustomTextGroups, 0);
   CustomTextSelectedIdx := -1;
   CustomGroupSelectedIdx := -1;
 
-  // РћРїСЂРµРґРµР»РµРЅРёРµ РІРµСЂСЃРёРё ZDSimulator
+  // Определение версии ZDSimulator
   if ZDSVersion = 0 then
     ZDSVersion := DetectZDSVersion;
 
-  // РђРґСЂРµСЃР° РґР»СЏ СѓРіР»Р° РѕР±Р·РѕСЂР°
+  // Адреса для угла обзора
   if ZDSVersion = 54 then
   begin
     ViewAngleNopAddr2 := $00707500;
@@ -4271,17 +4361,17 @@ begin
     ViewAngleSliderAddr := $725C1C;
   end;
 
-  // РђРґСЂРµСЃ РґР»СЏ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+  // Адрес для чувствительности камеры
   if ZDSVersion = 54 then
     CameraSensitivityAddr := $007066AC
   else
     CameraSensitivityAddr := $7229F8;
 
-  // Р§РёС‚Р°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ
+  // Читаем оригинальные значения
   ReadOriginalViewAngleValues;
   ReadOriginalCameraSensitivityValues;
 
-  // РџСЂРёРјРµРЅСЏРµРј РїР°С‚С‡Рё РµСЃР»Рё РЅСѓР¶РЅРѕ
+  // Применяем патчи если нужно
   if Settings.MainCamera and Settings.NewViewAngle then
     ApplyViewAnglePatch;
 
@@ -4298,7 +4388,7 @@ begin
   stepforward := Settings.StepForwardSlider.Value;
   maxvisibledistance := Settings.MaxVisibleDistanceSlider.Value;
 
-  // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ Р°РґСЂРµСЃРѕРІ
+  // Инициализация адресов
   SpeedXAddr := $00400000 + $84B2B;
   AllowedSpeedAddr := $00400000 + $84D25;
   ShuntingSpeedAddr := $00400000 + $853C6;
@@ -4327,7 +4417,7 @@ begin
   else
     MenuCallAddr := $743B9E;
   
-  // РђРґСЂРµСЃР° РѕСЃРІРµС‰РµРЅРёСЏ
+  // Адреса освещения
   if ZDSVersion = 54 then
   begin
     MainLightAddr := $00483CE4;
@@ -4342,7 +4432,7 @@ begin
     SunHeightAddr := $4942B8;
   end;
   
-  // РђРґСЂРµСЃР° РґР°Р»СЊРЅРѕСЃС‚Рё
+  // Адреса дальности
   if ZDSVersion = 54 then
   begin
     WireAddrs[0] := $00495A0C;
@@ -4361,11 +4451,11 @@ begin
     TrafficLightAddrs[2] := $48DBA0;
   end;
   
-  // Р§РёС‚Р°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ
+  // Читаем оригинальные значения
   ReadOriginalLightingValues;
   ReadOriginalDistanceValues;
   
-  // РџСЂРёРјРµРЅСЏРµРј РїР°С‚С‡Рё РµСЃР»Рё РЅСѓР¶РЅРѕ
+  // Применяем патчи если нужно
   if Settings.NewClubPositions then
     ApplyClubPositionsPatch;
     
@@ -4377,8 +4467,8 @@ begin
   SyncConfigFromMenu(Settings.Freecam, Settings.MainCamera, Settings.MaxVisibleDistance, Settings.NewSky);
   SyncMegaRealismConfig(Settings.MegaRealism, Settings.MegaRealismCityIndex);
 
-  // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ РѕРєРѕРЅ СЃ transform Р°РЅРёРјР°С†РёРµР№
-  RenderWindow.Title := GetText('RenderTitle');
+  // Инициализация окон с transform анимацией
+  RenderWindow.Title := LanguageTexts[CurrentLanguage].RenderTitle;
   RenderWindow.X := 50;
   RenderWindow.Y := 70;
   RenderWindow.Width := 310;
@@ -4402,7 +4492,7 @@ begin
   RenderWindow.TargetShadowIntensity := 0.8;
   RenderWindow.SpawnDelay := 0.0;
   
-  WorldWindow.Title := GetText('WorldTitle');
+  WorldWindow.Title := LanguageTexts[CurrentLanguage].WorldTitle;
   WorldWindow.X := 440;
   WorldWindow.Y := 70;
   WorldWindow.Width := 310;
@@ -4426,7 +4516,7 @@ begin
   WorldWindow.TargetShadowIntensity := 0.8;
   WorldWindow.SpawnDelay := 0.1;
   
-  LocomotiveWindow.Title := GetText('LocomotiveTitle');
+  LocomotiveWindow.Title := LanguageTexts[CurrentLanguage].LocomotiveTitle;
   LocomotiveWindow.X := 830;
   LocomotiveWindow.Y := 70;
   LocomotiveWindow.Width := 310;
@@ -4450,7 +4540,7 @@ begin
   LocomotiveWindow.TargetShadowIntensity := 0.8;
   LocomotiveWindow.SpawnDelay := 0.2;
   
-  MenuWindow.Title := GetText('MenuTitle');
+  MenuWindow.Title := LanguageTexts[CurrentLanguage].MenuTitle;
   MenuWindow.X := 1220;
   MenuWindow.Y := 70;
   MenuWindow.Width := 320;
@@ -4475,7 +4565,7 @@ begin
   MenuWindow.SpawnDelay := 0.3;
 end;
 
-// Apple-style chevron button (в–ё collapsed / в–ѕ expanded)
+// Apple-style chevron button (? collapsed / ? expanded)
 procedure DrawModernExpandButton(X, Y: Integer; Expanded: Boolean; Alpha: Integer; HoverProgress: Single = 0.0);
 var
   CenterX, CenterY: Integer;
@@ -4488,36 +4578,95 @@ begin
 
   if Expanded then
   begin
-    // Chevron down: в–ѕ
+    // Chevron down: ?
     DrawLine2D(CenterX - 5, CenterY - 2, CenterX, CenterY + 3, IconColor, Alpha, 2.0, True);
     DrawLine2D(CenterX, CenterY + 3, CenterX + 5, CenterY - 2, IconColor, Alpha, 2.0, True);
   end
   else
   begin
-    // Chevron right: в–ё
+    // Chevron right: ?
     DrawLine2D(CenterX - 2, CenterY - 5, CenterX + 3, CenterY, IconColor, Alpha, 2.0, True);
     DrawLine2D(CenterX + 3, CenterY, CenterX - 2, CenterY + 5, IconColor, Alpha, 2.0, True);
   end;
 end;
 
-// РЈРЅРёРІРµСЂСЃР°Р»СЊРЅС‹Р№ hover-detection. Р’РѕР·РІСЂР°С‰Р°РµС‚ 1.0 РµСЃР»Рё РєСѓСЂСЃРѕСЂ РЅР°С…РѕРґРёС‚СЃСЏ
-// РІРЅСѓС‚СЂРё РїСЂСЏРјРѕСѓРіРѕР»СЊРЅРёРєР° (X, Y, W, H), РёРЅР°С‡Рµ 0.0. РљРѕРѕСЂРґРёРЅР°С‚С‹ РєСѓСЂСЃРѕСЂР° Р±РµСЂСѓС‚СЃСЏ
-// РёР· РіР»РѕР±Р°Р»СЊРЅС‹С… MoveXcoord / MoveYcoord (screen-space, РѕР±РЅРѕРІР»СЏСЋС‚СЃСЏ РґРІРёР¶РєРѕРј
-// РєР°Р¶РґС‹Р№ РєР°РґСЂ), С‚Рµ Р¶Рµ С‡С‚Рѕ РёСЃРїРѕР»СЊР·СѓСЋС‚ РіРёР·РјРѕ Рё hover РІ DrawPostFXToggles.
+// Универсальный hover-detection с плавной анимацией. Возвращает 0..1:
+// 1.0 когда курсор уже какое-то время внутри прямоугольника (X, Y, W, H).
+// Координаты курсора — глобальные MoveXcoord / MoveYcoord (screen-space),
+// те же, что используют гизмо и DrawPostFXToggles.
 //
-// Р‘РёРЅР°СЂРЅС‹Р№ (0/1) РІРјРµСЃС‚Рѕ РїР»Р°РІРЅРѕР№ Р°РЅРёРјР°С†РёРё: DrawModernToggle/Checkbox РІРЅСѓС‚СЂРё
-// СѓР¶Рµ Р»РµСЂРїРёС‚ С†РІРµС‚Р° С‡РµСЂРµР· LerpColor(...) вЂ” РЅР° РіР»Р°Р· РїРѕР»СѓС‡Р°РµС‚СЃСЏ РјСЏРіРєРёР№
-// РїРµСЂРµС…РѕРґ Р·Р° СЃС‡С‘С‚ СЃРіР»Р°Р¶РёРІР°РЅРёСЏ РјРµР¶РґСѓ РєР°РґСЂР°РјРё.
+// Раньше hover был бинарным (0/1) и подсветка «щёлкала». Теперь для
+// каждого прямоугольника в маленьком кэше хранится своё значение, которое
+// экспоненциально догоняет цель — ~80 мс на полный переход. Ключ кэша —
+// сам прямоугольник: у неподвижных элементов он стабилен между кадрами.
+type
+  THoverSlot = record
+    Key: Int64;
+    Value: Single;
+    LastFrame: Cardinal;
+  end;
+
+const
+  HOVER_SLOT_COUNT = 96;
+  HOVER_SPEED      = 22.0;
+  TOGGLE_SPEED     = 16.0;
+  HOVER_TAG_HOVER  = 0;
+  HOVER_TAG_TOGGLE = 1;
+
+var
+  HoverSlots: array[0..HOVER_SLOT_COUNT - 1] of THoverSlot;
+  HoverFrame: Cardinal = 1;
+
+// Анимированное значение 0..1, привязанное к прямоугольнику (X,Y,W,H) и
+// тегу. Первое появление — InitValue, далее экспоненциально к Target.
+// Кэш на HOVER_SLOT_COUNT слотов; вытесняется самый давно не использованный.
+function SmoothValue(Tag, X, Y, W, H: Integer; Target, InitValue, Speed: Single): Single;
+var
+  I, Slot, Oldest: Integer;
+  Key: Int64;
+begin
+  Key := (Int64(Tag and $F) shl 60) or (Int64(X and $FFFF) shl 44) or
+         (Int64(Y and $FFFF) shl 28) or (Int64(W and $3FFF) shl 14) or
+         Int64(H and $3FFF);
+  Slot := -1;
+  Oldest := 0;
+  for I := 0 to HOVER_SLOT_COUNT - 1 do
+  begin
+    if (HoverSlots[I].LastFrame <> 0) and (HoverSlots[I].Key = Key) then
+    begin
+      Slot := I;
+      Break;
+    end;
+    if HoverSlots[I].LastFrame < HoverSlots[Oldest].LastFrame then
+      Oldest := I;
+  end;
+
+  if Slot < 0 then
+  begin
+    Slot := Oldest;
+    HoverSlots[Slot].Key := Key;
+    HoverSlots[Slot].Value := InitValue;
+  end
+  else if HoverSlots[Slot].LastFrame <> HoverFrame then
+    HoverSlots[Slot].Value := Approach(HoverSlots[Slot].Value, Target,
+      Speed, FrameDeltaTime);
+
+  HoverSlots[Slot].LastFrame := HoverFrame;
+  Result := HoverSlots[Slot].Value;
+end;
+
 function HoverFor(X, Y, W, H: Integer): Single;
 var
   MX, MY: Integer;
+  Target: Single;
 begin
   MX := Round(MoveXcoord);
   MY := Round(MoveYcoord);
   if (MX >= X) and (MX < X + W) and (MY >= Y) and (MY < Y + H) then
-    Result := 1.0
+    Target := 1.0
   else
-    Result := 0.0;
+    Target := 0.0;
+  Result := SmoothValue(HOVER_TAG_HOVER, X, Y, W, H, Target, 0.0, HOVER_SPEED);
 end;
 
 function ClampF(V, A, B: Single): Single;
@@ -4527,26 +4676,26 @@ begin
   else Result := V;
 end;
 
-// "Paper drag" rotation: РѕРєРЅРѕ РѕС‚СЃС‚Р°С‘С‚ РІ РЅР°РєР»РѕРЅРµ Р·Р° РєСѓСЂСЃРѕСЂРѕРј, РєР°Рє Р»РёСЃС‚
-// Р±СѓРјР°РіРё, РєРѕС‚РѕСЂС‹Р№ РґРµСЂР¶РёС€СЊ СЃРІРµСЂС…Сѓ Рё С‚СЏРЅРµС€СЊ РІ СЃС‚РѕСЂРѕРЅСѓ.
+// "Paper drag" rotation: окно отстаёт в наклоне за курсором, как лист
+// бумаги, который держишь сверху и тянешь в сторону.
 //
-// Р›РѕРіРёРєР° СЂР°Р·РЅРµСЃРµРЅР° РЅР° РґРІР° С…СѓРєР°:
+// Логика разнесена на два хука:
 //
-//   * PaperDragOnMouseMove(Win, X) вЂ” РІС‹Р·С‹РІР°РµС‚СЃСЏ РЅР° WM_MOUSEMOVE РїСЂРё
-//     Р°РєС‚РёРІРЅРѕРј drag'Рµ. РќР°РєР°РїР»РёРІР°РµС‚ РјРіРЅРѕРІРµРЅРЅСѓСЋ velocity РєСѓСЂСЃРѕСЂР° РІ
-//     Win.DragVelX (СЃ РёРЅР¶РµРєС†РёРµР№ СЃРІРµР¶РµРіРѕ DeltaX РїРѕРІРµСЂС… РѕСЃС‚Р°С‚РєР° РїСЂРµРґС‹РґСѓС‰РµР№
-//     РІРµР»РѕСЃРёС‚Рё, С‡С‚РѕР±С‹ Р±С‹СЃС‚СЂС‹Рµ СЂС‹РІРєРё СЃСЂР°Р·Сѓ РґР°РІР°Р»Рё Р±РѕР»СЊС€РѕР№ СѓРіРѕР»).
+//   * PaperDragOnMouseMove(Win, X) — вызывается на WM_MOUSEMOVE при
+//     активном drag'е. Накапливает мгновенную velocity курсора в
+//     Win.DragVelX (с инжекцией свежего DeltaX поверх остатка предыдущей
+//     велосити, чтобы быстрые рывки сразу давали большой угол).
 //
-//   * PaperDragTick(Win) вЂ” РІС‹Р·С‹РІР°РµС‚СЃСЏ РєР°Р¶РґС‹Р№ РєР°РґСЂ РІ UpdateAnimations.
-//     Р—Р°С‚СѓС…Р°РµС‚ Win.DragVelX (per-frame damping) Рё РїРµСЂРµРїРёСЃС‹РІР°РµС‚
-//     Win.TargetRotation. Р­С‚Рѕ РєСЂРёС‚РёС‡РЅРѕ: WM_MOUSEMOVE РїСЂРёС…РѕРґРёС‚ С‚РѕР»СЊРєРѕ
-//     РєРѕРіРґР° РєСѓСЂСЃРѕСЂ СЂРµР°Р»СЊРЅРѕ РґРІРёРіР°РµС‚СЃСЏ, Р° РЅР°Рј РЅСѓР¶РЅРѕ РіР°СЃРёС‚СЊ РЅР°РєР»РѕРЅ РґР°Р¶Рµ
-//     РїСЂРё РЅРµРїРѕРґРІРёР¶РЅРѕРј РєСѓСЂСЃРѕСЂРµ, РёРЅР°С‡Рµ РѕРєРЅРѕ РѕСЃС‚Р°С‘С‚СЃСЏ "Р·Р°Р»РёРїС€РёРј" РїРѕРґ
-//     СѓРіР»РѕРј РґРѕ СЃР»РµРґСѓСЋС‰РµРіРѕ РґРІРёР¶РµРЅРёСЏ.
+//   * PaperDragTick(Win) — вызывается каждый кадр в UpdateAnimations.
+//     Затухает Win.DragVelX (per-frame damping) и переписывает
+//     Win.TargetRotation. Это критично: WM_MOUSEMOVE приходит только
+//     когда курсор реально двигается, а нам нужно гасить наклон даже
+//     при неподвижном курсоре, иначе окно остаётся "залипшим" под
+//     углом до следующего движения.
 //
-// PAPER_VEL_GAIN     вЂ” СЃРєРѕР»СЊРєРѕ СЂР°РґРёР°РЅ СѓРіР»Р° РЅР° 1 РµРґРёРЅРёС†Сѓ velocity
-// PAPER_VEL_DAMP     вЂ” per-frame retention (0..1)
-// PAPER_ROT_LIMIT    вЂ” РјР°РєСЃРёРјР°Р»СЊРЅС‹Р№ СѓРіРѕР» РІ СЂР°РґРёР°РЅР°С… (~20В°)
+// PAPER_VEL_GAIN     — сколько радиан угла на 1 единицу velocity
+// PAPER_VEL_DAMP     — per-frame retention (0..1)
+// PAPER_ROT_LIMIT    — максимальный угол в радианах (~20°)
 const
   PAPER_VEL_GAIN  = 0.02;
   PAPER_VEL_DAMP  = 0.82;
@@ -4558,11 +4707,11 @@ var
 begin
   DeltaX := CursorX - Win.PrevDragX;
   Win.PrevDragX := CursorX;
-  // РџСЂРёР±Р°РІР»СЏРµРј РЅРѕРІС‹Р№ РґРµР»СЊС‚Р° РїРѕРІРµСЂС… СЃСѓС‰РµСЃС‚РІСѓСЋС‰РµР№ velocity вЂ” СЂС‹РІРѕРє СЃСЂР°Р·Сѓ
-  // РґР°С‘С‚ Р±РѕР»СЊС€РѕР№ СѓРіРѕР», РїРѕРІС‚РѕСЂРЅС‹Рµ СЂС‹РІРєРё РІ РѕРґРЅСѓ СЃС‚РѕСЂРѕРЅСѓ СѓСЃРёР»РёРІР°СЋС‚ СЌС„С„РµРєС‚.
+  // Прибавляем новый дельта поверх существующей velocity — рывок сразу
+  // даёт большой угол, повторные рывки в одну сторону усиливают эффект.
   Win.DragVelX := Win.DragVelX + DeltaX;
-  // Р§С‚РѕР±С‹ СЂС‹РІРєРё РЅРµ СѓС…РѕРґРёР»Рё РІ Р±РµСЃРєРѕРЅРµС‡РЅРѕСЃС‚СЊ, СЃСЂР°Р·Сѓ РѕР±СЂРµР·Р°РµРј РїРѕ СЂР°Р·СѓРјРЅРѕРјСѓ
-  // РїРѕС‚РѕР»РєСѓ (effectively limits per-event impact).
+  // Чтобы рывки не уходили в бесконечность, сразу обрезаем по разумному
+  // потолку (effectively limits per-event impact).
   if Win.DragVelX >  60.0 then Win.DragVelX :=  60.0;
   if Win.DragVelX < -60.0 then Win.DragVelX := -60.0;
 end;
@@ -4581,128 +4730,109 @@ begin
   end;
 end;
 
-// Apple-style rounded checkbox (filled circle when checked)
+// Checkbox: скруглённый квадрат 18x18 (заливка + галочка когда включён).
 procedure DrawModernCheckbox(X, Y: Integer; Text: string; Checked: Boolean; Alpha: Integer; HoverProgress: Single = 0.0);
+const
+  SZ = 18;
 var
-  CX, CY, R: Integer;
-  BgColor, CheckColor, TextColor: Integer;
+  CX, CY: Integer;
+  TextColor: Integer;
 begin
-  R := 9;
-  CX := X + R;
-  CY := Y + R;
+  CX := X + SZ div 2;
+  CY := Y + SZ div 2;
 
   if Checked then
   begin
-    BgColor := LerpColor(COLOR_PRIMARY, $0A94FF, HoverProgress);
-    CheckColor := COLOR_ON_PRIMARY;
+    DrawRoundRect2D(X, Y, SZ, SZ, 5,
+      LerpColor(COLOR_PRIMARY, COLOR_PRIMARY_HOVER, HoverProgress), Alpha);
+    DrawLine2D(CX - 5, CY, CX - 1, CY + 4, COLOR_ON_PRIMARY, Alpha, 2.0, True);
+    DrawLine2D(CX - 1, CY + 4, CX + 5, CY - 4, COLOR_ON_PRIMARY, Alpha, 2.0, True);
     TextColor := COLOR_ON_SURFACE;
   end
   else
   begin
-    BgColor := COLOR_SURFACE;
-    CheckColor := COLOR_ON_PRIMARY;
-    TextColor := LerpColor(COLOR_ON_SURFACE, COLOR_ON_PRIMARY, HoverProgress * 0.3);
+    DrawRoundRect2D(X, Y, SZ, SZ, 5, COLOR_SURFACE_VARIANT, Alpha);
+    DrawRoundRectOutline2D(X, Y, SZ, SZ, 5,
+      LerpColor(COLOR_BORDER_LIGHT, COLOR_PRIMARY, HoverProgress), Alpha);
+    TextColor := LerpColor(COLOR_SECONDARY_LABEL, COLOR_ON_SURFACE, 0.6 + 0.4 * HoverProgress);
   end;
 
-  if Checked then
-  begin
-    // Filled blue circle
-    DrawCircle2D_Fill(CX, CY, R, BgColor, Alpha);
-    // Checkmark
-    DrawLine2D(CX - 4, CY, CX - 1, CY + 3, CheckColor, Alpha, 2.0, True);
-    DrawLine2D(CX - 1, CY + 3, CX + 4, CY - 3, CheckColor, Alpha, 2.0, True);
-  end
-  else
-  begin
-    // Empty circle with border
-    DrawCircle2D(CX, CY, R, LerpColor(COLOR_BORDER_LIGHT, COLOR_PRIMARY, HoverProgress), Alpha);
-  end;
-
-  // Text label
-  DrawModernText(X + R * 2 + 10, Y - 1, Text, TextColor, Alpha, 0.75);
+  DrawModernText(X + SZ + 10, Y - 1, Text, TextColor, Alpha, 0.75);
 end;
 
-// Apple-style slider (thin track, large rounded thumb with shadow)
+// Slider: тонкий скруглённый трек, активная часть systemBlue, белый thumb
+// с тенью и мягким ореолом при наведении/перетаскивании.
 procedure DrawModernSlider(X, Y: Integer; var Slider: TSlider; Text: string; Alpha: Integer; WinScale: Single = 1.0);
 var
-  Progress: Single;
+  Progress, Glow: Single;
   SliderX: Integer;
   ValueText: string;
-  TrackColor, ActiveColor, ThumbColor: Integer;
   ThumbSize: Integer;
   ScaledWidth: Integer;
-  TrackY, TrackH: Integer;
+  TrackY, TrackH, ActiveW: Integer;
 begin
   if Alpha <= 0 then Exit;
 
   ScaledWidth := Round(SLIDER_WIDTH * WinScale);
-  Progress := (Slider.Value - Slider.MinValue) / (Slider.MaxValue - Slider.MinValue);
+  if Slider.MaxValue > Slider.MinValue then
+    Progress := (Slider.Value - Slider.MinValue) / (Slider.MaxValue - Slider.MinValue)
+  else
+    Progress := 0;
+  if Progress < 0 then Progress := 0;
+  if Progress > 1 then Progress := 1;
   SliderX := X + Round(Progress * ScaledWidth);
 
   ValueText := FormatValue(Slider.Value);
+  if Slider.IsDragging then Glow := 1.0 else Glow := Slider.HoverProgress;
+  ThumbSize := Round(8 + Glow * 2);
 
-  // Colors
-  TrackColor := COLOR_SURFACE_VARIANT;
-  ActiveColor := COLOR_PRIMARY;
-  ThumbColor := COLOR_ON_PRIMARY;
-  ThumbSize := Round(9 + Slider.HoverProgress * 2);
-
-  // Label + value (secondary label color for value)
+  // Подпись слева, значение — выровнено по правому краю трека.
   DrawModernText(X, Y - 22, Text, COLOR_ON_SURFACE, Alpha, 0.7);
-  DrawModernText(X + Round(ScaledWidth * 0.7), Y - 22, ValueText, COLOR_SECONDARY_LABEL, Alpha, 0.65);
+  DrawModernText(X + ScaledWidth - GetTextWidth(0, ValueText, 0.65), Y - 22,
+    ValueText, LerpColor(COLOR_SECONDARY_LABEL, COLOR_PRIMARY_HOVER, Glow), Alpha, 0.65);
 
-  // Thin track (4px height, centered)
   TrackH := 4;
   TrackY := Y + 10 - TrackH div 2;
+  DrawPill2D(X, TrackY, ScaledWidth, TrackH, COLOR_SURFACE_VARIANT, Alpha);
+  ActiveW := Round(Progress * ScaledWidth);
+  if ActiveW >= TrackH then
+    DrawPill2D(X, TrackY, ActiveW, TrackH, COLOR_PRIMARY, Alpha);
 
-  // Inactive track (full width, simple rectangle)
-  DrawRectangle2D(X, TrackY, ScaledWidth, TrackH, TrackColor, Alpha, True);
-
-  // Active track (left part)
-  if Progress > 0.01 then
-    DrawRectangle2D(X, TrackY, Round(Progress * ScaledWidth), TrackH, ActiveColor, Alpha, True);
-
-  // Thumb: shadow + white circle
-  DrawCircle2D_Fill(SliderX + 1, Y + 11, ThumbSize, COLOR_SHADOW, Alpha div 5);
-  DrawCircle2D_Fill(SliderX, Y + 10, ThumbSize, ThumbColor, Alpha);
+  // Ореол, тень, thumb
+  if Glow > 0.01 then
+    DrawCircle2D_Fill(SliderX, Y + 10, ThumbSize + 5, COLOR_PRIMARY, Round(Alpha * 0.25 * Glow));
+  DrawCircle2D_Fill(SliderX, Y + 11, ThumbSize + 1, COLOR_SHADOW, Alpha div 4);
+  DrawCircle2D_Fill(SliderX, Y + 10, ThumbSize, COLOR_ON_PRIMARY, Alpha);
 end;
 
-// iOS-style pill toggle switch
+// iOS-style pill toggle. Положение «шарика» и цвет трека анимируются:
+// значение 0..1 хранится в общем кэше SmoothValue по координатам тумблера,
+// поэтому переключение выглядит как в iOS, а не мгновенным прыжком.
 procedure DrawPillToggle(X, Y: Integer; Enabled: Boolean; Alpha: Integer; HoverProgress: Single = 0.0);
+const
+  TrackW = 44;
+  TrackH = 26;
+  ThumbR = 10;
 var
-  TrackW, TrackH, TrackR: Integer;
-  TrackColor, ThumbColor: Integer;
-  ThumbX, ThumbY, ThumbR: Integer;
-  TrackAlpha: Integer;
+  TrackR: Integer;
+  T, Target: Single;
+  TrackColor: Integer;
+  ThumbX, ThumbY: Integer;
 begin
-  TrackW := 44;
-  TrackH := 26;
-  TrackR := TrackH div 2;  // РїРѕР»РЅРѕСЃС‚СЊСЋ СЃРєСЂСѓРіР»С‘РЅРЅС‹Рµ РєРѕРЅС†С‹
-  ThumbR := 10;
+  TrackR := TrackH div 2;
+  if Enabled then Target := 1.0 else Target := 0.0;
+  T := SmoothValue(HOVER_TAG_TOGGLE, X, Y, TrackW, TrackH, Target, Target, TOGGLE_SPEED);
 
-  // Track color: green when ON, gray when OFF
-  if Enabled then
-    TrackColor := LerpColor(COLOR_ACCENT, $30DB5B, HoverProgress)
-  else
-    TrackColor := LerpColor(COLOR_TOGGLE_OFF, COLOR_BORDER_LIGHT, HoverProgress);
-  ThumbColor := COLOR_ON_PRIMARY;
-  TrackAlpha := Round(Alpha * (0.85 + 0.15 * HoverProgress));
+  TrackColor := LerpColor(
+    LerpColor(COLOR_TOGGLE_OFF, COLOR_BORDER_LIGHT, HoverProgress),
+    LerpColor(COLOR_ACCENT, COLOR_ACCENT_HOVER, HoverProgress), T);
 
-  // Draw pill track: left circle + rect + right circle
-  DrawCircle2D_Fill(X + TrackR, Y + TrackR, TrackR, TrackColor, TrackAlpha);
-  DrawCircle2D_Fill(X + TrackW - TrackR, Y + TrackR, TrackR, TrackColor, TrackAlpha);
-  DrawRectangle2D(X + TrackR, Y, TrackW - TrackH, TrackH, TrackColor, TrackAlpha, True);
+  DrawPill2D(X, Y, TrackW, TrackH, TrackColor, Alpha);
 
-  // Thumb position: left when OFF, right when ON
-  if Enabled then
-    ThumbX := X + TrackW - TrackR
-  else
-    ThumbX := X + TrackR;
+  ThumbX := X + TrackR + Round((TrackW - TrackH) * T);
   ThumbY := Y + TrackR;
-
-  // Thumb shadow + circle
-  DrawCircle2D_Fill(ThumbX + 1, ThumbY + 1, ThumbR, COLOR_SHADOW, Alpha div 6);
-  DrawCircle2D_Fill(ThumbX, ThumbY, ThumbR, ThumbColor, Alpha);
+  DrawCircle2D_Fill(ThumbX, ThumbY + 1, ThumbR + 1, COLOR_SHADOW, Alpha div 4);
+  DrawCircle2D_Fill(ThumbX, ThumbY, ThumbR, COLOR_ON_PRIMARY, Alpha);
 end;
 
 // Apple-style toggle row: text + pill switch + optional chevron
@@ -4712,12 +4842,12 @@ var
   RowAlpha: Integer;
 begin
   // Subtle row background on hover
-  RowAlpha := Round(Alpha * HoverProgress * 0.08);
+  RowAlpha := Round(Alpha * HoverProgress * 0.07);
   if RowAlpha > 0 then
-    DrawRectangle2D(X, Y, 260, ITEM_HEIGHT, COLOR_ON_SURFACE, RowAlpha, True);
+    DrawRoundRect2D(X - 4, Y, 270, ITEM_HEIGHT, 8, COLOR_ON_SURFACE, RowAlpha);
 
   // Text label (left side)
-  TextColor := LerpColor(COLOR_ON_SURFACE, COLOR_ON_PRIMARY, HoverProgress * 0.3);
+  TextColor := LerpColor(COLOR_ON_SURFACE, COLOR_ON_PRIMARY, HoverProgress);
   DrawModernText(X + 4, Y + 6, Text, TextColor, Alpha, 0.75);
 
   // iOS pill toggle (always same X for alignment)
@@ -4728,18 +4858,15 @@ begin
     DrawModernExpandButton(ExpandButtonX, Y + 4, Expanded, Alpha, HoverProgress);
 end;
 
-// Apple-style segmented control button (pill-shaped)
+// Segmented-control кнопка (pill).
 procedure DrawModernLanguageButton(X, Y, Width, Height: Integer; Text: string; Alpha: Integer; Selected: Boolean = False; HoverProgress: Single = 0.0);
 var
   BgColor, TextColor: Integer;
-  TextWidth, TextX: Integer;
-  R: Integer;
+  TextX: Integer;
 begin
-  R := Height div 2;
-
   if Selected then
   begin
-    BgColor := COLOR_PRIMARY;
+    BgColor := LerpColor(COLOR_PRIMARY, COLOR_PRIMARY_HOVER, HoverProgress);
     TextColor := COLOR_ON_PRIMARY;
   end
   else
@@ -4748,21 +4875,14 @@ begin
     TextColor := LerpColor(COLOR_SECONDARY_LABEL, COLOR_ON_SURFACE, HoverProgress);
   end;
 
-  // Pill-shaped background: two semicircles + rectangle
-  DrawCircle2D_Fill(X + R, Y + R, R, BgColor, Alpha);
-  DrawCircle2D_Fill(X + Width - R, Y + R, R, BgColor, Alpha);
-  DrawRectangle2D(X + R, Y, Width - Height, Height, BgColor, Alpha, True);
-
-  // Outline when not selected
+  if Selected then
+    DrawSoftShadow2D(X, Y, Width, Height, Height div 2, 6, 2, COLOR_PRIMARY, Alpha div 5);
+  DrawPill2D(X, Y, Width, Height, BgColor, Alpha);
   if not Selected then
-  begin
-    DrawCircle2D(X + R, Y + R, R, COLOR_BORDER, Alpha div 2);
-    DrawCircle2D(X + Width - R, Y + R, R, COLOR_BORDER, Alpha div 2);
-  end;
+    DrawRoundRectOutline2D(X, Y, Width, Height, Height div 2,
+      LerpColor(COLOR_BORDER, COLOR_BORDER_LIGHT, HoverProgress), Alpha);
 
-  // Centered text
-  TextWidth := Length(Text) * 8;
-  TextX := X + (Width - TextWidth) div 2;
+  TextX := X + (Width - GetTextWidth(0, Text, 0.75)) div 2;
   DrawModernText(TextX, Y + (Height - 20) div 2, Text, TextColor, Alpha, 0.75);
 end;
 
@@ -4816,7 +4936,7 @@ begin
     3: // Gear / settings icon
     begin
       DrawCircle2D(CX, CY, R - 3, Color, Alpha);
-      DrawCircle2D(CX, CY, R - 6, COLOR_BACKGROUND, Alpha);
+      DrawCircle2D(CX, CY, R - 6, Color, Alpha div 2);
       // 6 gear teeth (small lines radiating out)
       for i := 0 to 5 do
       begin
@@ -4833,21 +4953,21 @@ begin
   end;
 end;
 
-// Р“Р»Р°РІРЅР°СЏ С„СѓРЅРєС†РёСЏ РѕС‚СЂРёСЃРѕРІРєРё РѕРєРЅР° СЃ transform СЌС„С„РµРєС‚Р°РјРё
-// Р‘РµР·РѕРїР°СЃРЅС‹Рµ РѕР±С‘СЂС‚РєРё РЅР°Рґ С„СѓРЅРєС†РёСЏРјРё KlubData: РµСЃР»Рё РёРіСЂР° РµС‰С‘ РЅРµ РёРЅРёС†РёР°Р»РёР·РёСЂРѕРІР°РЅР°,
-// С‡С‚РµРЅРёРµ РїРѕ СѓРєР°Р·Р°С‚РµР»СЏРј РјРѕР¶РµС‚ СѓРїР°СЃС‚СЊ вЂ” РІРѕР·РІСЂР°С‰Р°РµРј 'вЂ”' РІРјРµСЃС‚Рѕ РїР°РґРµРЅРёСЏ РјРµРЅСЋ.
-function SK_Speed: string;       begin try Result := GetSpeed;       except Result := 'вЂ”'; end; end;
-function SK_Limit: string;       begin try Result := GetLimitSpeed;  except Result := 'вЂ”'; end; end;
-function SK_Distance: string;    begin try Result := GetDistance;    except Result := 'вЂ”'; end; end;
-function SK_Track: string;       begin try Result := GetTrackNumber; except Result := 'вЂ”'; end; end;
-function SK_TM: string;          begin try Result := GetPressureTM;  except Result := 'вЂ”'; end; end;
-function SK_UR: string;          begin try Result := GetPressureUR;  except Result := 'вЂ”'; end; end;
-function SK_TC: string;          begin try Result := GetPressureTC;  except Result := 'вЂ”'; end; end;
-function SK_Accel: string;       begin try Result := GetAcceleration; except Result := 'вЂ”'; end; end;
-function SK_Coord: string;       begin try Result := GetCoordinatesFormatted; except Result := 'вЂ”'; end; end;
-function SK_Signal: string;      begin try Result := GetSvetoforValue; except Result := 'вЂ”'; end; end;
-function SK_Target: string;      begin try Result := IntToStr(GetTargetSpeedValue); except Result := 'вЂ”'; end; end;
-function SK_ALS: string;         begin try Result := IntToStr(GetALS); except Result := 'вЂ”'; end; end;
+// Главная функция отрисовки окна с transform эффектами
+// Безопасные обёртки над функциями KlubData: если игра ещё не инициализирована,
+// чтение по указателям может упасть — возвращаем '—' вместо падения меню.
+function SK_Speed: string;       begin try Result := GetSpeed;       except Result := '—'; end; end;
+function SK_Limit: string;       begin try Result := GetLimitSpeed;  except Result := '—'; end; end;
+function SK_Distance: string;    begin try Result := GetDistance;    except Result := '—'; end; end;
+function SK_Track: string;       begin try Result := GetTrackNumber; except Result := '—'; end; end;
+function SK_TM: string;          begin try Result := GetPressureTM;  except Result := '—'; end; end;
+function SK_UR: string;          begin try Result := GetPressureUR;  except Result := '—'; end; end;
+function SK_TC: string;          begin try Result := GetPressureTC;  except Result := '—'; end; end;
+function SK_Accel: string;       begin try Result := GetAcceleration; except Result := '—'; end; end;
+function SK_Coord: string;       begin try Result := GetCoordinatesFormatted; except Result := '—'; end; end;
+function SK_Signal: string;      begin try Result := GetSvetoforValue; except Result := '—'; end; end;
+function SK_Target: string;      begin try Result := IntToStr(GetTargetSpeedValue); except Result := '—'; end; end;
+function SK_ALS: string;         begin try Result := IntToStr(GetALS); except Result := '—'; end; end;
 
 procedure DrawDevRow(X, Y: Integer; const Caption, Value: string; Alpha: Integer; WinScale: Single);
 begin
@@ -4855,12 +4975,12 @@ begin
   DrawModernText(X + Round(90 * WinScale), Y, Value, COLOR_PRIMARY, Alpha, 0.65 * WinScale);
 end;
 
-// === Р’С‹СЃРѕС‚Р° Developer-СЃРµРєС†РёРё ===
-// РЎРµРєС†РёСЏ СЃРѕРґРµСЂР¶РёС‚:
-//   - 12 СЃС‚СЂРѕРє Р¶РёРІС‹С… РґР°РЅРЅС‹С… KlubData (Speed/Limit/...)
-//   - Р·Р°РіРѕР»РѕРІРѕРє "Custom Texts" + РєРЅРѕРїРєР° [+ Add]
-//   - СЃРїРёСЃРѕРє РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ (РїРѕ СЃС‚СЂРѕРєРµ РЅР° РєР°Р¶РґС‹Р№, СЃ РєРЅРѕРїРєРѕР№ СѓРґР°Р»РµРЅРёСЏ)
-//   - СЂРµРґР°РєС‚РѕСЂ РІС‹Р±СЂР°РЅРЅРѕРіРѕ С‚РµРєСЃС‚Р° (РёСЃС‚РѕС‡РЅРёРє, Visible, 7 СЃР»Р°Р№РґРµСЂРѕРІ)
+// === Высота Developer-секции ===
+// Секция содержит:
+//   - 12 строк живых данных KlubData (Speed/Limit/...)
+//   - заголовок "Custom Texts" + кнопка [+ Add]
+//   - список кастомных текстов (по строке на каждый, с кнопкой удаления)
+//   - редактор выбранного текста (источник, Visible, 7 слайдеров)
 const
   DEV_LIVE_ROWS       = 12;
   DEV_LIVE_ROW_H      = 18;
@@ -4868,193 +4988,38 @@ const
   DEV_BOTTOMPAD       = 12;
   DEV_HDR_H              = 28;  // "Custom Texts" + Add
   DEV_LIST_ROW_H         = 22;
-  DEV_EDITOR_HEADER_H    = 30;  // СЃС‚СЂРѕРєР° РІС‹Р±РѕСЂР° РёСЃС‚РѕС‡РЅРёРєР° <Source>
-  DEV_EDITOR_GIZMO_MODE_H = 30; // РєРЅРѕРїРєРё СЂРµР¶РёРјР° T/R/S
-  DEV_EDITOR_VIS_H       = 26;  // С‡РµРєР±РѕРєСЃ Visible
-  DEV_EDITOR_SLIDER_H    = 36;  // РІС‹СЃРѕС‚Р° РѕРґРЅРѕРіРѕ СЃР»Р°Р№РґРµСЂР°
+  DEV_EDITOR_HEADER_H    = 30;  // строка выбора источника <Source>
+  DEV_EDITOR_GIZMO_MODE_H = 30; // кнопки режима T/R/S
+  DEV_EDITOR_VIS_H       = 26;  // чекбокс Visible
+  DEV_EDITOR_SLIDER_H    = 36;  // высота одного слайдера
   DEV_EDITOR_SLIDERS     = 7;
-  DEV_EDITOR_DEL_H       = 28;  // РєРЅРѕРїРєР° Delete
+  DEV_EDITOR_DEL_H       = 28;  // кнопка Delete
   DEV_GAP                = 8;
-  DEV_GIZMO_BTN_W        = 28;  // С€РёСЂРёРЅР° РєРЅРѕРїРєРё СЂРµР¶РёРјР°
+  DEV_GIZMO_BTN_W        = 28;  // ширина кнопки режима
 
-// "Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹" section: 9 toggles laid out vertically inside the
-// expanded panel. Layout constants are local вЂ” kept tight (6 px between
-// rows) so the whole panel fits without scroll.
-//
-// POSTFX_INNER_X = MARGIN means the inner toggles are flush-left under the
-// header (the user explicitly asked to remove the +24 px indent). The
-// background panel uses POSTFX_BG_X which has just a small visual padding
-// so the section is clearly grouped without pushing the controls right.
 const
-  POSTFX_PAD_TOP    = 10;
-  POSTFX_PAD_BOTTOM = 10;
-  POSTFX_ROW_GAP    = 6;
-  POSTFX_TOGGLE_COUNT = 10;
-  POSTFX_INNER_X    = MARGIN;       // inner toggles aligned with the header
-  POSTFX_BG_X       = MARGIN - 4;   // background panel вЂ” slight outset
-  POSTFX_BG_W       = 270 + 24;     // wide enough to wrap the toggles
+  POSTFX_BG_X = MARGIN - 4;
+  POSTFX_BG_W = 294;
+  FX_STEP = 28;
+  FX_PAD = 14;
 
 function GetPostFXContentHeight: Integer;
 begin
-  // 9 toggles, each ITEM_HEIGHT tall, separated by POSTFX_ROW_GAP, plus
-  // top and bottom padding. Final value is at unscaled coords; the caller
-  // multiplies by Win.Scale.
-  Result := POSTFX_PAD_TOP + POSTFX_PAD_BOTTOM +
-            POSTFX_TOGGLE_COUNT * ITEM_HEIGHT +
-            (POSTFX_TOGGLE_COUNT - 1) * POSTFX_ROW_GAP;
+  Result:=2*FX_PAD+6*FX_STEP-6;
+  if AstroFlags and 2<>0 then Inc(Result,56);
+  if not (Settings.NewSky and Settings.MegaRealism) then Inc(Result,24)
 end;
 
-// Render the 10 effect toggles inside the expanded section.
-// X, Y point to the top-left of the inner content area (already accounting
-// for section padding); SectionHeight is the currently animated height in
-// scaled pixels (so we can fade items in/out as the section expands).
-//
-// Hover detection: РґР»СЏ РєР°Р¶РґРѕРіРѕ СЂСЏРґР° СЃСЂР°РІРЅРёРІР°РµРј РїРѕР·РёС†РёСЋ РјС‹С€Рё
-// (MoveXcoord/MoveYcoord вЂ” РіР»РѕР±Р°Р»СЊРЅС‹Рµ РєСѓСЂСЃРѕСЂРЅС‹Рµ РєРѕРѕСЂРґРёРЅР°С‚С‹ РІ client-space
-// РѕРєРЅР° РёРіСЂС‹) СЃ РїСЂСЏРјРѕСѓРіРѕР»СЊРЅРёРєРѕРј toggle. РЎРѕРІРїР°Р»Рѕ вЂ” РїРµСЂРµРґР°С‘Рј HoverProgress=1
-// РІ DrawModernToggle, С‡С‚Рѕ РїР»Р°РІРЅРѕ РїРѕРґСЃРІРµС‚РёС‚ С„РѕРЅ + С‚РµРєСЃС‚.
-procedure DrawPostFXToggles(X, Y: Integer; Alpha: Integer; WinScale: Single; SectionHeight: Integer);
-var
-  RowH, ToggleW: Integer;
-  CurY, MaxY: Integer;
-  MX, MY: Integer;
-
-  procedure DrawOne(const TextKey: string; Enabled: Boolean);
-  var
-    Hover: Single;
-  begin
-    if CurY + RowH > MaxY then
-    begin
-      Inc(CurY, RowH);
-      Exit;
-    end;
-    // РџСЂРѕСЃС‚РѕР№ Р±РёРЅР°СЂРЅС‹Р№ hover: 1.0 РµСЃР»Рё РєСѓСЂСЃРѕСЂ РІРЅСѓС‚СЂРё toggle-rect, РёРЅР°С‡Рµ 0.
-    // РџР»Р°РІРЅР°СЏ Р°РЅРёРјР°С†РёСЏ Р±С‹Р»Р° Р±С‹ РїСЂРёСЏС‚РЅРµРµ, РЅРѕ РґР»СЏ СЌС‚РѕРіРѕ РЅСѓР¶РµРЅ per-toggle
-    // state, Р° С‚СѓС‚ toggle'С‹ Р±РµР·С‹РјСЏРЅРЅС‹Рµ вЂ” РєР°Р¶РґС‹Р№ РєР°РґСЂ РїРµСЂРµСЂРёСЃРѕРІС‹РІР°СЋС‚СЃСЏ
-    // РѕРґРЅРѕР№ С„СѓРЅРєС†РёРµР№. Р‘РёРЅР°СЂРЅРѕРіРѕ РґРѕСЃС‚Р°С‚РѕС‡РЅРѕ: DrawModernToggle СѓР¶Рµ РїР»Р°РІРЅРѕ
-    // Р»РµСЂРїРёС‚ С†РІРµС‚ РІРЅСѓС‚СЂРё С„СЂРµР№РјР°.
-    if (MX >= X) and (MX < X + ToggleW) and
-       (MY >= CurY) and (MY < CurY + Round(ITEM_HEIGHT * WinScale)) then
-      Hover := 1.0
-    else
-      Hover := 0.0;
-    DrawModernToggle(X, CurY, GetText(TextKey), Enabled, Alpha,
-                     False, 0, False, Hover);
-    Inc(CurY, RowH);
-  end;
+procedure ToggleLighting;
 begin
-  RowH := Round((ITEM_HEIGHT + POSTFX_ROW_GAP) * WinScale);
-  ToggleW := Round(220 * WinScale);
-  CurY := Y;
-  MaxY := Y + SectionHeight - Round(POSTFX_PAD_BOTTOM * WinScale);
-
-  // РўРµРєСѓС‰Р°СЏ РїРѕР·РёС†РёСЏ РјС‹С€Рё РІ РєРѕРѕСЂРґРёРЅР°С‚Р°С… РѕРєРЅР° вЂ” С‚Рµ Р¶Рµ РєРѕРѕСЂРґРёРЅР°С‚С‹, РІ РєРѕС‚РѕСЂС‹С…
-  // РїРµСЂРµРґР°РЅ X (С‚.Рµ. ScaledX-relative).
-  MX := Round(MoveXcoord);
-  MY := Round(MoveYcoord);
-
-  // Order is intentional: "primitive" toggles (FXAA, Bloom) that exist in
-  // legacy fallback too go first, then the new PostFX effects in order of
-  // dependency (tonemap is always-on, vignette/grain are pure colour,
-  // SSAO/Fog/DOF need depth).
-  DrawOne('FXAAText',     Settings.FXAAEnable);
-  DrawOne('BloomText',    Settings.BloomEnable);
-  DrawOne('BloomFogSuppressText', Settings.BloomFogSuppress);
-  DrawOne('TonemapText',  Settings.TonemapEnable);
-  DrawOne('SharpenText',  Settings.SharpenEnable);
-  DrawOne('VignetteText', Settings.VignetteEnable);
-  DrawOne('GrainText',    Settings.GrainEnable);
-  DrawOne('SSAOText',     Settings.SSAOEnable);
-  DrawOne('FogText',      Settings.FogEnable);
-  DrawOne('DOFText',      Settings.DOFEnable);
-end;
-
-// Master toggle for "Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹". Toggling it OFF saves the current
-// per-effect state into PostFXSaved and disables every effect (so the
-// section visually reflects "everything off"). Toggling it ON restores
-// from PostFXSaved if available, otherwise applies the Variables.pas
-// defaults вЂ” that way a freshly started session with the master at OFF
-// will come back to a sensible "everything visible" preset on first
-// re-enable.
-//
-// Both Settings.* (UI mirror) and Init*Enable (engine globals that PostFX
-// reads each frame) are updated together, so the change is live.
-procedure SetPostFXMasterEnabled(NewState: Boolean);
-begin
-  if NewState = Settings.PostFXEnable then Exit;
-
-  if not NewState then
-  begin
-    // Master OFF вЂ” snapshot per-effect states, then disable everything.
-    Settings.PostFXSaved.Init     := True;
-    Settings.PostFXSaved.FXAA     := Settings.FXAAEnable;
-    Settings.PostFXSaved.Bloom    := Settings.BloomEnable;
-    Settings.PostFXSaved.BloomFogSuppress := Settings.BloomFogSuppress;
-    Settings.PostFXSaved.Tonemap  := Settings.TonemapEnable;
-    Settings.PostFXSaved.Sharpen  := Settings.SharpenEnable;
-    Settings.PostFXSaved.Vignette := Settings.VignetteEnable;
-    Settings.PostFXSaved.Grain    := Settings.GrainEnable;
-    Settings.PostFXSaved.SSAO     := Settings.SSAOEnable;
-    Settings.PostFXSaved.Fog      := Settings.FogEnable;
-    Settings.PostFXSaved.DOF      := Settings.DOFEnable;
-
-    Settings.FXAAEnable     := False;  InitFXAAEnable     := False;
-    Settings.BloomEnable    := False;  InitBloomEnable    := False;
-    Settings.BloomFogSuppress := False;  InitBloomFogSuppress := False;
-    Settings.TonemapEnable  := False;  InitTonemapEnable  := False;
-    Settings.SharpenEnable  := False;  InitSharpenEnable  := False;
-    Settings.VignetteEnable := False;  InitVignetteEnable := False;
-    Settings.GrainEnable    := False;  InitGrainEnable    := False;
-    Settings.SSAOEnable     := False;  InitSSAOEnable     := False;
-    Settings.FogEnable      := False;  InitFogEnable      := False;
-    Settings.DOFEnable      := False;  InitDOFEnable      := False;
+  if AstroFlags<>0 then begin
+    Settings.SavedLighting:=AstroFlags;
+    AstroFlags:=0
+  end else begin
+    AstroFlags:=Settings.SavedLighting;
+    if AstroFlags=0 then AstroFlags:=63;
+    Settings.PostFXSection.Expanded:=True
   end
-  else
-  begin
-    // Master ON вЂ” restore from shadow, or use Variables.pas defaults.
-    if Settings.PostFXSaved.Init then
-    begin
-      Settings.FXAAEnable     := Settings.PostFXSaved.FXAA;
-      Settings.BloomEnable    := Settings.PostFXSaved.Bloom;
-      Settings.BloomFogSuppress := Settings.PostFXSaved.BloomFogSuppress;
-      Settings.TonemapEnable  := Settings.PostFXSaved.Tonemap;
-      Settings.SharpenEnable  := Settings.PostFXSaved.Sharpen;
-      Settings.VignetteEnable := Settings.PostFXSaved.Vignette;
-      Settings.GrainEnable    := Settings.PostFXSaved.Grain;
-      Settings.SSAOEnable     := Settings.PostFXSaved.SSAO;
-      Settings.FogEnable      := Settings.PostFXSaved.Fog;
-      Settings.DOFEnable      := Settings.PostFXSaved.DOF;
-    end
-    else
-    begin
-      // No previous shadow вЂ” turn on the safe set (= Variables.pas defaults).
-      // Fog and DOF stay OFF so the user isn't surprised by a heavy DOF blur
-      // they never enabled.
-      Settings.FXAAEnable     := True;
-      Settings.BloomEnable    := True;
-      Settings.BloomFogSuppress := True;
-      Settings.TonemapEnable  := True;
-      Settings.SharpenEnable  := True;
-      Settings.VignetteEnable := True;
-      Settings.GrainEnable    := True;
-      Settings.SSAOEnable     := True;
-      Settings.FogEnable      := False;
-      Settings.DOFEnable      := False;
-    end;
-    InitFXAAEnable     := Settings.FXAAEnable;
-    InitBloomEnable    := Settings.BloomEnable;
-    InitBloomFogSuppress := Settings.BloomFogSuppress;
-    InitTonemapEnable  := Settings.TonemapEnable;
-    InitSharpenEnable  := Settings.SharpenEnable;
-    InitVignetteEnable := Settings.VignetteEnable;
-    InitGrainEnable    := Settings.GrainEnable;
-    InitSSAOEnable     := Settings.SSAOEnable;
-    InitFogEnable      := Settings.FogEnable;
-    InitDOFEnable      := Settings.DOFEnable;
-  end;
-
-  Settings.PostFXEnable := NewState;
-  InitPostFXEnable      := NewState;
 end;
 
 function GetDeveloperContentHeight: Integer;
@@ -5062,7 +5027,7 @@ var
   H: Integer;
 begin
   H := DEV_TOPPAD + DEV_LIVE_ROWS * DEV_LIVE_ROW_H + DEV_GAP;
-  H := H + (26 + 8); // РєРЅРѕРїРєР° Open Full Dev Editor
+  H := H + (26 + 8); // кнопка Open Full Dev Editor
   H := H + DEV_HDR_H;
   H := H + Length(CustomTexts) * DEV_LIST_ROW_H;
   if (CustomTextSelectedIdx >= 0) and (CustomTextSelectedIdx < Length(CustomTexts)) then
@@ -5084,7 +5049,7 @@ begin
   CurY := Y;
   MaxY := Y + SectionHeight - Round(8 * WinScale);
 
-  // --- Р–РёРІС‹Рµ РґР°РЅРЅС‹Рµ KlubData ---
+  // --- Живые данные KlubData ---
   if CurY <= MaxY then begin DrawDevRow(X, CurY, 'Speed:',    SK_Speed + ' km/h', Alpha, WinScale);    Inc(CurY, RowH); end;
   if CurY <= MaxY then begin DrawDevRow(X, CurY, 'Limit:',    SK_Limit + ' km/h', Alpha, WinScale);    Inc(CurY, RowH); end;
   if CurY <= MaxY then begin DrawDevRow(X, CurY, 'Target:',   SK_Target + ' km/h', Alpha, WinScale);   Inc(CurY, RowH); end;
@@ -5100,7 +5065,7 @@ begin
 
   Inc(CurY, Round(DEV_GAP * WinScale));
 
-  // --- РљРЅРѕРїРєР° Open Dev Editor (С„СѓР»Р»СЃРєСЂРёРЅ) ---
+  // --- Кнопка Open Dev Editor (фуллскрин) ---
   if CurY > MaxY then Exit;
   DrawStyledRect(X, CurY, Round(190 * WinScale), Round(26 * WinScale),
     COLOR_PRIMARY, Alpha, True, COLOR_PRIMARY_VARIANT);
@@ -5108,7 +5073,7 @@ begin
     'Open Full Dev Editor', COLOR_ON_PRIMARY, Alpha, 0.7);
   Inc(CurY, Round((26 + 8) * WinScale));
 
-  // --- Р—Р°РіРѕР»РѕРІРѕРє Custom Texts + РєРЅРѕРїРєР° [+ Add] ---
+  // --- Заголовок Custom Texts + кнопка [+ Add] ---
   if CurY > MaxY then Exit;
   DrawModernText(X, CurY + Round(6 * WinScale), 'Custom Texts (' + IntToStr(Length(CustomTexts)) + ')',
     COLOR_ON_SURFACE, Alpha, 0.7);
@@ -5120,7 +5085,7 @@ begin
     '+ Add', COLOR_ON_PRIMARY, Alpha, 0.65);
   Inc(CurY, Round(DEV_HDR_H * WinScale));
 
-  // --- РЎРїРёСЃРѕРє С‚РµРєСЃС‚РѕРІ ---
+  // --- Список текстов ---
   for i := 0 to Length(CustomTexts) - 1 do
   begin
     if CurY > MaxY then Break;
@@ -5139,29 +5104,29 @@ begin
     Inc(CurY, Round(DEV_LIST_ROW_H * WinScale));
   end;
 
-  // --- Р РµРґР°РєС‚РѕСЂ РІС‹Р±СЂР°РЅРЅРѕРіРѕ С‚РµРєСЃС‚Р° ---
+  // --- Редактор выбранного текста ---
   if (CustomTextSelectedIdx < 0) or (CustomTextSelectedIdx >= Length(CustomTexts)) then Exit;
   if CurY > MaxY then Exit;
   Inc(CurY, Round(DEV_GAP * WinScale));
 
-  // РЎС‚СЂРѕРєР° РІС‹Р±РѕСЂР° РёСЃС‚РѕС‡РЅРёРєР°:  [<]   Source: NAME   [>]
+  // Строка выбора источника:  [<]   Source: NAME   [>]
   SrcName := KlubSourceName(CustomTexts[CustomTextSelectedIdx].Source);
-  ValStr  := GetKlubSourceValue(CustomTexts[CustomTextSelectedIdx].Source);
-  // РљРЅРѕРїРєР° <
+  ValStr  := WidgetValue(CustomTexts[CustomTextSelectedIdx]);
+  // Кнопка <
   DrawStyledRect(X, CurY, Round(22 * WinScale), Round(22 * WinScale),
     COLOR_SURFACE_VARIANT, Alpha, True, COLOR_BORDER_LIGHT);
   DrawModernText(X + Round(8 * WinScale), CurY + Round(4 * WinScale), '<', COLOR_ON_SURFACE, Alpha, 0.7);
-  // РРјСЏ + С‚РµРєСѓС‰РµРµ Р·РЅР°С‡РµРЅРёРµ
+  // Имя + текущее значение
   DrawModernText(X + Round(28 * WinScale), CurY + Round(4 * WinScale),
     SrcName + ' = ' + ValStr, COLOR_ACCENT, Alpha, 0.65);
-  // РљРЅРѕРїРєР° >
+  // Кнопка >
   DrawStyledRect(X + Round(168 * WinScale), CurY, Round(22 * WinScale), Round(22 * WinScale),
     COLOR_SURFACE_VARIANT, Alpha, True, COLOR_BORDER_LIGHT);
   DrawModernText(X + Round(176 * WinScale), CurY + Round(4 * WinScale), '>', COLOR_ON_SURFACE, Alpha, 0.7);
   Inc(CurY, Round(DEV_EDITOR_HEADER_H * WinScale));
 
-  // РљРЅРѕРїРєРё СЂРµР¶РёРјР° РіРёР·РјРѕ: [T] [R] [S]
-  // РђРєС‚РёРІРЅС‹Р№ вЂ” primary, РЅРµР°РєС‚РёРІРЅС‹Рµ вЂ” surface variant.
+  // Кнопки режима гизмо: [T] [R] [S]
+  // Активный — primary, неактивные — surface variant.
   if GizmoMode = gmTranslate then
     DrawStyledRect(X, CurY, Round(DEV_GIZMO_BTN_W * WinScale), Round(22 * WinScale), COLOR_PRIMARY, Alpha, True, COLOR_PRIMARY)
   else
@@ -5180,7 +5145,7 @@ begin
     DrawStyledRect(X + Round((2 * (DEV_GIZMO_BTN_W + 4)) * WinScale), CurY, Round(DEV_GIZMO_BTN_W * WinScale), Round(22 * WinScale), COLOR_SURFACE_VARIANT, Alpha, True, COLOR_BORDER_LIGHT);
   DrawModernText(X + Round((2 * (DEV_GIZMO_BTN_W + 4) + 10) * WinScale), CurY + Round(4 * WinScale), 'S', COLOR_ON_PRIMARY, Alpha, 0.7);
 
-  // РџРѕРґРїРёСЃСЊ СЃРїСЂР°РІР° РѕС‚ РєРЅРѕРїРѕРє: С‚РµРєСѓС‰РёР№ СЂРµР¶РёРј СЃР»РѕРІРѕРј
+  // Подпись справа от кнопок: текущий режим словом
   case GizmoMode of
     gmTranslate: DrawModernText(X + Round(((3 * (DEV_GIZMO_BTN_W + 4)) + 6) * WinScale), CurY + Round(4 * WinScale), 'Move',     COLOR_ACCENT, Alpha, 0.6);
     gmRotate:    DrawModernText(X + Round(((3 * (DEV_GIZMO_BTN_W + 4)) + 6) * WinScale), CurY + Round(4 * WinScale), 'Rotate',   COLOR_ACCENT, Alpha, 0.6);
@@ -5188,12 +5153,12 @@ begin
   end;
   Inc(CurY, Round(DEV_EDITOR_GIZMO_MODE_H * WinScale));
 
-  // Р§РµРєР±РѕРєСЃ Visible
+  // Чекбокс Visible
   DrawModernCheckbox(X, CurY, 'Visible', CustomTexts[CustomTextSelectedIdx].Visible, Alpha);
   Inc(CurY, Round(DEV_EDITOR_VIS_H * WinScale));
 
-  // 7 СЃР»Р°Р№РґРµСЂРѕРІ. РЈ РєР°Р¶РґРѕРіРѕ СЃР»Р°Р№РґРµСЂР° Р·Р°РЅРёРјР°РµРј DEV_EDITOR_SLIDER_H РІС‹СЃРѕС‚С‹.
-  // DrawModernSlider РїРёС€РµС‚ Р·Р°РіРѕР»РѕРІРѕРє РІС‹С€Рµ Y (Y - 22), С‚Р°Рє С‡С‚Рѕ РґРѕР±Р°РІР»СЏСЋ РѕС‚СЃС‚СѓРї.
+  // 7 слайдеров. У каждого слайдера занимаем DEV_EDITOR_SLIDER_H высоты.
+  // DrawModernSlider пишет заголовок выше Y (Y - 22), так что добавляю отступ.
   DrawModernSlider(X, CurY + Round(20 * WinScale), CustomXSlider,    'X',  Alpha, WinScale);
   Inc(CurY, Round(DEV_EDITOR_SLIDER_H * WinScale));
   DrawModernSlider(X, CurY + Round(20 * WinScale), CustomYSlider,    'Y',  Alpha, WinScale);
@@ -5209,11 +5174,269 @@ begin
   DrawModernSlider(X, CurY + Round(20 * WinScale), CustomScaleSlider, 'Scale', Alpha, WinScale);
   Inc(CurY, Round(DEV_EDITOR_SLIDER_H * WinScale));
 
-  // РљРЅРѕРїРєР° Delete
+  // Кнопка Delete
   DrawStyledRect(X, CurY, Round(80 * WinScale), Round(22 * WinScale),
     COLOR_WARNING, Alpha, True, COLOR_WARNING);
   DrawModernText(X + Round(20 * WinScale), CurY + Round(4 * WinScale),
     'Delete', COLOR_ON_PRIMARY, Alpha, 0.65);
+end;
+
+const
+  CityRowH = 27;
+  CityColW = 220;
+var
+  CityOpen, CityVisible: Boolean;
+  CityX, CityY, CityW, CityH, ListX, ListY, ListRows, ListCols: Integer;
+
+procedure CityLayout;
+var Above, Below, H, Gap: Integer;
+begin
+  Above := CityY-12;
+  Below := InitResY-CityY-CityH-12;
+  ListCols := 1;
+  repeat
+    ListRows := (MEGA_REALISM_CITY_COUNT+ListCols-1) div ListCols;
+    H := ListRows*CityRowH+8;
+    if (H<=Above) or (H<=Below) or (ListCols>=3) or
+       ((ListCols+1)*CityColW+24>InitResX) then Break;
+    Inc(ListCols);
+  until False;
+  ListX := Max(4,Min(CityX,InitResX-ListCols*CityColW-16));
+  Gap := 4;
+  if (H<=Below) or (Below>=Above) then ListY := CityY+CityH+Gap
+  else ListY := CityY-H-Gap;
+  ListY := Max(4,Min(ListY,InitResY-H-4));
+end;
+
+function CityAt(X,Y: Integer): Integer;
+begin
+  Result := -1;
+  Dec(X,ListX+4); Dec(Y,ListY+4);
+  if (X<0) or (Y<0) or (X>=ListCols*CityColW) or (Y>=ListRows*CityRowH) then Exit;
+  Result := (X div CityColW)*ListRows + Y div CityRowH;
+  if Result>=MEGA_REALISM_CITY_COUNT then Result := -1;
+end;
+
+procedure DrawCityField(X,Y,Alpha: Integer; S: Single);
+var Edge,CX,CY,D: Integer;
+begin
+  CityVisible := True;
+  CityX:=X; CityY:=Y; CityW:=Round((CityColW+8)*S); CityH:=Round(31*S);
+  Edge:=COLOR_SECONDARY_LABEL;
+  if CityOpen or InRect(Round(MoveXcoord),Round(MoveYcoord),X,Y,CityW,CityH) then Edge:=COLOR_ACCENT;
+  DrawPanel(X,Y,CityW,CityH,COLOR_SURFACE,Alpha,Edge,Alpha);
+  DrawText2D(0,X+Round(10*S),Y+Round(2*S),MegaRealismCityNames[Settings.MegaRealismCityIndex],
+    COLOR_ON_SURFACE,Alpha,0.68*S);
+  CX:=X+CityW-Round(17*S); CY:=Y+CityH div 2;
+  D:=2; if CityOpen then D:=-2;
+  DrawLine2D(CX-5,CY-D,CX,CY+D,Edge,Alpha,2.0,True);
+  DrawLine2D(CX,CY+D,CX+5,CY-D,Edge,Alpha,2.0,True);
+end;
+
+var
+  MicNames:TStringList;
+  MicOpen,MicShown:Boolean;
+  MicX,MicY,MicW,MicH,MicTop,MicFirst,MicRows,MicWidth:Integer;
+const MicRow=29;
+function PAPanelOpen:Boolean;
+begin Result:=MenuVisible or DevEditorVisible end;
+function MicLabel(const ru,ua,en:string):string;
+begin
+ case CurrentLanguage of
+   langEnglish:Result:=en;
+   langUkrainian:Result:=ua;
+   else Result:=ru
+ end
+end;
+function MicTitle(const name:string):string;
+begin
+  Result:=name;
+  if name='' then Result:=MicLabel('По умолчанию Windows','Типовий у Windows','Windows default')
+end;
+procedure DrawMicField(X,Y,Alpha:Integer;S:Single);
+var edge,cx,cy:Integer;title:string;
+begin
+  MicShown:=True;MicX:=X;MicY:=Y;MicW:=Round(258*S);MicH:=Round(32*S);
+  edge:=COLOR_SECONDARY_LABEL;
+  if MicOpen or InRect(Round(MoveXcoord),Round(MoveYcoord),X,Y,MicW,MicH) then edge:=COLOR_ACCENT;
+  DrawPanel(X,Y,MicW,MicH,COLOR_SURFACE,Alpha,edge,Alpha);
+  title:=MicTitle(PADevice);
+  if Length(title)>29 then title:=Copy(title,1,20)+'...'+Copy(title,Length(title)-5,6);
+  DrawText2D(0,X+Round(9*S),Y+Round(4*S),title,COLOR_ON_SURFACE,Alpha,0.57*S);
+  cx:=X+MicW-Round(16*S);cy:=Y+MicH div 2;
+  DrawLine2D(cx-4,cy-2,cx,cy+2,edge,Alpha,2.0,True);
+  DrawLine2D(cx,cy+2,cx+4,cy-2,edge,Alpha,2.0,True);
+  if MicOpen then begin
+    MicWidth:=Min(540,InitResX-16);
+    MicRows:=Min(MicNames.Count,Max(3,(Max(Y-16,InitResY-Y-MicH-16)-8) div MicRow));
+    MicTop:=Y+MicH+3;
+    if MicTop+MicRows*MicRow+8>InitResY then MicTop:=Max(4,Y-MicRows*MicRow-11)
+  end
+end;
+function MicLeft:Integer;
+begin Result:=Max(4,Min(MicX,InitResX-MicWidth-8)) end;
+procedure DrawMicList;
+var i,k,x,y,c:Integer;title:string;
+begin
+  if not MenuVisible or not MicShown or (GetAsyncKeyState(VK_ESCAPE)<0) then MicOpen:=False;
+  if not MicOpen or (MicRows=0) then Exit;
+  x:=MicLeft;
+  DrawPanel(x,MicTop,MicWidth,MicRows*MicRow+8,COLOR_SURFACE,255,COLOR_ACCENT,255);
+  for i:=0 to MicRows-1 do begin
+    k:=MicFirst+i;y:=MicTop+4+i*MicRow;
+    if k>=MicNames.Count then Break;
+    title:=MicTitle(MicNames[k]);c:=COLOR_ON_SURFACE;
+    if (i=0) and (MicFirst>0) then title:='   <<'
+    else if (i=MicRows-1) and (k<MicNames.Count-1) then title:='   >>'
+    else if PADevice=MicNames[k] then begin
+      DrawRoundRect2D(x+4,y,MicWidth-8,MicRow-1,4,COLOR_ACCENT,255);c:=COLOR_SURFACE
+    end;
+    if InRect(Round(MoveXcoord),Round(MoveYcoord),x+4,y,MicWidth-8,MicRow) then
+      DrawRoundRect2D(x+4,y,MicWidth-8,MicRow-1,4,COLOR_ACCENT,85);
+    DrawText2D(0,x+12,y+2,title,c,255,(MicWidth-26)/Max(Round((MicWidth-26)/0.60),Round(Length(title)*16.7)))
+  end
+end;
+function MicClick(X,Y:Integer):Boolean;
+var k,i:Integer;
+begin
+  Result:=MicOpen;
+  if MicOpen then begin
+    MicOpen:=False;
+    if not MicShown or not InRect(X,Y,MicLeft+4,MicTop+4,MicWidth-8,MicRow*MicRows) then Exit;
+    i:=(Y-MicTop-4) div MicRow;
+    k:=MicFirst+i;
+    if (i=0) and (MicFirst>0) then begin MicFirst:=Max(0,MicFirst-MicRows+2);MicOpen:=True;Exit end;
+    if (i=MicRows-1) and (k<MicNames.Count-1) then begin
+      MicFirst:=Min(MicNames.Count-MicRows,MicFirst+MicRows-2);MicOpen:=True;Exit
+    end;
+    if (k>=0) and (k<MicNames.Count) then begin
+      PAStop(True);PADevice:=MicNames[k];SaveConfig
+    end
+  end else if MicShown and InRect(X,Y,MicX,MicY,MicW,MicH) then begin
+    if MicNames=nil then MicNames:=TStringList.Create;
+    PAEnumerate(MicNames);MicFirst:=0;MicRows:=0;MicOpen:=True;CityOpen:=False;Result:=True
+  end
+end;
+procedure DrawCityList;
+var I,X,Y,Hot,C: Integer;
+begin
+  if not CityVisible or not MenuVisible or (GetAsyncKeyState(VK_ESCAPE)<0) then CityOpen:=False;
+  if not CityOpen then Exit;
+  CityLayout;
+  DrawPanel(ListX,ListY,ListCols*CityColW+8,ListRows*CityRowH+8,COLOR_SURFACE,255,COLOR_ACCENT,255);
+  Hot:=CityAt(Round(MoveXcoord),Round(MoveYcoord));
+  for I:=0 to MEGA_REALISM_CITY_COUNT-1 do
+  begin
+    X:=ListX+4+(I div ListRows)*CityColW;
+    Y:=ListY+4+(I mod ListRows)*CityRowH;
+    C:=COLOR_ON_SURFACE;
+    if I=Settings.MegaRealismCityIndex then
+    begin
+      DrawRoundRect2D(X+1,Y,CityColW-2,CityRowH-1,5,COLOR_ACCENT,255);
+      C:=COLOR_SURFACE;
+      DrawLine2D(X+CityColW-23,Y+13,X+CityColW-19,Y+17,C,255,2.0,True);
+      DrawLine2D(X+CityColW-19,Y+17,X+CityColW-12,Y+9,C,255,2.0,True);
+    end
+    else if Hot=I then DrawRoundRect2D(X+1,Y,CityColW-2,CityRowH-1,5,COLOR_ACCENT,85);
+    DrawText2D(0,X+9,Y+1,MegaRealismCityNames[I],C,255,0.64);
+  end;
+end;
+
+function CityClick(X,Y: Integer): Boolean;
+var I: Integer;
+begin
+  Result:=CityOpen;
+  if CityOpen then
+  begin
+    CityOpen:=False;
+    I:=CityAt(X,Y);
+    if CityVisible and (I>=0) and (I<>Settings.MegaRealismCityIndex) then
+    begin
+      Settings.MegaRealismCityIndex:=I;
+      SaveConfig;
+      SyncMegaRealismConfig(Settings.MegaRealism,I);
+    end;
+  end
+  else if CityVisible and Settings.MegaRealism and InRect(X,Y,CityX,CityY,CityW,CityH) then
+  begin
+    CityLayout;
+    CityOpen:=True;
+    Result:=True;
+  end;
+end;
+
+const
+ AstroRU:array[0..7] of string=('Динамическое Солнце','Динамические тени','Влияние облачности','Фазы Луны','Лунное освещение','Цветовая температура','Качество','Дальность');
+ AstroUA:array[0..7] of string=('Динамічне Сонце','Динамічні тіні','Вплив хмарності','Фази Місяця','Місячне світло','Колірна температура','Якість','Відстань');
+ AstroEN:array[0..7] of string=('Dynamic Sun','Dynamic shadows','Cloud cover','Moon phases','Moonlight','Color temperature','Quality','Distance');
+ Qru:array[0..2] of string=('Низкое','Среднее','Высокое');
+ Qua:array[0..2] of string=('Низька','Середня','Висока');
+ Qen:array[0..2] of string=('Low','Medium','High');
+var AstroShown:Boolean;
+    FXLeft,FXTop:Integer;
+
+function AstroText(I:Integer):string;
+begin
+ case CurrentLanguage of
+ langEnglish:Result:=AstroEN[I];
+ langUkrainian:Result:=AstroUA[I];
+ else Result:=AstroRU[I] end
+end;
+procedure AstroDraw(Left,Top,Alpha:Integer);
+var I,X,Y:Integer;T:string;
+begin
+ AstroShown:=True;
+ FXLeft:=Left; FXTop:=Top;
+ if not (Settings.NewSky and Settings.MegaRealism) then begin
+   case CurrentLanguage of
+     langEnglish:T:='Requires New Sky and Mega Realism';
+     langUkrainian:T:='Потрібні нове небо та мегареалізм';
+     else T:='Нужны новое небо и мегареализм'
+   end;
+   DrawText2D(0,FXLeft,FXTop-3,T,COLOR_SECONDARY_LABEL,Alpha,0.58);
+   Inc(FXTop,24)
+ end;
+
+ for I:=0 to 5 do begin
+   Y:=FXTop+I*FX_STEP;
+   DrawModernCheckbox(FXLeft,Y,AstroText(I),AstroFlags and (1 shl I)<>0,Alpha,
+       HoverFor(FXLeft,Y,255,23))
+ end;
+ if AstroFlags and 2=0 then Exit;
+ for I:=0 to 1 do begin
+   X:=FXLeft+I*136; Y:=FXTop+6*FX_STEP+2;
+   if I=0 then case CurrentLanguage of
+     langEnglish:T:=Qen[AstroQuality];
+     langUkrainian:T:=Qua[AstroQuality];
+     else T:=Qru[AstroQuality] end
+   else begin
+     T:=IntToStr(ShadowMetres[AstroRange]);
+     if CurrentLanguage=langEnglish then T:=T+' m' else T:=T+' м'
+   end;
+   DrawText2D(0,X,Y,AstroText(6+I),COLOR_SECONDARY_LABEL,Alpha,0.56);
+   DrawPanel(X,Y+20,122,26,COLOR_SURFACE,Alpha,
+     LerpColor(COLOR_BORDER_LIGHT,COLOR_PRIMARY,HoverFor(X,Y+20,122,26)),Alpha);
+   DrawText2D(0,X+9,Y+21,T,COLOR_ON_SURFACE,Alpha,0.63);
+   DrawText2D(0,X+102,Y+21,'>',COLOR_PRIMARY,Alpha,0.65)
+ end
+end;
+function AstroClick(X,Y:Integer):Boolean;
+var I:Integer;
+begin
+ Result:=False;
+ if not AstroShown or not Settings.PostFXSection.Expanded then Exit;
+ for I:=0 to 5 do
+   if InRect(X,Y,FXLeft,FXTop+I*FX_STEP,255,23) then begin
+     AstroFlags:=AstroFlags xor (1 shl I);
+     Result:=True; Break
+   end;
+ if AstroFlags and 2<>0 then begin
+   if InRect(X,Y,FXLeft,FXTop+6*FX_STEP+22,122,26) then begin
+     AstroQuality:=(AstroQuality+1) mod 3; Result:=True end;
+   if InRect(X,Y,FXLeft+136,FXTop+6*FX_STEP+22,122,26) then begin
+     AstroRange:=(AstroRange+1) mod 3; Result:=True end
+ end;
+ if Result then SaveConfig
 end;
 
 procedure DrawTransformWindow(var Win: TWindow; WindowType: Integer);
@@ -5226,50 +5449,46 @@ var
   ScaledWidth, ScaledHeight: Integer;
   ScaledX, ScaledY: Integer;
   OffsetX, OffsetY: Integer;
-  HeaderGradientStart: Integer;
-  bilIdx: Integer;
-  // Transform РєРѕРѕСЂРґРёРЅР°С‚С‹
-  TransformX1, TransformY1, TransformX2, TransformY2: Integer;
-  TransformX3, TransformY3, TransformX4, TransformY4: Integer;
+  HeaderH, WinRadius: Integer;
   CenterX, CenterY: Integer;
 begin
   Alpha := Round(Win.Alpha * 255);
   if Alpha <= 0 then Exit;
   
-  // === РџР РРњР•РќРЇР•Рњ РњРђРЎРЁРўРђР‘РР РћР’РђРќРР• + РђРќРРњРђР¦РР® Р РђРЎРЁРР Р•РќРРЇ РџР Р РџР•Р Р•РўРђРЎРљРР’РђРќРР ===
+  // === ПРИМЕНЯЕМ МАСШТАБИРОВАНИЕ + АНИМАЦИЮ РАСШИРЕНИЯ ПРИ ПЕРЕТАСКИВАНИИ ===
   ScaledWidth := Round(Win.Width * Win.Scale) + Round(Win.DragWidthExpansion);
   ScaledHeight := Round(Win.Height * Win.Scale);
 
-  // Р¦РµРЅС‚СЂРёСЂРѕРІР°РЅРёРµ РјР°СЃС€С‚Р°Р±РёСЂРѕРІР°РЅРЅРѕРіРѕ РѕРєРЅР° + СЂР°СЃС€РёСЂРµРЅРёРµ drag-СЌС„С„РµРєС‚Р° РїРѕ С†РµРЅС‚СЂСѓ
+  // Центрирование масштабированного окна + расширение drag-эффекта по центру
   OffsetX := (Win.Width - Round(Win.Width * Win.Scale)) div 2 - Round(Win.DragWidthExpansion / 2);
   OffsetY := (Win.Height - ScaledHeight) div 2;
 
   ScaledX := Win.X + OffsetX;
-  // TranslateY РґРѕР±Р°РІР»СЏРµС‚ РІРµСЂС‚РёРєР°Р»СЊРЅРѕРµ СЃРјРµС‰РµРЅРёРµ РґР»СЏ Р°РЅРёРјР°С†РёРё "РІР»С‘С‚Р°" СЃРІРµСЂС…Сѓ
+  // TranslateY добавляет вертикальное смещение для анимации "влёта" сверху
   ScaledY := Win.Y + OffsetY + Round(Win.TranslateY);
   
-  // Р’С‹С‡РёСЃР»СЏРµРј РґРёРЅР°РјРёС‡РµСЃРєСѓСЋ РІС‹СЃРѕС‚Сѓ РѕРєРЅР°
+  // Вычисляем динамическую высоту окна
   TotalHeight := HEADER_HEIGHT + MARGIN * 3;
   
   case WindowType of
-    0: // RENDER РѕРєРЅРѕ
+    0: // RENDER окно
     begin
       TotalHeight := TotalHeight + ITEM_HEIGHT;
       if Settings.FreecamSection.AnimProgress > 0.01 then
-        TotalHeight := TotalHeight + Round(170 * Settings.FreecamSection.AnimProgress) + MARGIN;
+        TotalHeight := TotalHeight + Round(208 * Settings.FreecamSection.AnimProgress) + MARGIN;
       
       TotalHeight := TotalHeight + ITEM_HEIGHT;
       if Settings.MainCameraSection.AnimProgress > 0.01 then
-        TotalHeight := TotalHeight + Round(200 * Settings.MainCameraSection.AnimProgress) + MARGIN;
+        TotalHeight := TotalHeight + Round(235 * Settings.MainCameraSection.AnimProgress) + MARGIN;
 
-      // "Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹" master toggle + optional expanded section with
-      // all 9 post-process toggles. РџРµСЂРµРЅРµСЃРµРЅРѕ СЃСЋРґР° РёР· WORLD-РѕРєРЅР°, С‡С‚РѕР±С‹
-      // РІРёР·СѓР°Р»СЊРЅРѕ Р¶РёС‚СЊ СЂСЏРґРѕРј СЃ РґСЂСѓРіРёРјРё render-РЅР°СЃС‚СЂРѕР№РєР°РјРё.
+      // "Графич. эффекты" master toggle + optional expanded section with
+      // all 9 post-process toggles. Перенесено сюда из WORLD-окна, чтобы
+      // визуально жить рядом с другими render-настройками.
       TotalHeight := TotalHeight + MARGIN + ITEM_HEIGHT;
       if Settings.PostFXSection.AnimProgress > 0.01 then
         TotalHeight := TotalHeight + Round(GetPostFXContentHeight * Settings.PostFXSection.AnimProgress) + MARGIN;
 
-      // Free Walk (СЂР°СЃРєСЂС‹РІР°СЋС‰РёР№СЃСЏ toggle)
+      // Free Walk (раскрывающийся toggle)
       TotalHeight := TotalHeight + ITEM_HEIGHT + MARGIN;
       if Settings.FreeWalkSection.AnimProgress > 0.01 then
       begin
@@ -5279,17 +5498,9 @@ begin
         TotalHeight := TotalHeight + MARGIN;
       end;
 
-      // BIL-V Server
-      TotalHeight := TotalHeight + MARGIN + ITEM_HEIGHT;
-      if BilServerRunning then
-        TotalHeight := TotalHeight + (ITEM_HEIGHT + MARGIN) * BilServerIPCount;
-
-      // BIL-V Server Pro (toggle + СЃС‚СЂРѕРєР° IP/В«РєСѓРїРёС‚СЊВ»)
-      TotalHeight := TotalHeight + MARGIN + ITEM_HEIGHT;
-      TotalHeight := TotalHeight + ITEM_HEIGHT + MARGIN;
     end;
     
-    1: // WORLD РѕРєРЅРѕ
+    1: // WORLD окно
     begin
       // MaxDistance toggle (+ optional expanded slider section).
       TotalHeight := TotalHeight + ITEM_HEIGHT;
@@ -5302,23 +5513,23 @@ begin
       begin
         TotalHeight := TotalHeight + Round(70 * Settings.NewSkySection.AnimProgress);
         if Settings.MegaRealism then
-          TotalHeight := TotalHeight + Round(30 * Settings.NewSkySection.AnimProgress);
+          TotalHeight := TotalHeight + Round(18 * Settings.NewSkySection.AnimProgress);
         TotalHeight := TotalHeight + MARGIN;
       end;
       TotalHeight := TotalHeight + ITEM_HEIGHT + MARGIN;  // SystemTime
     end;
     
-    2: // LOCOMOTIVE РѕРєРЅРѕ
+    2: // LOCOMOTIVE окно
     begin
       // 160 BLOCK + ClubFixes + DeveloperMenu + RA3Hover
-      TotalHeight := TotalHeight + (ITEM_HEIGHT + MARGIN) * 4;
-      // Expanded section вЂ” РІС‹СЃРѕС‚Р° Р·Р°РІРёСЃРёС‚ РѕС‚ РєРѕР»РёС‡РµСЃС‚РІР° РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ Рё
-      // РІС‹Р±СЂР°РЅРЅРѕРіРѕ СЂРµРґР°РєС‚РѕСЂР° (СЃРј. GetDeveloperContentHeight).
+      TotalHeight := TotalHeight + (ITEM_HEIGHT + MARGIN) * 5 + 38;
+      // Expanded section — высота зависит от количества кастомных текстов и
+      // выбранного редактора (см. GetDeveloperContentHeight).
       if Settings.DeveloperSection.AnimProgress > 0.01 then
         TotalHeight := TotalHeight + Round(GetDeveloperContentHeight * Settings.DeveloperSection.AnimProgress) + MARGIN;
     end;
     
-    3: // MENU РѕРєРЅРѕ
+    3: // MENU окно
     begin
       TotalHeight := 220;
     end;
@@ -5329,35 +5540,18 @@ begin
   OffsetY := (Win.Height - ScaledHeight) div 2;
   ScaledY := Win.Y + OffsetY + Round(Win.TranslateY);
   
-  // Р¦РµРЅС‚СЂ РґР»СЏ С‚СЂР°РЅСЃС„РѕСЂРјР°С†РёРё
+  // Центр для трансформации
   CenterX := ScaledX + ScaledWidth div 2;
   CenterY := ScaledY + ScaledHeight div 2;
   
-  // Р’С‹С‡РёСЃР»СЏРµРј СѓРіР»С‹ РїСЂСЏРјРѕСѓРіРѕР»СЊРЅРёРєР° СЃ СѓС‡РµС‚РѕРј С‚СЂР°РЅСЃС„РѕСЂРјР°С†РёРё
-  TransformX1 := ScaledX;
-  TransformY1 := ScaledY;
-  TransformX2 := ScaledX + ScaledWidth;
-  TransformY2 := ScaledY;
-  TransformX3 := ScaledX + ScaledWidth;
-  TransformY3 := ScaledY + ScaledHeight;
-  TransformX4 := ScaledX;
-  TransformY4 := ScaledY + ScaledHeight;
-  
-  // РџСЂРёРјРµРЅСЏРµРј С‚СЂР°РЅСЃС„РѕСЂРјР°С†РёСЋ Рє СѓРіР»Р°Рј (РґР»СЏ hit-testing РїСЂРё СЂРѕС‚Р°С†РёРё, РЅРµ
-  // РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РґР»СЏ РѕС‚СЂРёСЃРѕРІРєРё вЂ” РѕС‚СЂРёСЃРѕРІРєСѓ РїРѕРІРѕСЂР°С‡РёРІР°РµС‚ glRotate РЅРёР¶Рµ).
-  TransformCoords(TransformX1, TransformY1, CenterX, CenterY, 1.0, Win.Rotation);
-  TransformCoords(TransformX2, TransformY2, CenterX, CenterY, 1.0, Win.Rotation);
-  TransformCoords(TransformX3, TransformY3, CenterX, CenterY, 1.0, Win.Rotation);
-  TransformCoords(TransformX4, TransformY4, CenterX, CenterY, 1.0, Win.Rotation);
-
-  // === ROTATION Р’РћРљР РЈР“ Р¦Р•РќРўР Рђ ===
-  // Р‘РµР· push/rotate/pop СЃСЋРґР° DrawStyledRect Рё РїСЂ. СЂРёСЃСѓСЋС‚ axis-aligned, Рё
-  // Win.Rotation РЅРёРєР°Рє РЅРµ РІРёРґРµРЅ РЅР° СЌРєСЂР°РЅРµ. Begin2D Рє СЌС‚РѕРјСѓ РјРѕРјРµРЅС‚Сѓ СѓР¶Рµ
-  // РЅР°СЃС‚СЂРѕРёР» GL_MODELVIEW РІ screen-space, РјС‹ РґРѕР±Р°РІР»СЏРµРј РїРѕРІРµСЂС… РЅРµРіРѕ:
-  //   translate(CenterX,  CenterY)  в†’ РѕРїРѕСЂРЅР°СЏ С‚РѕС‡РєР°
-  //   rotate    (Rotation, Z)        в†’ СЃРѕР±СЃС‚РІРµРЅРЅРѕ РїРѕРІРѕСЂРѕС‚
-  //   translate(-CenterX, -CenterY) в†’ РІРѕР·РІСЂР°С‰Р°РµРј СЃРµС‚РєСѓ
-  // РЎРЅРёРјР°РµС‚СЃСЏ РѕРґРЅРёРј glPopMatrix РІ СЃР°РјРѕРј РєРѕРЅС†Рµ РїСЂРѕС†РµРґСѓСЂС‹.
+  // === ROTATION ВОКРУГ ЦЕНТРА ===
+  // Без push/rotate/pop сюда DrawStyledRect и пр. рисуют axis-aligned, и
+  // Win.Rotation никак не виден на экране. Begin2D к этому моменту уже
+  // настроил GL_MODELVIEW в screen-space, мы добавляем поверх него:
+  //   translate(CenterX,  CenterY)  > опорная точка
+  //   rotate    (Rotation, Z)        > собственно поворот
+  //   translate(-CenterX, -CenterY) > возвращаем сетку
+  // Снимается одним glPopMatrix в самом конце процедуры.
   glPushMatrix;
   if Abs(Win.Rotation) > 0.0001 then
   begin
@@ -5366,107 +5560,119 @@ begin
     glTranslatef(-CenterX, -CenterY, 0);
   end;
 
-  // === РЎРћР’Р Р•РњР•РќРќРђРЇ РўР•РќР¬ ===
+  // === МЯГКАЯ ТЕНЬ ===
   DrawShadow(ScaledX, ScaledY, ScaledWidth, ScaledHeight, Round(Win.ShadowIntensity * Alpha), Win.ShadowIntensity);
-  
-  // === macOS-STYLE HEADER (subtle, translucent) ===
-  HeaderGradientStart := LerpColor(COLOR_SURFACE_VARIANT, COLOR_SURFACE, 0.5);
 
-  // Header background вЂ” frosted dark, no harsh borders
-  DrawRectangle2D(ScaledX, ScaledY, ScaledWidth, Round(HEADER_HEIGHT * Win.Scale), HeaderGradientStart, Alpha, True);
-  // Thin bottom separator
-  DrawLine2D(ScaledX, ScaledY + Round(HEADER_HEIGHT * Win.Scale),
-             ScaledX + ScaledWidth, ScaledY + Round(HEADER_HEIGHT * Win.Scale),
-             COLOR_BORDER, Alpha div 2, 1.0, False);
+  HeaderH := Round(HEADER_HEIGHT * Win.Scale);
+  WinRadius := Round(CORNER_RADIUS * Win.Scale);
 
-  // Window icon (left)
+  // === ТЕЛО ОКНА (скруглённое) ===
+  DrawRoundRect2D(ScaledX, ScaledY, ScaledWidth, ScaledHeight, WinRadius, COLOR_BACKGROUND, Alpha);
+
+  // === ЗАГОЛОВОК: вертикальный градиент, скруглён только сверху ===
+  DrawRoundRectGradient2D(ScaledX, ScaledY, ScaledWidth, HeaderH, WinRadius,
+    COLOR_HEADER_TOP, COLOR_HEADER_BOTTOM, Alpha, Alpha, True, False);
+  // Блик по верхней кромке (эффект «стекла»)
+  DrawLine2D(ScaledX + WinRadius, ScaledY + 1, ScaledX + ScaledWidth - WinRadius, ScaledY + 1,
+             COLOR_ON_PRIMARY, Alpha div 10, 1.0, False);
+  // Разделитель под заголовком
+  DrawLine2D(ScaledX, ScaledY + HeaderH, ScaledX + ScaledWidth, ScaledY + HeaderH,
+             COLOR_BORDER, Alpha, 1.0, False);
+
+  // Иконка окна на тонированной «плашке»
+  DrawRoundRect2D(ScaledX + Round(8 * Win.Scale), ScaledY + Round(7 * Win.Scale),
+    Round(28 * Win.Scale), Round(28 * Win.Scale), Round(8 * Win.Scale),
+    COLOR_PRIMARY, Alpha div 6);
   DrawWindowIcon(ScaledX + Round(10 * Win.Scale), ScaledY + Round(9 * Win.Scale),
-    Round(24 * Win.Scale), WindowType, COLOR_PRIMARY, Alpha);
+    Round(24 * Win.Scale), WindowType, COLOR_PRIMARY_HOVER, Alpha);
 
-  // Title text (after icon)
-  DrawModernText(ScaledX + Round(38 * Win.Scale), ScaledY + Round(12 * Win.Scale), Win.Title, COLOR_ON_SURFACE, Alpha, 0.85);
-  
-  // === РўР•Р›Рћ РћРљРќРђ (solid, minimal border) ===
-  DrawRectangle2D(ScaledX, ScaledY + Round(HEADER_HEIGHT * Win.Scale), ScaledWidth, ScaledHeight - Round(HEADER_HEIGHT * Win.Scale), COLOR_BACKGROUND, Alpha, True);
-  // Subtle outer frame (entire window)
-  DrawRectangle2D(ScaledX, ScaledY, ScaledWidth, ScaledHeight, COLOR_BORDER, Alpha div 3, False);
-  
+  // Заголовок
+  DrawModernText(ScaledX + Round(44 * Win.Scale), ScaledY + Round(12 * Win.Scale), Win.Title, COLOR_ON_SURFACE, Alpha, 0.85);
+
+  // Контур всего окна
+  DrawRoundRectOutline2D(ScaledX, ScaledY, ScaledWidth, ScaledHeight, WinRadius, COLOR_BORDER_LIGHT, Alpha div 3);
+
   ContentY := ScaledY + Round(HEADER_HEIGHT * Win.Scale) + Round(MARGIN * Win.Scale);
   
   case WindowType of
-    0: // RENDER РѕРєРЅРѕ
+    0: // RENDER окно
     begin
       // Freecam
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('FreeCameraText'), Settings.Freecam, Alpha, True, ExpandButtonX, Settings.FreecamSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].FreeCameraText, Settings.Freecam, Alpha, True, ExpandButtonX, Settings.FreecamSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
       
-      // Freecam СЃРµРєС†РёСЏ. РљРѕРЅС‚РµРЅС‚ СЃРґРІРёРЅСѓС‚ РЅР° CONTENT_TEXT_INSET (= 16)
-      // РІРїСЂР°РІРѕ РѕС‚ MARGIN, С‡С‚РѕР±С‹ РўР•РљРЎРў СЃР»Р°Р№РґРµСЂРѕРІ СЃС‚РѕСЏР» С‚РѕС‡РЅРѕ РїРѕРґ С‚РµРєСЃС‚РѕРј
-      // header'Р° (Сѓ DrawModernToggle С‚РѕР¶Рµ +16 px РїР°РґРґРёРЅРі РґРѕ С‚РµРєСЃС‚Р°).
+      // Freecam секция. Контент сдвинут на CONTENT_TEXT_INSET (= 16)
+      // вправо от MARGIN, чтобы ТЕКСТ слайдеров стоял точно под текстом
+      // header'а (у DrawModernToggle тоже +16 px паддинг до текста).
       if Settings.FreecamSection.AnimProgress > 0.01 then
       begin
-        SectionHeight := Round(170 * Settings.FreecamSection.AnimProgress * Win.Scale);
+        SectionHeight := Round(208 * Settings.FreecamSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if SectionHeight > Round(50 * Win.Scale) then
         begin
-          // Р‘Р°Р·РѕРІР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ (offset 35 so label at Y-22 = 13px from top)
+          // Базовая скорость (offset 35 so label at Y-22 = 13px from top)
           Settings.BasespeedSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((35 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(35 * Win.Scale), Settings.BasespeedSlider, GetText('BaseSpeedText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(35 * Win.Scale), Settings.BasespeedSlider, LanguageTexts[CurrentLanguage].BaseSpeedText, Alpha, Win.Scale);
 
-          // Р‘С‹СЃС‚СЂР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ
+          // Быстрая скорость
           Settings.FastspeedSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((85 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(85 * Win.Scale), Settings.FastspeedSlider, GetText('FastSpeedText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(85 * Win.Scale), Settings.FastspeedSlider, LanguageTexts[CurrentLanguage].FastSpeedText, Alpha, Win.Scale);
         end;
 
-        // РљРѕРјР±РѕР±РѕРєСЃ СѓРїСЂР°РІР»РµРЅРёСЏ: WASD / РЎС‚СЂРµР»РѕС‡РєРё (СЃ hover)
+        // Комбобокс управления: WASD / Стрелочки (с hover)
         if SectionHeight > Round(130 * Win.Scale) then
         begin
           if HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(125 * Win.Scale),
                       Round(200 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)) > 0.5 then
             DrawText2D(0, ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale),
-              '< ' + FreecamControlNames[Settings.FreecamControlMode] + ' >', $FFFFFF, Alpha, 0.7)
+              '< ' + FreecamControlNames[Settings.FreecamControlMode] + ' >', COLOR_ON_SURFACE, Alpha, 0.7)
           else
             DrawText2D(0, ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale),
               '< ' + FreecamControlNames[Settings.FreecamControlMode] + ' >', COLOR_SECONDARY_LABEL, Alpha, 0.7);
         end;
 
+        if SectionHeight>=Round(192*Win.Scale) then
+          DrawModernCheckbox(ScaledX+Round((MARGIN+16)*Win.Scale),ContentY+Round(169*Win.Scale),
+            'Бездвижный режим',WorldAnchorEnabled,Alpha,
+            HoverFor(ScaledX+Round((MARGIN+16)*Win.Scale),ContentY+Round(166*Win.Scale),
+              Round(244*Win.Scale),Round(27*Win.Scale)));
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
       
       // Main Camera
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('MainCameraText'), Settings.MainCamera, Alpha, True, ExpandButtonX, Settings.MainCameraSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].MainCameraText, Settings.MainCamera, Alpha, True, ExpandButtonX, Settings.MainCameraSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
       
-      // Main Camera СЃРµРєС†РёСЏ вЂ” РєРѕРЅС‚РµРЅС‚ СЃРґРІРёРЅСѓС‚ РЅР° +16 С‡С‚РѕР±С‹ РІС‹СЂРѕРІРЅСЏС‚СЊ С‚РµРєСЃС‚
-      // СЌР»РµРјРµРЅС‚РѕРІ СЃ С‚РµРєСЃС‚РѕРј header'Р° (Сѓ toggle padding 16 px РґРѕ С‚РµРєСЃС‚Р°).
+      // Main Camera секция — контент сдвинут на +16 чтобы выровнять текст
+      // элементов с текстом header'а (у toggle padding 16 px до текста).
       if Settings.MainCameraSection.AnimProgress > 0.01 then
       begin
-        SectionHeight := Round(200 * Settings.MainCameraSection.AnimProgress * Win.Scale);
+        SectionHeight := Round(235 * Settings.MainCameraSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if SectionHeight > Round(40 * Win.Scale) then
         begin
           Settings.StepForwardSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((25 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.StepForwardSlider, GetText('StepForwardText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.StepForwardSlider, LanguageTexts[CurrentLanguage].StepForwardText, Alpha, Win.Scale);
         end;
 
         if SectionHeight > Round(70 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), GetText('NewZoomText'), Settings.NewViewAngle, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), LanguageTexts[CurrentLanguage].NewZoomText, Settings.NewViewAngle, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
         if (SectionHeight > Round(110 * Win.Scale)) and Settings.NewViewAngle then
@@ -5474,11 +5680,11 @@ begin
           Settings.ViewAngleSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((95 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(95 * Win.Scale), Settings.ViewAngleSlider, GetText('ValueText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(95 * Win.Scale), Settings.ViewAngleSlider, LanguageTexts[CurrentLanguage].ValueText, Alpha, Win.Scale);
         end;
 
         if SectionHeight > Round(140 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale), GetText('SensitivityText'), Settings.CameraSensitivity, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale), LanguageTexts[CurrentLanguage].SensitivityText, Settings.CameraSensitivity, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(130 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
         if (SectionHeight > Round(170 * Win.Scale)) and Settings.CameraSensitivity then
@@ -5486,166 +5692,111 @@ begin
           Settings.CameraSensitivitySlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((165 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(165 * Win.Scale), Settings.CameraSensitivitySlider, GetText('ValueText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(165 * Win.Scale), Settings.CameraSensitivitySlider, LanguageTexts[CurrentLanguage].ValueText, Alpha, Win.Scale);
         end;
+
+        if SectionHeight > Round(205 * Win.Scale) then
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(200 * Win.Scale), LanguageTexts[CurrentLanguage].UnlockCameraText, Settings.UnlockCamera, Alpha,
+            HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(200 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
 
-      // === "Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹" вЂ” master toggle + СЂР°СЃРєСЂС‹РІР°СЋС‰Р°СЏСЃСЏ СЃРµРєС†РёСЏ ===
-      // РџРµСЂРµРЅРµСЃРµРЅРѕ СЃСЋРґР° (RENDER) РёР· WORLD-РѕРєРЅР°. Р›РµРІР°СЏ С‡Р°СЃС‚СЊ toggle-Р°
-      // РїРµСЂРµРєР»СЋС‡Р°РµС‚ РІСЃРµ 9 СЌС„С„РµРєС‚РѕРІ СЂР°Р·РѕРј (СЃ Р·Р°РїРѕРјРёРЅР°РЅРёРµРј РІ PostFXSaved
-      // РґР»СЏ РїРѕСЃР»РµРґСѓСЋС‰РµРіРѕ РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёСЏ); РїСЂР°РІС‹Р№ С€РµРІСЂРѕРЅ вЂ” РЅРµР·Р°РІРёСЃРёРјРѕРµ
-      // expand/collapse СЃРµРєС†РёРё.
+      // Graphics effects: toggle the saved lighting selection or expand the list.
+
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
       DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY,
-        GetText('PostFXText'), Settings.PostFXEnable, Alpha,
+        LanguageTexts[CurrentLanguage].PostFXText, AstroFlags<>0, Alpha,
         True, ExpandButtonX,
         Settings.PostFXSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
-      // Р Р°Р·РІС‘СЂРЅСѓС‚Р°СЏ СЃРµРєС†РёСЏ СЃ 9 toggle (FXAA, Bloom, Tonemap, Sharpen,
-      // Vignette, Grain, SSAO, Fog, DOF). РљРѕРЅС‚РµРЅС‚ РІС‹СЂРѕРІРЅРµРЅ РїРѕРґ header
-      // (POSTFX_INNER_X = MARGIN), С„РѕРЅ СЃРµРєС†РёРё Р»РёС€СЊ С‡СѓС‚СЊ-С‡СѓС‚СЊ РІС‹С…РѕРґРёС‚ Р·Р°
-      // РєСЂР°СЏ (POSTFX_BG_X = MARGIN-4) вЂ” Р±РµР· РѕРіСЂРѕРјРЅРѕРіРѕ РѕС‚СЃС‚СѓРїР° РІРїСЂР°РІРѕ.
       if Settings.PostFXSection.AnimProgress > 0.01 then
       begin
         SectionHeight := Round(GetPostFXContentHeight * Settings.PostFXSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
-        if SectionHeight > Round(POSTFX_PAD_TOP * Win.Scale) then
-          DrawPostFXToggles(
-            ScaledX + Round(POSTFX_INNER_X * Win.Scale),
-            ContentY + Round(POSTFX_PAD_TOP * Win.Scale),
-            Alpha, Win.Scale, SectionHeight);
+        if (Win.Scale>0.97) and (SectionHeight>=GetPostFXContentHeight-6) then
+          AstroDraw(ScaledX+POSTFX_BG_X+FX_PAD,ContentY+FX_PAD,Alpha);
 
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
 
-      // Free Walk (СЂР°СЃРєСЂС‹РІР°СЋС‰РёР№СЃСЏ toggle)
+      // Free Walk (раскрывающийся toggle)
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('FreeWalkText'), Settings.FreecamWalkEnabled, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].FreeWalkText, Settings.FreecamWalkEnabled, Alpha,
         True, ExpandButtonX, Settings.FreeWalkSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
-      // Free Walk СЃРµРєС†РёСЏ (РљРѕР»Р»РёР·РёСЏ + РєРѕРјР±Рѕ)
+      // Free Walk секция (Коллизия + комбо)
       if Settings.FreeWalkSection.AnimProgress > 0.01 then
       begin
         SectionHeight := Round(70 * Settings.FreeWalkSection.AnimProgress * Win.Scale);
         if Settings.FreecamCollisionEnabled then
           SectionHeight := SectionHeight + Round(30 * Settings.FreeWalkSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
-        // РљРѕР»Р»РёР·РёСЏ DMD checkbox
+        // Коллизия DMD checkbox
         if SectionHeight > Round(10 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), GetText('CollisionText'), Settings.FreecamCollisionEnabled, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), LanguageTexts[CurrentLanguage].CollisionText, Settings.FreecamCollisionEnabled, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
-        // РљРѕРјР±РѕР±РѕРєСЃ РћС‚РєР» / Shift / Ctrl (СЃ hover, С‚РѕР»СЊРєРѕ РµСЃР»Рё РєРѕР»Р»РёР·РёСЏ РІРєР»СЋС‡РµРЅР°)
+        // Комбобокс Откл / Shift / Ctrl (с hover, только если коллизия включена)
         if Settings.FreecamCollisionEnabled and (SectionHeight > Round(40 * Win.Scale)) then
         begin
           if HoverFor(ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(40 * Win.Scale),
                       Round(200 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)) > 0.5 then
             DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
-              GetText('CollisionDisableText') + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', $FFFFFF, Alpha, 0.7)
+              LanguageTexts[CurrentLanguage].CollisionDisableText + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', COLOR_ON_SURFACE, Alpha, 0.7)
           else
             DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
-              GetText('CollisionDisableText') + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', $AAAAAA, Alpha, 0.7);
+              LanguageTexts[CurrentLanguage].CollisionDisableText + ': < ' + CollisionDisableNames[Settings.CollisionDisableKey] + ' >', COLOR_SECONDARY_LABEL, Alpha, 0.7);
         end;
 
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
 
-      // BIL-V Server
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('BilServerText'), BilServerRunning, Alpha,
-        False, 0, False,
-        HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
-      Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
-
-      // BIL-V addresses
-      if BilServerRunning then
-      begin
-        for bilIdx := 0 to BilServer_GetAddressCount - 1 do
-        begin
-          DrawText2D(0,
-            ScaledX + Round((MARGIN + 8) * Win.Scale),
-            ContentY + Round(5 * Win.Scale),
-            BilServer_GetAddress(bilIdx),
-            $00FFAA, Alpha, 0.7);
-          Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
-        end;
-      end;
-
-      // BIL-V Server Pro (РѕС‚РґРµР»СЊРЅС‹Р№ РїР»Р°С‚РЅС‹Р№ СЃРµСЂРІРµСЂ С‡РµСЂРµР· BilVServerPro.dll)
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY,
-        GetText('BilServerProText'), BilServerPro_IsRunning, Alpha,
-        False, 0, False,
-        HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY,
-          Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
-      Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
-
-      // РџРѕРґ PRO-toggle:
-      //   server running          в†’ URL Р·РµР»С‘РЅС‹Рј;
-      //   РєСѓРїР»РµРЅ, РІС‹РєР»СЋС‡РµРЅ        в†’ РЅРёС‡РµРіРѕ (СЋР·РµСЂ РЅР°Р¶РёРјР°РµС‚ toggle СЃР°Рј);
-      //   РЅРµС‚ DLL / РЅРµС‚ Р»РёС†РµРЅР·РёРё  в†’ СЃСЃС‹Р»РєР° В«РљСѓРїРёС‚СЊВ» РіРѕР»СѓР±С‹Рј.
-      if BilServerPro_IsRunning then
-      begin
-        DrawText2D(0,
-          ScaledX + Round((MARGIN + 8) * Win.Scale),
-          ContentY + Round(5 * Win.Scale),
-          BilServerPro_GetUrl,
-          $00FFAA, Alpha, 0.7);
-      end
-      else if not BilServerPro_IsAuthorized then
-      begin
-        DrawText2D(0,
-          ScaledX + Round((MARGIN + 8) * Win.Scale),
-          ContentY + Round(5 * Win.Scale),
-          GetText('BilServerProBuyText'),
-          $66AAFF, Alpha, 0.7);
-      end;
-      Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
     end;
     
-    1: // WORLD РѕРєРЅРѕ
+    1: // WORLD окно
     begin
       // Max Visible Distance
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('MaxDistanceText'), Settings.MaxVisibleDistance, Alpha, True, ExpandButtonX, Settings.MaxVisibleDistanceSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].MaxDistanceText, Settings.MaxVisibleDistance, Alpha, True, ExpandButtonX, Settings.MaxVisibleDistanceSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
       
-      // Max Visible Distance СЃРµРєС†РёСЏ вЂ” РєРѕРЅС‚РµРЅС‚ СЃРґРІРёРЅСѓС‚ РЅР° +16 РґР»СЏ
-      // РІРµСЂС‚РёРєР°Р»СЊРЅРѕРіРѕ РІС‹СЂР°РІРЅРёРІР°РЅРёСЏ С‚РµРєСЃС‚Р° СЃ header.
+      // Max Visible Distance секция — контент сдвинут на +16 для
+      // вертикального выравнивания текста с header.
       if Settings.MaxVisibleDistanceSection.AnimProgress > 0.01 then
       begin
         SectionHeight := Round(180 * Settings.MaxVisibleDistanceSection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if SectionHeight > Round(40 * Win.Scale) then
         begin
           Settings.MaxVisibleDistanceSlider.HoverProgress :=
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round((25 - 22) * Win.Scale),
                      Round((SLIDER_WIDTH + 30) * Win.Scale), Round(40 * Win.Scale));
-          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.MaxVisibleDistanceSlider, GetText('DistanceText'), Alpha, Win.Scale);
+          DrawModernSlider(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(25 * Win.Scale), Settings.MaxVisibleDistanceSlider, LanguageTexts[CurrentLanguage].DistanceText, Alpha, Win.Scale);
 
           if SectionHeight > Round(70 * Win.Scale) then
           begin
-            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), GetText('WiresText'), Settings.ShowWires, Alpha,
+            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), LanguageTexts[CurrentLanguage].WiresText, Settings.ShowWires, Alpha,
               HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(60 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
-            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(90 * Win.Scale), GetText('DistantModelsText'), Settings.ShowDistantModels, Alpha,
+            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(90 * Win.Scale), LanguageTexts[CurrentLanguage].DistantModelsText, Settings.ShowDistantModels, Alpha,
               HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(90 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
           end;
           if SectionHeight > Round(120 * Win.Scale) then
-            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(120 * Win.Scale), GetText('TrafficLightsText'), Settings.ShowTrafficLights, Alpha,
+            DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(120 * Win.Scale), LanguageTexts[CurrentLanguage].TrafficLightsText, Settings.ShowTrafficLights, Alpha,
               HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(120 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
         end;
 
@@ -5654,68 +5805,62 @@ begin
       
       // New Sky (expandable, with MegaRealism inside)
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('NewSkyText'), Settings.NewSky, Alpha,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].NewSkyText, Settings.NewSky, Alpha,
         True, ExpandButtonX, Settings.NewSkySection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
-      // NewSky СЃРµРєС†РёСЏ (РњРµРіР° СЂРµР°Р»РёР·Рј + РіРѕСЂРѕРґ)
+      // NewSky секция (Мега реализм + город)
       if Settings.NewSkySection.AnimProgress > 0.01 then
       begin
         SectionHeight := Round(70 * Settings.NewSkySection.AnimProgress * Win.Scale);
         if Settings.MegaRealism then
-          SectionHeight := SectionHeight + Round(30 * Settings.NewSkySection.AnimProgress * Win.Scale);
+          SectionHeight := SectionHeight + Round(18 * Settings.NewSkySection.AnimProgress * Win.Scale);
 
-        DrawRectangle2D(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
-          Round(POSTFX_BG_W * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True);
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
-        // РњРµРіР° СЂРµР°Р»РёР·Рј checkbox
+        // Мега реализм checkbox
         if SectionHeight > Round(10 * Win.Scale) then
-          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), GetText('MegaRealismText'), Settings.MegaRealism, Alpha,
+          DrawModernCheckbox(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), LanguageTexts[CurrentLanguage].MegaRealismText, Settings.MegaRealism, Alpha,
             HoverFor(ScaledX + Round((MARGIN + 16) * Win.Scale), ContentY + Round(10 * Win.Scale), Round(200 * Win.Scale), Round(20 * Win.Scale)));
 
-        // City selector (С‚РѕР»СЊРєРѕ РїСЂРё РІРєР»СЋС‡С‘РЅРЅРѕРј MegaRealism)
-        if Settings.MegaRealism and (SectionHeight > Round(40 * Win.Scale)) then
-        begin
-          if HoverFor(ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(40 * Win.Scale),
-                      Round(200 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)) > 0.5 then
-            DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
-              '< ' + MegaRealismCityNames[Settings.MegaRealismCityIndex] + ' >', $FFFFFF, Alpha, 0.7)
-          else
-            DrawText2D(0, ScaledX + Round((MARGIN + 32) * Win.Scale), ContentY + Round(45 * Win.Scale),
-              '< ' + MegaRealismCityNames[Settings.MegaRealismCityIndex] + ' >', COLOR_SECONDARY_LABEL, Alpha, 0.7);
-        end;
+        if Settings.MegaRealism and (SectionHeight >= Round(72*Win.Scale)) then
+          begin
+            DrawCityField(ScaledX+Round((MARGIN+16)*Win.Scale),ContentY+Round(40*Win.Scale),Alpha,Win.Scale);
+
+          end;
 
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
 
-      // System Time вЂ” РїРѕРґРјРµРЅР° AbsoluteTime СЃРёРјСѓР»СЏС‚РѕСЂР° РЅР° Windows time.
-      // SystemTime.pas С‡РёС‚Р°РµС‚ InitSystemTimeEnable РєР°Р¶РґС‹Р№ РєР°РґСЂ, С‚Р°Рє С‡С‚Рѕ
-      // РїРµСЂРµРєР»СЋС‡РµРЅРёРµ СЃСЂР°Р·Сѓ РїСЂРёРјРµРЅСЏРµС‚СЃСЏ Р±РµР· СЂРµСЃС‚Р°СЂС‚Р°.
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('SystemTimeText'), Settings.SystemTimeEnable, Alpha,
+      // System Time — подмена AbsoluteTime симулятора на Windows time.
+      // SystemTime.pas читает InitSystemTimeEnable каждый кадр, так что
+      // переключение сразу применяется без рестарта.
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].SystemTimeText, Settings.SystemTimeEnable, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
     end;
     
-    2: // LOCOMOTIVE РѕРєРЅРѕ
+    2: // LOCOMOTIVE окно
     begin
-      // 160 Р‘Р›РћРљ
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('Block160Text'), Settings.Block160, Alpha,
+      // 160 БЛОК
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].Block160Text, Settings.Block160, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
-      // РСЃРїСЂР°РІР»РµРЅРёСЏ РљР›РЈР‘
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('ClubFixesText'), Settings.NewClubPositions, Alpha,
+      // Исправления КЛУБ
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].ClubFixesText, Settings.NewClubPositions, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
-      // РњРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР° (toggle + expand)
+      // Меню разработчика (toggle + expand)
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('DeveloperMenuText'), Settings.DeveloperMenu, Alpha, True, ExpandButtonX, Settings.DeveloperSection.Expanded,
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].DeveloperMenuText, Settings.DeveloperMenu, Alpha, True, ExpandButtonX, Settings.DeveloperSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
       Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
 
@@ -5723,70 +5868,75 @@ begin
       begin
         SectionHeight := Round(GetDeveloperContentHeight * Settings.DeveloperSection.AnimProgress * Win.Scale);
 
-        // Р¤РѕРЅ СЃРµРєС†РёРё
-        DrawStyledRect(ScaledX + Round((MARGIN + 12) * Win.Scale), ContentY, Round(240 * Win.Scale), SectionHeight, COLOR_SURFACE, Alpha, True, COLOR_BORDER);
+        // Фон секции
+        DrawSectionPanel(ScaledX + Round((MARGIN + 12) * Win.Scale), ContentY, Round(240 * Win.Scale), SectionHeight, Alpha);
 
         if Settings.DeveloperMenu and (SectionHeight > Round(30 * Win.Scale)) then
           DrawDeveloperValues(ScaledX + Round((MARGIN + 24) * Win.Scale), ContentY + Round(12 * Win.Scale), Alpha, Win.Scale, SectionHeight);
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
 
-      // RA3 РїРѕРґСЃРІРµС‚РєР°
-      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, GetText('RA3HoverText'), Settings.RA3Hover, Alpha,
+      // RA3 подсветка
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY, LanguageTexts[CurrentLanguage].RA3HoverText, Settings.RA3Hover, Alpha,
         False, 0, False,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
+      Inc(ContentY,Round((ITEM_HEIGHT+MARGIN)*Win.Scale));
+      DrawModernToggle(ScaledX+Round(MARGIN*Win.Scale),ContentY,
+        MicLabel('Микрофон RA-3','Мікрофон RA-3','RA-3 microphone'),PAEnabled,Alpha,False,0,False,
+        HoverFor(ScaledX+Round(MARGIN*Win.Scale),ContentY,Round(270*Win.Scale),Round(ITEM_HEIGHT*Win.Scale)));
+      Inc(ContentY,Round((ITEM_HEIGHT+4)*Win.Scale));
+      DrawMicField(ScaledX+Round((MARGIN+5)*Win.Scale),ContentY,Alpha,Win.Scale);
     end;
     
-    3: // MENU РѕРєРЅРѕ
+    3: // MENU окно
     begin
-      // Р—Р°РіРѕР»РѕРІРѕРє СЏР·С‹РєР°
-      DrawModernText(ScaledX + Round((MARGIN + 24) * Win.Scale), ContentY + Round(15 * Win.Scale), GetText('LanguageText'), COLOR_ON_SURFACE, Alpha, 0.85);
+      // Заголовок языка
+      DrawModernText(ScaledX + Round((MARGIN + 24) * Win.Scale), ContentY + Round(15 * Win.Scale), LanguageTexts[CurrentLanguage].LanguageText, COLOR_ON_SURFACE, Alpha, 0.85);
       Inc(ContentY, Round(50 * Win.Scale));
       
-      // РљРЅРѕРїРєРё СЏР·С‹РєРѕРІ РІ СЂСЏРґ (СЃ hover-РїРѕРґСЃРІРµС‚РєРѕР№)
-      DrawModernLanguageButton(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), GetText('RussianText'), Alpha, CurrentLanguage = langRussian,
+      // Кнопки языков в ряд (с hover-подсветкой)
+      DrawModernLanguageButton(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), LanguageTexts[CurrentLanguage].RussianText, Alpha, CurrentLanguage = langRussian,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale)));
-      DrawModernLanguageButton(ScaledX + Round((MARGIN + 100) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), GetText('UkrainianText'), Alpha, CurrentLanguage = langUkrainian,
+      DrawModernLanguageButton(ScaledX + Round((MARGIN + 100) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), LanguageTexts[CurrentLanguage].UkrainianText, Alpha, CurrentLanguage = langUkrainian,
         HoverFor(ScaledX + Round((MARGIN + 100) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale)));
-      DrawModernLanguageButton(ScaledX + Round((MARGIN + 200) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), GetText('EnglishText'), Alpha, CurrentLanguage = langEnglish,
+      DrawModernLanguageButton(ScaledX + Round((MARGIN + 200) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale), LanguageTexts[CurrentLanguage].EnglishText, Alpha, CurrentLanguage = langEnglish,
         HoverFor(ScaledX + Round((MARGIN + 200) * Win.Scale), ContentY, Round(90 * Win.Scale), Round(35 * Win.Scale)));
     end;
   end;
 
-  // РЎРЅРёРјР°РµРј rotation-РјР°С‚СЂРёС†Сѓ: РІРµСЂРЅС‘С‚ MODELVIEW РІ РёСЃС…РѕРґРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ,
-  // РєРѕС‚РѕСЂРѕРµ РЅР°СЃС‚СЂРѕРёР» Begin2D, С‡С‚РѕР±С‹ СЃР»РµРґСѓСЋС‰РµРµ РѕРєРЅРѕ/РёРЅС„Рѕ-Р±Р°СЂ СЂРёСЃРѕРІР°Р»РёСЃСЊ
-  // Р±РµР· РЅР°РєРѕРїР»РµРЅРёСЏ РїРѕРІРѕСЂРѕС‚РѕРІ.
+  // Снимаем rotation-матрицу: вернёт MODELVIEW в исходное состояние,
+  // которое настроил Begin2D, чтобы следующее окно/инфо-бар рисовались
+  // без накопления поворотов.
   glPopMatrix;
 end;
 
-// Apple-style floating info bar (pill-shaped, translucent)
+// Плавающая плашка с версией (pill + мягкая тень), появляется вместе с окнами.
 procedure DrawModernInfoBar;
 var
   Alpha, BarWidth, BarHeight, BarX, BarY: Integer;
   InfoText: string;
-  R: Integer;
 begin
-  Alpha := 255;
+  Alpha := Round(MaxF(RenderWindow.Alpha, MenuWindow.Alpha) * 255);
   if Alpha <= 0 then Exit;
 
-  InfoText := GetText('InfoText');
-  BarWidth := 380;
+  InfoText := LanguageTexts[CurrentLanguage].InfoText;
   BarHeight := 34;
+  BarWidth := GetTextWidth(0, InfoText, 0.75) + 48;
   BarX := 16;
   BarY := InitResY - BarHeight - 16;
-  R := BarHeight div 2;
 
-  // Pill-shaped background (frosted dark)
-  DrawCircle2D_Fill(BarX + R, BarY + R, R, COLOR_SURFACE_VARIANT, Alpha);
-  DrawCircle2D_Fill(BarX + BarWidth - R, BarY + R, R, COLOR_SURFACE_VARIANT, Alpha);
-  DrawRectangle2D(BarX + R, BarY, BarWidth - BarHeight, BarHeight, COLOR_SURFACE_VARIANT, Alpha, True);
+  DrawSoftShadow2D(BarX, BarY, BarWidth, BarHeight, BarHeight div 2, 10, 3, COLOR_SHADOW, Alpha div 3);
+  DrawPill2D(BarX, BarY, BarWidth, BarHeight, COLOR_SURFACE, Alpha);
+  DrawRoundRectOutline2D(BarX, BarY, BarWidth, BarHeight, BarHeight div 2, COLOR_BORDER_LIGHT, Alpha div 3);
 
-  // Accent dot
-  DrawCircle2D_Fill(BarX + 18, BarY + BarHeight div 2, 4, COLOR_PRIMARY, Alpha);
+  // Акцентная точка с ореолом
+  DrawCircle2D_Fill(BarX + 18, BarY + BarHeight div 2, 7, COLOR_PRIMARY, Alpha div 5);
+  DrawCircle2D_Fill(BarX + 18, BarY + BarHeight div 2, 4, COLOR_PRIMARY_HOVER, Alpha);
 
-  // Text
-  DrawModernText(BarX + 30, BarY + 8, InfoText, COLOR_ON_SURFACE, 255, 0.75);
+  DrawModernText(BarX + 32, BarY + 8, InfoText, COLOR_ON_SURFACE, Alpha, 0.75);
 end;
+
+{$I RailDriverPanel.inc}
 
 procedure DrawCheatMenu; stdcall;
 var
@@ -5794,30 +5944,32 @@ var
   OverlayColor: Integer;
   AnyWindowVisible: Boolean;
 begin
-  // РЎР±СЂР°СЃС‹РІР°РµРј per-frame С„Р»Р°Рі СЂРµРЅРґРµСЂР° РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ РЎР РђР—РЈ, РґРѕ early exit.
-  // РРЅР°С‡Рµ РїСЂРё Р·Р°РєСЂС‹С‚РѕРј РјРµРЅСЋ С‚РµРєСЃС‚С‹ РѕС‚СЂРµРЅРґРµСЂСЏС‚СЃСЏ РѕРґРёРЅ СЂР°Р· Рё РїРѕС‚РѕРј С„Р»Р°Рі
-  // Р±РѕР»СЊС€Рµ РЅРµ СЃР±СЂРѕСЃРёС‚СЃСЏ вЂ” texts РёСЃС‡РµР·РЅСѓС‚.
-  // DrawCheatMenu РІС‹Р·С‹РІР°РµС‚СЃСЏ СЂР°Р· РІ РєР°РґСЂ РІ РєРѕРЅС†Рµ glDraw вЂ” РѕС‚Р»РёС‡РЅРѕРµ РјРµСЃС‚Рѕ.
+  // Сбрасываем per-frame флаг рендера кастомных текстов СРАЗУ, до early exit.
+  // Иначе при закрытом меню тексты отрендерятся один раз и потом флаг
+  // больше не сбросится — texts исчезнут.
+  // DrawCheatMenu вызывается раз в кадр в конце glDraw — отличное место.
   CustomTextsRenderedThisFrame := False;
+  Inc(HoverFrame);
+  if HoverFrame = 0 then HoverFrame := 1;
 
-  // РџСЂРѕРІРµСЂСЏРµРј СЃРјРµРЅСѓ Р»РѕРєРѕ/СЃРѕСЃС‚Р°РІР° Рё РїРѕРґРіСЂСѓР¶Р°РµРј per-loco custom_texts.cfg.
-  // Р’РЅСѓС‚СЂРё throttle РЅР° 2 СЃРµРєСѓРЅРґС‹ вЂ” СЂРµР°Р»СЊРЅРѕ С„Р°Р№Р» С‡РёС‚Р°РµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїСЂРё СЃРјРµРЅРµ РєР°Р±РёРЅС‹.
+  // Проверяем смену локо/состава и подгружаем per-loco custom_texts.cfg.
+  // Внутри throttle на 2 секунды — реально файл читается только при смене кабины.
   CheckLocoChangeAndReloadTexts;
 
-  // РџСЂРѕРґРѕР»Р¶Р°РµРј СЂРёСЃРѕРІР°С‚СЊ РІРѕ РІСЂРµРјСЏ Р°РЅРёРјР°С†РёРё Р·Р°РєСЂС‹С‚РёСЏ, РїРѕРєР° Р°Р»СЊС„Р° РѕРєРѕРЅ РЅРµ СѓРіР°СЃРЅРµС‚
+  // Продолжаем рисовать во время анимации закрытия, пока альфа окон не угаснет
   AnyWindowVisible := (RenderWindow.Alpha > 0.01) or (WorldWindow.Alpha > 0.01) or
                       (LocomotiveWindow.Alpha > 0.01) or (MenuWindow.Alpha > 0.01);
 
-  // ZDS-Booster: per-frame sync patch'Р° РёРіСЂРѕРІРѕРіРѕ hover-РѕР±СЂР°Р±РѕС‚С‡РёРєР°
-  // ($743B9E call). ApplyMenuPatch РІС‹Р·С‹РІР°РµС‚СЃСЏ РўРћР›Р¬РљРћ РєРѕРіРґР° Р»СЋР±Р°СЏ РЅР°С€Р° UI
-  // РЅР° СЌРєСЂР°РЅРµ (F12-РѕРєРЅР° РР›Р DevEditor); RemoveMenuPatch вЂ” РєРѕРіРґР° РІСЃС‘ Р·Р°РєСЂС‹С‚Рѕ,
-  // С‡С‚РѕР±С‹ РёРіСЂРѕРІРѕР№ РєСѓСЂСЃРѕСЂ/look-around РІ РєР°Р±РёРЅРµ СЂР°Р±РѕС‚Р°Р»Рё С€С‚Р°С‚РЅРѕ.
+  // ZDS-Booster: per-frame sync patch'а игрового hover-обработчика
+  // ($743B9E call). ApplyMenuPatch вызывается ТОЛЬКО когда любая наша UI
+  // на экране (F12-окна ИЛИ DevEditor); RemoveMenuPatch — когда всё закрыто,
+  // чтобы игровой курсор/look-around в кабине работали штатно.
   //
-  // Р—Р°С‡РµРј РЅСѓР¶РЅРѕ: РєСЂРѕРјРµ ToggleMenu РµСЃС‚СЊ РїСѓС‚Рё (BACK TO MENU, Open Full Dev
-  // Editor, F12-РІ-DevEditor) РіРґРµ UI РѕС‚РєСЂС‹РІР°РµС‚СЃСЏ Р±РµР· РІС‹Р·РѕРІР° ApplyMenuPatch.
-  // Р‘РµР· sync'Р° РёРіСЂРѕРІРѕР№ РѕР±СЂР°Р±РѕС‚С‡РёРє РїСЂРѕРґРѕР»Р¶Р°РµС‚ РєСЂСѓС‚РёС‚СЊСЃСЏ РїРѕРІРµСЂС… DevEditor Рё
-  // РїР°РґР°РµС‚ РІ EAccessViolation $00721DA2 (hit-test loop СЃ null'РѕРІС‹РјРё
-  // РіР»РѕР±Р°Р»Р°РјРё **[0x74b2a8] / *[0x74b198]).
+  // Зачем нужно: кроме ToggleMenu есть пути (BACK TO MENU, Open Full Dev
+  // Editor, F12-в-DevEditor) где UI открывается без вызова ApplyMenuPatch.
+  // Без sync'а игровой обработчик продолжает крутиться поверх DevEditor и
+  // падает в EAccessViolation $00721DA2 (hit-test loop с null'овыми
+  // глобалами **[0x74b2a8] / *[0x74b198]).
   if (MenuVisible or DevEditorVisible or AnyWindowVisible) then
   begin
     if not MenuCallPatched then ApplyMenuPatch;
@@ -5827,7 +5979,7 @@ begin
     if MenuCallPatched then RemoveMenuPatch;
   end;
 
-  // Dev Editor Р¶РёРІС‘С‚ РЅРµР·Р°РІРёСЃРёРјРѕ РѕС‚ MenuVisible вЂ” РµРіРѕ СЃРѕР±СЃС‚РІРµРЅРЅС‹Р№ С‚СѓРјР±Р»РµСЂ.
+  // Dev Editor живёт независимо от MenuVisible — его собственный тумблер.
   if (not MenuVisible) and (not AnyWindowVisible) and (not DevEditorVisible) then Exit;
 
   if MenuVisible then
@@ -5835,12 +5987,12 @@ begin
 
   UpdateAnimations;
 
-  // Per-frame РѕР±РЅРѕРІР»РµРЅРёРµ dev editor'Р° вЂ” hover, scroll, auto-repeat. Р Р°Р±РѕС‚Р°РµС‚
-  // РґР°Р¶Рµ РµСЃР»Рё РѕСЃРЅРѕРІРЅРѕРµ РјРµРЅСЋ Р·Р°РєСЂС‹С‚Рѕ (РєРѕРіРґР° DevEditorVisible).
+  // Per-frame обновление dev editor'а — hover, scroll, auto-repeat. Работает
+  // даже если основное меню закрыто (когда DevEditorVisible).
   UpdateDevEditorPerFrame;
 
-  // Р•СЃР»Рё РѕС‚РєСЂС‹С‚ С„СѓР»Р»СЃРєСЂРёРЅ dev editor вЂ” СЂРёСЃСѓРµРј РµРіРѕ Р’РњР•РЎРўРћ 4 РѕРєРѕРЅ. РЎР°Рј Begin2D
-  // РґРµР»Р°РµС‚ РІРЅСѓС‚СЂРё, РЅРёС‡РµРіРѕ РѕР±С‰РµРіРѕ СЃ СЃРѕСЃС‚РѕСЏРЅРёРµРј РѕР±С‹С‡РЅРѕРіРѕ РјРµРЅСЋ.
+  // Если открыт фуллскрин dev editor — рисуем его ВМЕСТО 4 окон. Сам Begin2D
+  // делает внутри, ничего общего с состоянием обычного меню.
   if DevEditorVisible then
   begin
     DrawDevEditor;
@@ -5849,7 +6001,7 @@ begin
 
   Begin2D;
   try
-    // РЎРѕРІСЂРµРјРµРЅРЅРѕРµ Р·Р°С‚РµРјРЅРµРЅРёРµ С„РѕРЅР°
+    // Современное затемнение фона
     if Settings.BrightnessSlider.Value > 0 then
     begin
       BackgroundAlpha := Round(Settings.BrightnessSlider.Value * RenderWindow.Alpha * 1.0);
@@ -5857,26 +6009,30 @@ begin
       DrawRectangle2D(0, 0, InitResX, InitResY, OverlayColor, BackgroundAlpha, True);
     end;
     
-    // РћС‚СЂРёСЃРѕРІРєР° РѕРєРѕРЅ СЃ transform СЌС„С„РµРєС‚Р°РјРё
-    DrawTransformWindow(RenderWindow, 0);      // RENDER РѕРєРЅРѕ
-    DrawTransformWindow(WorldWindow, 1);       // WORLD РѕРєРЅРѕ  
-    DrawTransformWindow(LocomotiveWindow, 2);  // LOCOMOTIVE РѕРєРЅРѕ
-    DrawTransformWindow(MenuWindow, 3);        // MENU РѕРєРЅРѕ
+    MicShown:=False;CityVisible:=False; AstroShown:=False;
+    if RDTab then begin RDPanel;RDTabs;Exit end;
+    // Отрисовка окон с transform эффектами
+    DrawTransformWindow(RenderWindow, 0);      // RENDER окно
+    DrawTransformWindow(WorldWindow, 1);       // WORLD окно  
+    DrawTransformWindow(LocomotiveWindow, 2);  // LOCOMOTIVE окно
+    DrawTransformWindow(MenuWindow, 3);        // MENU окно
     DrawModernInfoBar;
+    RDTabs;
+    DrawCityList;DrawMicList;
   finally
     End2D;
   end;
 end;
 
-// Р’Рѕ РІСЂРµРјСЏ drag СЃР»Р°Р№РґРµСЂР° РґРёСЃРє РЅРµ С‚СЂРѕРіР°РµРј: С‚РѕР»СЊРєРѕ live-Р·РЅР°С‡РµРЅРёРµ РІ RAM.
-// Р¤РёРЅР°Р»СЊРЅС‹Р№ РіР°СЂР°РЅС‚РёСЂРѕРІР°РЅРЅС‹Р№ SaveConfig РґРµР»Р°РµС‚СЃСЏ РІ HandleMouseUp (СЃРј. РЅРёР¶Рµ).
+// Во время drag слайдера диск не трогаем: только live-значение в RAM.
+// Финальный гарантированный SaveConfig делается в HandleMouseUp (см. ниже).
 var
   SliderDirty: Boolean = False;
 
-// РЎС‚Р°СЂС‚ drag'Р° вЂ” С„РёРєСЃРёСЂСѓРµРј СЏРєРѕСЂСЊ РєСѓСЂСЃРѕСЂР° Рё С‚РµРєСѓС‰РµРµ value СЃР»Р°Р№РґРµСЂР°.
-// Р’С‹Р·С‹РІР°РµС‚СЃСЏ СЃРѕ РІСЃРµС… HandleClick-СЃР°Р№С‚РѕРІ РІРјРµСЃС‚Рѕ В«РіРѕР»РѕРіРѕВ» IsDragging := True;
-// Р±Р»Р°РіРѕРґР°СЂСЏ СЌС‚РѕРјСѓ HandleSliderDrag РґР°Р»СЊС€Рµ СЂР°Р±РѕС‚Р°РµС‚ РІ РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕРј СЂРµР¶РёРјРµ
-// (Р±РµР· СЂС‹РІРєР° Р·РЅР°С‡РµРЅРёСЏ Рє С‚РѕС‡РєРµ РєР»РёРєР°).
+// Старт drag'а — фиксируем якорь курсора и текущее value слайдера.
+// Вызывается со всех HandleClick-сайтов вместо «голого» IsDragging := True;
+// благодаря этому HandleSliderDrag дальше работает в относительном режиме
+// (без рывка значения к точке клика).
 procedure StartSliderDrag(var Slider: TSlider; X: Integer);
 begin
   Slider.IsDragging     := True;
@@ -5884,11 +6040,11 @@ begin
   Slider.DragStartValue := Slider.Value;
 end;
 
-// РћРїС‚РёРјРёР·РёСЂРѕРІР°РЅРЅР°СЏ С„СѓРЅРєС†РёСЏ РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёСЏ СЃР»Р°Р№РґРµСЂР°.
-// Relative-mode: Р·РЅР°С‡РµРЅРёРµ РјРµРЅСЏРµС‚СЃСЏ РЅР° (X - DragStartX) / SLIDER_WIDTH * range,
-// РїРѕСЌС‚РѕРјСѓ РєР»РёРє РІ Р»СЋР±РѕР№ С‡Р°СЃС‚Рё СЃР»РѕС‚Р° РќР• СЃРґРІРёРіР°РµС‚ СЌР»РµРјРµРЅС‚ вЂ” РїРѕР»Р·С‘С‚ С‚РѕР»СЊРєРѕ
-// РїРѕСЃР»Рµ СЂРµР°Р»СЊРЅРѕРіРѕ РґРІРёР¶РµРЅРёСЏ РјС‹С€Рё. Р­С‚Рѕ СѓР±РёСЂР°РµС‚ В«РїСЂС‹Р¶РѕРєВ» РїРѕР·РёС†РёРё CustomText
-// РїСЂРё РєР»РёРєРµ РїРѕ СЃР»Р°Р№РґРµСЂСѓ X/Y/Z.
+// Оптимизированная функция перетаскивания слайдера.
+// Relative-mode: значение меняется на (X - DragStartX) / SLIDER_WIDTH * range,
+// поэтому клик в любой части слота НЕ сдвигает элемент — ползёт только
+// после реального движения мыши. Это убирает «прыжок» позиции CustomText
+// при клике по слайдеру X/Y/Z.
 procedure HandleSliderDrag(X: Integer; var Slider: TSlider; SliderX: Integer);
 var
   Delta, Range, NewValue, OldValue: Single;
@@ -5908,8 +6064,8 @@ begin
 
   if Abs(Slider.Value - OldValue) > 0.001 then
   begin
-    // РЎРёРЅС…СЂРѕРЅРёР·Р°С†РёСЏ СЃ РіР»РѕР±Р°Р»СЊРЅС‹РјРё РїРµСЂРµРјРµРЅРЅС‹РјРё вЂ” СЌС‚Рѕ live-СЌС„С„РµРєС‚, РґРѕР»Р¶РµРЅ
-    // РѕР±РЅРѕРІР»СЏС‚СЊСЃСЏ РєР°Р¶РґС‹Р№ РєР°РґСЂ Р±РµР· throttle.
+    // Синхронизация с глобальными переменными — это live-эффект, должен
+    // обновляться каждый кадр без throttle.
     if @Slider = @Settings.BasespeedSlider then
       MenuFreecamBaseSpeed := Settings.BasespeedSlider.Value;
     if @Slider = @Settings.FastspeedSlider then
@@ -5931,8 +6087,8 @@ begin
         WriteFloatToMemory(CameraSensitivityAddr, Settings.CameraSensitivitySlider.Value);
     end;
 
-    // Р’ drag'Рµ РЅРµ РїРёС€РµРј cfg: SaveConfig РґРѕРїРѕР»РЅРёС‚РµР»СЊРЅРѕ С‚СЂРѕРіР°РµС‚ per-loco
-    // С‚РµРєСЃС‚С‹/РєР°СЂС‚РёРЅРєРё, РёР·-Р·Р° С‡РµРіРѕ РїСЂРё РЅР°СЃС‚СЂРѕР№РєРµ РїРѕСЏРІР»СЏСЋС‚СЃСЏ РјРёРєСЂРѕС„СЂРёР·С‹.
+    // В drag'е не пишем cfg: SaveConfig дополнительно трогает per-loco
+    // тексты/картинки, из-за чего при настройке появляются микрофризы.
     SliderDirty := True;
 
     if (@Slider <> @Settings.BrightnessSlider) then
@@ -5944,11 +6100,12 @@ procedure HandleMenuHover(X, Y: Integer); stdcall;
 begin
   if not MenuVisible then Exit;
   
-  // РћР±СЂР°Р±РѕС‚РєР° РґСЂР°РіРіРёРЅРіР° РѕРєРѕРЅ СЃ Р°РЅРёРјР°С†РёРµР№ "РїРѕРґС…РІР°С‚Р°":
-  //   - СЂР°СЃС€РёСЂРµРЅРёРµ РїРѕ С€РёСЂРёРЅРµ, СѓСЃРёР»РµРЅРёРµ С‚РµРЅРё, "Р±СѓРјР°Р¶РЅС‹Р№" РЅР°РєР»РѕРЅ РїРѕ
-  //     velocity РєСѓСЂСЃРѕСЂР° (СЃРј. UpdatePaperDrag). РќРёРєР°РєРѕРіРѕ scale-bump'Р°:
-  //     РѕРєРЅРѕ РЅРµ "РїРѕРґРїСЂС‹РіРёРІР°РµС‚", С‚РѕР»СЊРєРѕ РїР»Р°РІРЅРѕ РЅР°РєР»РѕРЅСЏРµС‚СЃСЏ РІ СЃС‚РѕСЂРѕРЅСѓ
-  //     РґРІРёР¶РµРЅРёСЏ Рё РІС‹РїСЂСЏРјР»СЏРµС‚СЃСЏ РїСЂРё РѕСЃС‚Р°РЅРѕРІРєРµ.
+  if RDTab then Exit;
+  // Обработка драггинга окон с анимацией "подхвата":
+  //   - расширение по ширине, усиление тени, "бумажный" наклон по
+  //     velocity курсора (см. UpdatePaperDrag). Никакого scale-bump'а:
+  //     окно не "подпрыгивает", только плавно наклоняется в сторону
+  //     движения и выпрямляется при остановке.
   if RenderWindow.IsDragging then
   begin
     RenderWindow.X := X - RenderWindow.DragOffsetX;
@@ -5960,7 +6117,7 @@ begin
     RenderWindow.TargetDragWidthExpansion := DRAG_EXPANSION;
     RenderWindow.TargetShadowIntensity := 1.8;
     PaperDragOnMouseMove(RenderWindow, X);
-    RenderWindow.TargetScale := 1.0;       // Р±РµР· scale-bump
+    RenderWindow.TargetScale := 1.0;       // без scale-bump
   end
   else
   begin
@@ -6045,9 +6202,9 @@ begin
     end;
   end;
   
-  // РћР±СЂР°Р±РѕС‚РєР° РґСЂР°РіРіРёРЅРіР° СЃР»Р°Р№РґРµСЂРѕРІ. Drag-origin СЃРѕРІРїР°РґР°РµС‚ СЃ X, РІ РєРѕС‚РѕСЂРѕРј
-  // СЃР»Р°Р№РґРµСЂ СЂРµР°Р»СЊРЅРѕ РѕС‚СЂРёСЃРѕРІС‹РІР°РµС‚СЃСЏ (= MARGIN + 16 РІРЅСѓС‚СЂРё expanded СЃРµРєС†РёР№),
-  // РёРЅР°С‡Рµ РїСЂРё РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёРё thumb РїСЂС‹РіР°РµС‚.
+  // Обработка драггинга слайдеров. Drag-origin совпадает с X, в котором
+  // слайдер реально отрисовывается (= MARGIN + 16 внутри expanded секций),
+  // иначе при перетаскивании thumb прыгает.
   if Settings.BrightnessSlider.IsDragging then
     HandleSliderDrag(X, Settings.BrightnessSlider, RenderWindow.X + MARGIN + 16);
   if Settings.BasespeedSlider.IsDragging then
@@ -6065,7 +6222,7 @@ begin
   if Settings.CameraSensitivitySlider.IsDragging then
     HandleSliderDrag(X, Settings.CameraSensitivitySlider, RenderWindow.X + MARGIN + 16);
 
-  // РЎР»Р°Р№РґРµСЂС‹ СЂРµРґР°РєС‚РѕСЂР° РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ вЂ” РїРѕСЃР»Рµ РёР·РјРµРЅРµРЅРёСЏ РїРёС€РµРј РІ РІС‹Р±СЂР°РЅРЅС‹Р№ С‚РµРєСЃС‚.
+  // Слайдеры редактора кастомных текстов — после изменения пишем в выбранный текст.
   if CustomXSlider.IsDragging then
     HandleSliderDrag(X, CustomXSlider, LocomotiveWindow.X + MARGIN + 24);
   if CustomYSlider.IsDragging then
@@ -6082,12 +6239,12 @@ begin
     HandleSliderDrag(X, CustomScaleSlider, LocomotiveWindow.X + MARGIN + 24);
   if AnyCustomSliderDragging then
     WriteSlidersToSelected;
-  // Р“РёР·РјРѕ Р¶РёРІС‘С‚ РІ UpdateGizmoFrameRA3 (per-frame), Р·РґРµСЃСЊ РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµРј.
+  // Гизмо живёт в UpdateGizmoFrameRA3 (per-frame), здесь ничего не делаем.
 end;
 
-// РљР»РёРєРё РІРЅСѓС‚СЂРё Developer-СЃРµРєС†РёРё (РєРѕРіРґР° РѕРЅР° СЂР°СЃРєСЂС‹С‚Р°).
-// SectionStartY вЂ” Y РЅР°С‡Р°Р»Р° С„РѕРЅР° СЃРµРєС†РёРё (РѕРЅ Р¶Рµ ContentY РІ LOCOMOTIVE-Р±Р»РѕРєРµ РїРѕСЃР»Рµ
-// РїСЂРѕС…РѕР¶РґРµРЅРёСЏ С‚СЂС‘С… toggle'РѕРІ).
+// Клики внутри Developer-секции (когда она раскрыта).
+// SectionStartY — Y начала фона секции (он же ContentY в LOCOMOTIVE-блоке после
+// прохождения трёх toggle'ов).
 procedure HandleDeveloperSectionClick(X, Y, SectionStartY: Integer);
 var
   ContentX, CurY: Integer;
@@ -6098,7 +6255,7 @@ begin
   Inc(CurY, DEV_LIVE_ROWS * DEV_LIVE_ROW_H);
   Inc(CurY, DEV_GAP);
 
-  // [Open Full Dev Editor] вЂ” РїРµСЂРµРєР»СЋС‡Р°РµРјСЃСЏ РІ С„СѓР»Р»СЃРєСЂРёРЅ-СЂРµР¶РёРј
+  // [Open Full Dev Editor] — переключаемся в фуллскрин-режим
   if InRect(X, Y, ContentX, CurY, 190, 26) then
   begin
     DevEditorVisible := True;
@@ -6108,7 +6265,7 @@ begin
   end;
   Inc(CurY, 26 + 8);
 
-  // [+ Add] вЂ” РґРѕР±Р°РІРёС‚СЊ РЅРѕРІС‹Р№ С‚РµРєСЃС‚
+  // [+ Add] — добавить новый текст
   if InRect(X, Y, ContentX + 160, CurY, 36, 22) then
   begin
     AddCustomText;
@@ -6117,7 +6274,7 @@ begin
   end;
   Inc(CurY, DEV_HDR_H);
 
-  // РЎРїРёСЃРѕРє вЂ” РєР»РёРє РїРѕ СЃС‚СЂРѕРєРµ РІС‹Р±РёСЂР°РµС‚ РµС‘ РґР»СЏ СЂРµРґР°РєС‚РёСЂРѕРІР°РЅРёСЏ
+  // Список — клик по строке выбирает её для редактирования
   for i := 0 to Length(CustomTexts) - 1 do
   begin
     if InRect(X, Y, ContentX - 4, CurY, 196, 20) then
@@ -6129,18 +6286,18 @@ begin
     Inc(CurY, DEV_LIST_ROW_H);
   end;
 
-  // Р РµРґР°РєС‚РѕСЂ вЂ” С‚РѕР»СЊРєРѕ РµСЃР»Рё С‡С‚Рѕ-С‚Рѕ РІС‹Р±СЂР°РЅРѕ
+  // Редактор — только если что-то выбрано
   if (CustomTextSelectedIdx < 0) or (CustomTextSelectedIdx >= Length(CustomTexts)) then Exit;
   Inc(CurY, DEV_GAP);
 
-  // [<] вЂ” РїСЂРµРґС‹РґСѓС‰РёР№ РёСЃС‚РѕС‡РЅРёРє
+  // [<] — предыдущий источник
   if InRect(X, Y, ContentX, CurY, 22, 22) then
   begin
     CycleSelectedSource(-1);
     SaveConfig;
     Exit;
   end;
-  // [>] вЂ” СЃР»РµРґСѓСЋС‰РёР№ РёСЃС‚РѕС‡РЅРёРє
+  // [>] — следующий источник
   if InRect(X, Y, ContentX + 168, CurY, 22, 22) then
   begin
     CycleSelectedSource(+1);
@@ -6149,7 +6306,7 @@ begin
   end;
   Inc(CurY, DEV_EDITOR_HEADER_H);
 
-  // РљРЅРѕРїРєРё СЂРµР¶РёРјР° РіРёР·РјРѕ: T / R / S
+  // Кнопки режима гизмо: T / R / S
   if InRect(X, Y, ContentX, CurY, DEV_GIZMO_BTN_W, 22) then
   begin GizmoMode := gmTranslate; SaveConfig; Exit; end;
   if InRect(X, Y, ContentX + DEV_GIZMO_BTN_W + 4, CurY, DEV_GIZMO_BTN_W, 22) then
@@ -6167,9 +6324,9 @@ begin
   end;
   Inc(CurY, DEV_EDITOR_VIS_H);
 
-  // 7 СЃР»Р°Р№РґРµСЂРѕРІ. РљР»РёРє РІ Р»СЋР±СѓСЋ С‡Р°СЃС‚СЊ СЃР»РѕС‚Р° РёРЅРёС†РёРёСЂСѓРµС‚ drag.
-  // Р§РµСЂРµР· StartSliderDrag, С‡С‚РѕР±С‹ Р·РЅР°С‡РµРЅРёРµ РќР• РїСЂС‹РіР°Р»Рѕ Рє РјРµСЃС‚Сѓ РєР»РёРєР° вЂ”
-  // РґР°Р»РµРµ HandleSliderDrag СЂР°Р±РѕС‚Р°РµС‚ relative РѕС‚ (X, Slider.Value).
+  // 7 слайдеров. Клик в любую часть слота инициирует drag.
+  // Через StartSliderDrag, чтобы значение НЕ прыгало к месту клика —
+  // далее HandleSliderDrag работает relative от (X, Slider.Value).
   if InRect(X, Y, ContentX, CurY + 15, SLIDER_WIDTH + 30, 30) then
   begin StartSliderDrag(CustomXSlider, X); Exit; end;
   Inc(CurY, DEV_EDITOR_SLIDER_H);
@@ -6201,11 +6358,11 @@ begin
   end;
 end;
 
-// True РµСЃР»Рё РєР»РёРє РїРѕРїР°Р» РІРЅСѓС‚СЂСЊ Р»СЋР±РѕРіРѕ РёР· С‡РµС‚С‹СЂС‘С… РѕРєРѕРЅ РјРµРЅСЋ вЂ” С‚РѕРіРґР° РіРёР·РјРѕ
-// РёРіРЅРѕСЂРёСЂСѓРµРј, С‡С‚РѕР±С‹ РЅРµ РІРѕСЂРѕРІР°С‚СЊ РєР»РёРєРё Сѓ UI.
+// True если клик попал внутрь любого из четырёх окон меню — тогда гизмо
+// игнорируем, чтобы не воровать клики у UI.
 function PointInAnyMenuWindow(X, Y: Integer): Boolean;
 begin
-  Result :=
+  Result := RDTab or InRect(X,Y,50,14,314,36) or
     InRect(X, Y, RenderWindow.X,     RenderWindow.Y,     RenderWindow.Width,     RenderWindow.Height) or
     InRect(X, Y, WorldWindow.X,      WorldWindow.Y,      WorldWindow.Width,      WorldWindow.Height) or
     InRect(X, Y, LocomotiveWindow.X, LocomotiveWindow.Y, LocomotiveWindow.Width, LocomotiveWindow.Height) or
@@ -6217,10 +6374,10 @@ var
   ContentY: Integer;
   FreecamSectionY, MainCameraSectionY, MaxVisibleDistanceSectionY: Integer;
   SectionHeight: Integer;
-  I_PFX: Integer;  // PostFX section row dispatch index
+
 begin
-  // Р•СЃР»Рё РѕС‚РєСЂС‹С‚ С„СѓР»Р»СЃРєСЂРёРЅ Dev Editor вЂ” РІСЃРµ РєР»РёРєРё РїРµСЂРµС…РІР°С‚С‹РІР°РµС‚ РѕРЅ, РѕР±С‹С‡РЅРѕРµ
-  // РјРµРЅСЋ РІ СЌС‚РѕРј СЂРµР¶РёРјРµ СЃРїСЂСЏС‚Р°РЅРѕ.
+  // Если открыт фуллскрин Dev Editor — все клики перехватывает он, обычное
+  // меню в этом режиме спрятано.
   if DevEditorVisible then
   begin
     HandleDevEditorClick(X, Y);
@@ -6228,19 +6385,26 @@ begin
   end;
 
   if not MenuVisible then Exit;
+  if MicOpen and MicClick(X,Y) then Exit;
+  if CityClick(X,Y) then Exit;
+  if MicClick(X,Y) then Exit;
+  if AstroClick(X,Y) then Exit;
 
   if (RenderWindow.Alpha < 0.1) and (WorldWindow.Alpha < 0.1) and (LocomotiveWindow.Alpha < 0.1) and (MenuWindow.Alpha < 0.1) then Exit;
 
-  // 3D-РіРёР·РјРѕ РѕР±СЂР°Р±Р°С‚С‹РІР°РµС‚СЃСЏ РІ UpdateGizmoFrameRA3 (per-frame), С‚Р°Рє С‡С‚Рѕ Р·РґРµСЃСЊ
-  // РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµРј вЂ” РєР»РёРє РІРЅРµ РѕРєРѕРЅ РјРµРЅСЋ РїСЂРѕРІР°Р»РёС‚СЃСЏ РІ РѕР±С‹С‡РЅРѕРµ РёРіСЂРѕРІРѕРµ РїРѕРІРµРґРµРЅРёРµ
-  // (РёР»Рё Р±СѓРґРµС‚ РїРµСЂРµС…РІР°С‡РµРЅ per-frame state-machine).
+  // 3D-гизмо обрабатывается в UpdateGizmoFrameRA3 (per-frame), так что здесь
+  // ничего не делаем — клик вне окон меню провалится в обычное игровое поведение
+  // (или будет перехвачен per-frame state-machine).
   
+  if InRect(X,Y,50,14,144,36) then begin RDTab:=False;Exit end;
+  if InRect(X,Y,202,14,162,36) then begin RDTab:=True;Exit end;
+  if RDTab then begin RDClick(X,Y);Exit end;
   // MENU WINDOW
   if MenuWindow.Alpha > 0.1 then
   begin
     ContentY := MenuWindow.Y + HEADER_HEIGHT + MARGIN;
     
-    // Р—Р°РіРѕР»РѕРІРѕРє РґР»СЏ РґСЂР°РіРіРёРЅРіР°
+    // Заголовок для драггинга
     if InRect(X, Y, MenuWindow.X, MenuWindow.Y, MenuWindow.Width, HEADER_HEIGHT) then
     begin
       MenuWindow.IsDragging := True;
@@ -6251,10 +6415,10 @@ begin
       Exit;
     end;
     
-    // РљРЅРѕРїРєРё СЏР·С‹РєРѕРІ
-    Inc(ContentY, 50); // РџСЂРѕРїСѓСЃРєР°РµРј Р·Р°РіРѕР»РѕРІРѕРє
+    // Кнопки языков
+    Inc(ContentY, 50); // Пропускаем заголовок
     
-    // Р СѓСЃСЃРєРёР№
+    // Русский
     if InRect(X, Y, MenuWindow.X + MARGIN, ContentY, 90, 35) then
     begin
       CurrentLanguage := langRussian;
@@ -6262,7 +6426,7 @@ begin
       Exit;
     end;
     
-    // РЈРєСЂР°РёРЅСЃРєРёР№
+    // Украинский
     if InRect(X, Y, MenuWindow.X + MARGIN + 100, ContentY, 90, 35) then
     begin
       CurrentLanguage := langUkrainian;
@@ -6270,7 +6434,7 @@ begin
       Exit;
     end;
     
-    // РђРЅРіР»РёР№СЃРєРёР№
+    // Английский
     if InRect(X, Y, MenuWindow.X + MARGIN + 200, ContentY, 90, 35) then
     begin
       CurrentLanguage := langEnglish;
@@ -6284,7 +6448,7 @@ begin
   begin
     ContentY := RenderWindow.Y + HEADER_HEIGHT + MARGIN;
     
-    // Р—Р°РіРѕР»РѕРІРѕРє РґР»СЏ РґСЂР°РіРіРёРЅРіР°
+    // Заголовок для драггинга
     if InRect(X, Y, RenderWindow.X, RenderWindow.Y, RenderWindow.Width, HEADER_HEIGHT) then
     begin
       RenderWindow.IsDragging := True;
@@ -6320,29 +6484,35 @@ begin
     FreecamSectionY := ContentY;
     if Settings.FreecamSection.AnimProgress > 0.01 then
     begin
-      SectionHeight := Round(170 * Settings.FreecamSection.AnimProgress);
+      SectionHeight := Round(208 * Settings.FreecamSection.AnimProgress);
       if SectionHeight > 50 then
       begin
-        // РЎР»Р°Р№РґРµСЂ Р±Р°Р·РѕРІРѕР№ СЃРєРѕСЂРѕСЃС‚Рё
+        // Слайдер базовой скорости
         if InRect(X, Y, RenderWindow.X + MARGIN + 16, FreecamSectionY + 25, SLIDER_WIDTH + 30, 30) then
         begin
           StartSliderDrag(Settings.BasespeedSlider, X);
           Exit;
         end;
-        // РЎР»Р°Р№РґРµСЂ Р±С‹СЃС‚СЂРѕР№ СЃРєРѕСЂРѕСЃС‚Рё
+        // Слайдер быстрой скорости
         if InRect(X, Y, RenderWindow.X + MARGIN + 16, FreecamSectionY + 75, SLIDER_WIDTH + 30, 30) then
         begin
           StartSliderDrag(Settings.FastspeedSlider, X);
           Exit;
         end;
       end;
-      // РљРѕРјР±РѕР±РѕРєСЃ СѓРїСЂР°РІР»РµРЅРёСЏ: WASD / РЎС‚СЂРµР»РѕС‡РєРё
+      // Комбобокс управления: WASD / Стрелочки
       if (SectionHeight > 130) and InRect(X, Y, RenderWindow.X + MARGIN + 16, FreecamSectionY + 120, 200, ITEM_HEIGHT) then
       begin
         Settings.FreecamControlMode := (Settings.FreecamControlMode + 1) mod FREECAM_CONTROL_COUNT;
         FreecamControlMode := Settings.FreecamControlMode;
         SaveConfig;
         Exit;
+      end;
+      if (SectionHeight>=192) and InRect(X,Y,RenderWindow.X+MARGIN+16,FreecamSectionY+166,244,27) then
+      begin
+        SetStationaryCamera(not WorldAnchorEnabled);
+        SaveConfig;
+        Exit
       end;
       Inc(ContentY, SectionHeight + MARGIN);
     end;
@@ -6365,6 +6535,8 @@ begin
         if ViewAnglePatched then
           RemoveViewAnglePatch;
         RestoreCameraSensitivity;
+        SetCameraUnlockEnabled(False);
+        SetCameraZoomEnabled(False);
       end;
       
       if Settings.MainCamera then
@@ -6373,6 +6545,8 @@ begin
           ApplyViewAnglePatch;
         if Settings.CameraSensitivity then
           ApplyCameraSensitivity;
+        SetCameraUnlockEnabled(Settings.UnlockCamera);
+        SetCameraZoomEnabled(Settings.NewViewAngle);
       end;
         
       SaveConfig;
@@ -6386,16 +6560,16 @@ begin
     MainCameraSectionY := ContentY;
     if Settings.MainCameraSection.AnimProgress > 0.01 then
     begin
-      SectionHeight := Round(200 * Settings.MainCameraSection.AnimProgress);
+      SectionHeight := Round(235 * Settings.MainCameraSection.AnimProgress);
       
-      // РљР»РёРє РїРѕ СЃР»Р°Р№РґРµСЂСѓ StepForward
+      // Клик по слайдеру StepForward
       if (SectionHeight > 40) and InRect(X, Y, RenderWindow.X + MARGIN + 16, MainCameraSectionY + 15, SLIDER_WIDTH + 30, 30) then
       begin
         StartSliderDrag(Settings.StepForwardSlider, X);
         Exit;
       end;
       
-      // РљР»РёРє РїРѕ РіР°Р»РѕС‡РєРµ "РќРѕРІС‹Р№ СѓРіРѕР» РѕР±Р·РѕСЂР°"
+      // Клик по галочке "Новый угол обзора"
       if (SectionHeight > 70) and InRect(X, Y, RenderWindow.X + MARGIN + 16, MainCameraSectionY + 60, 200, 20) then
       begin
         Settings.NewViewAngle := not Settings.NewViewAngle;
@@ -6405,18 +6579,19 @@ begin
         else
           RemoveViewAnglePatch;
           
+        SetCameraZoomEnabled(Settings.MainCamera and Settings.NewViewAngle);
         SaveConfig;
         Exit;
       end;
       
-      // РљР»РёРє РїРѕ СЃР»Р°Р№РґРµСЂСѓ СѓРіР»Р° РѕР±Р·РѕСЂР°
+      // Клик по слайдеру угла обзора
       if (SectionHeight > 110) and Settings.NewViewAngle and InRect(X, Y, RenderWindow.X + MARGIN + 16, MainCameraSectionY + 85, SLIDER_WIDTH + 30, 30) then
       begin
         StartSliderDrag(Settings.ViewAngleSlider, X);
         Exit;
       end;
       
-      // Р“Р°Р»РѕС‡РєР° С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+      // Галочка чувствительности камеры
       if (SectionHeight > 140) and InRect(X, Y, RenderWindow.X + MARGIN + 16, MainCameraSectionY + 130, 200, 20) then
       begin
         Settings.CameraSensitivity := not Settings.CameraSensitivity;
@@ -6430,21 +6605,25 @@ begin
         Exit;
       end;
       
-      // РЎР»Р°Р№РґРµСЂ С‡СѓРІСЃС‚РІРёС‚РµР»СЊРЅРѕСЃС‚Рё РєР°РјРµСЂС‹
+      // Слайдер чувствительности камеры
       if (SectionHeight > 170) and Settings.CameraSensitivity and InRect(X, Y, RenderWindow.X + MARGIN + 16, MainCameraSectionY + 155, SLIDER_WIDTH + 30, 30) then
       begin
         StartSliderDrag(Settings.CameraSensitivitySlider, X);
         Exit;
       end;
-      
+
+      // Галочка высокочастотного RMB-поворота камеры
+      if (SectionHeight > 205) and InRect(X, Y, RenderWindow.X + MARGIN + 16, MainCameraSectionY + 200, 200, 20) then
+      begin
+        Settings.UnlockCamera := not Settings.UnlockCamera;
+        SetCameraUnlockEnabled(Settings.MainCamera and Settings.UnlockCamera);
+        SaveConfig;
+        Exit;
+      end;
+
       Inc(ContentY, SectionHeight + MARGIN);
     end;
 
-    // === "Р“СЂР°С„РёС‡. СЌС„С„РµРєС‚С‹" header (in RENDER tab) ===
-    // Р Р°Р·РґРµР»СЊРЅР°СЏ СЃРµРјР°РЅС‚РёРєР° РґР»СЏ РґРІСѓС… РёРЅС‚РµСЂР°РєС‚РёРІРЅС‹С… РѕР±Р»Р°СЃС‚РµР№:
-    //   * С€РµРІСЂРѕРЅ  в†’ expand/collapse СЃРµРєС†РёРё, РЅРµ С‚СЂРѕРіР°РµС‚ enable;
-    //   * label    в†’ master ON/OFF (С‡РµСЂРµР· SetPostFXMasterEnabled, С‡С‚Рѕ
-    //                 СЃРёРЅС…СЂРѕРЅРёР·РёСЂСѓРµС‚ РІСЃРµ 9 РёРЅРґРёРІРёРґСѓР°Р»СЊРЅС‹С… toggle).
     if InRect(X, Y, RenderWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
     begin
       Settings.PostFXSection.Expanded := not Settings.PostFXSection.Expanded;
@@ -6453,47 +6632,17 @@ begin
 
     if InRect(X, Y, RenderWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
-      SetPostFXMasterEnabled(not Settings.PostFXEnable);
-      if Settings.PostFXEnable then
-        Settings.PostFXSection.Expanded := True;
+      ToggleLighting;
+
       SaveConfig;
       Exit;
     end;
     Inc(ContentY, ITEM_HEIGHT + MARGIN);
 
-    // Р’РЅСѓС‚СЂРё СЃРµРєС†РёРё: РґРёСЃРїРµС‚С‡РµСЂ РЅР° 9 toggle. Layout СЃРѕРІРїР°РґР°РµС‚ СЃ
-    // DrawPostFXToggles вЂ” PAD_TOP СЃРІРµСЂС…Сѓ, РїРѕС‚РѕРј 9 СЂСЏРґРѕРІ РІС‹СЃРѕС‚РѕР№
-    // (ITEM_HEIGHT + ROW_GAP). РљРѕРѕСЂРґРёРЅР°С‚С‹ С‚РµРїРµСЂСЊ РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕ RenderWindow,
-    // РЅРµ WorldWindow (PostFX РїРµСЂРµРµС…Р°Р» РІ RENDER tab).
     if Settings.PostFXSection.AnimProgress > 0.01 then
     begin
       SectionHeight := Round(GetPostFXContentHeight * Settings.PostFXSection.AnimProgress);
-      if SectionHeight > POSTFX_PAD_TOP then
-      begin
-        for I_PFX := 0 to POSTFX_TOGGLE_COUNT - 1 do
-        begin
-          if InRect(X, Y,
-                    RenderWindow.X + POSTFX_INNER_X,
-                    ContentY + POSTFX_PAD_TOP + I_PFX * (ITEM_HEIGHT + POSTFX_ROW_GAP),
-                    220, ITEM_HEIGHT) then
-          begin
-            case I_PFX of
-              0: begin Settings.FXAAEnable     := not Settings.FXAAEnable;     InitFXAAEnable     := Settings.FXAAEnable;     end;
-              1: begin Settings.BloomEnable    := not Settings.BloomEnable;    InitBloomEnable    := Settings.BloomEnable;    end;
-              2: begin Settings.BloomFogSuppress := not Settings.BloomFogSuppress; InitBloomFogSuppress := Settings.BloomFogSuppress; end;
-              3: begin Settings.TonemapEnable  := not Settings.TonemapEnable;  InitTonemapEnable  := Settings.TonemapEnable;  end;
-              4: begin Settings.SharpenEnable  := not Settings.SharpenEnable;  InitSharpenEnable  := Settings.SharpenEnable;  end;
-              5: begin Settings.VignetteEnable := not Settings.VignetteEnable; InitVignetteEnable := Settings.VignetteEnable; end;
-              6: begin Settings.GrainEnable    := not Settings.GrainEnable;    InitGrainEnable    := Settings.GrainEnable;    end;
-              7: begin Settings.SSAOEnable     := not Settings.SSAOEnable;     InitSSAOEnable     := Settings.SSAOEnable;     end;
-              8: begin Settings.FogEnable      := not Settings.FogEnable;      InitFogEnable      := Settings.FogEnable;      end;
-              9: begin Settings.DOFEnable      := not Settings.DOFEnable;      InitDOFEnable      := Settings.DOFEnable;      end;
-            end;
-            SaveConfig;
-            Exit;
-          end;
-        end;
-      end;
+
       Inc(ContentY, SectionHeight + MARGIN);
     end;
 
@@ -6515,14 +6664,14 @@ begin
     end;
     Inc(ContentY, ITEM_HEIGHT + MARGIN);
 
-    // Free Walk СЃРµРєС†РёСЏ
+    // Free Walk секция
     if Settings.FreeWalkSection.AnimProgress > 0.01 then
     begin
       SectionHeight := Round(70 * Settings.FreeWalkSection.AnimProgress);
       if Settings.FreecamCollisionEnabled then
         SectionHeight := SectionHeight + Round(30 * Settings.FreeWalkSection.AnimProgress);
 
-      // РљРѕР»Р»РёР·РёСЏ DMD checkbox
+      // Коллизия DMD checkbox
       if (SectionHeight > 10) and InRect(X, Y, RenderWindow.X + MARGIN + 16, ContentY + 5, 200, ITEM_HEIGHT) then
       begin
         Settings.FreecamCollisionEnabled := not Settings.FreecamCollisionEnabled;
@@ -6531,7 +6680,7 @@ begin
         Exit;
       end;
 
-      // РљРѕРјР±РѕР±РѕРєСЃ РћС‚РєР» / Shift / Ctrl
+      // Комбобокс Откл / Shift / Ctrl
       if Settings.FreecamCollisionEnabled and (SectionHeight > 40) and
          InRect(X, Y, RenderWindow.X + MARGIN + 32, ContentY + 35, 200, ITEM_HEIGHT) then
       begin
@@ -6544,46 +6693,6 @@ begin
       Inc(ContentY, SectionHeight + MARGIN);
     end;
 
-    // BIL-V Server toggle
-    if InRect(X, Y, RenderWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
-    begin
-      if BilServerRunning then
-        BilServer_Stop
-      else
-        BilServer_Start;
-      Exit;
-    end;
-    Inc(ContentY, ITEM_HEIGHT + MARGIN);
-    if BilServerRunning then
-      Inc(ContentY, (ITEM_HEIGHT + MARGIN) * BilServerIPCount);
-
-    // BIL-V Server Pro toggle:
-    //   РЅРµС‚ DLL РёР»Рё РЅРµС‚ Р»РёС†РµРЅР·РёРё в†’ РѕС‚РєСЂС‹РІР°РµРј Telegram (РєСѓРїРёС‚СЊ);
-    //   РµСЃС‚СЊ Р»РёС†РµРЅР·РёСЏ в†’ Р·Р°РїСѓСЃРєР°РµРј/РѕСЃС‚Р°РЅР°РІР»РёРІР°РµРј PRO-СЃРµСЂРІРµСЂ.
-    if InRect(X, Y, RenderWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
-    begin
-      if (not BilServerPro_IsLoaded) or (not BilServerPro_IsAuthorized) then
-      begin
-        ShellExecute(0, 'open', 'https://t.me/raildrive', nil, nil, SW_SHOWNORMAL);
-      end
-      else
-      begin
-        if BilServerPro_IsRunning then
-          BilServerPro_Stop
-        else
-          BilServerPro_Start;
-      end;
-      Exit;
-    end;
-    Inc(ContentY, ITEM_HEIGHT + MARGIN);
-
-    // РљР»РёРє РїРѕ СЃС‚СЂРѕРєРµ "РљСѓРїРёС‚СЊ: t.me/raildrive" вЂ” С‚РѕР»СЊРєРѕ РµСЃР»Рё PRO РµС‰С‘ РЅРµ РєСѓРїР»РµРЅ.
-    if (not BilServerPro_IsAuthorized) and
-       InRect(X, Y, RenderWindow.X + MARGIN + 8, ContentY, 250, ITEM_HEIGHT) then
-    begin
-      ShellExecute(0, 'open', 'https://t.me/raildrive', nil, nil, SW_SHOWNORMAL);
-      Exit;
-    end;
   end;
   
   // WORLD WINDOW
@@ -6591,7 +6700,7 @@ begin
   begin
     ContentY := WorldWindow.Y + HEADER_HEIGHT + MARGIN;
     
-    // Р—Р°РіРѕР»РѕРІРѕРє РґР»СЏ РґСЂР°РіРіРёРЅРіР°
+    // Заголовок для драггинга
     if InRect(X, Y, WorldWindow.X, WorldWindow.Y, WorldWindow.Width, HEADER_HEIGHT) then
     begin
       WorldWindow.IsDragging := True;
@@ -6631,21 +6740,21 @@ begin
     end;
     Inc(ContentY, ITEM_HEIGHT + MARGIN);
     
-    // Max Visible Distance СЃРµРєС†РёСЏ
+    // Max Visible Distance секция
     MaxVisibleDistanceSectionY := ContentY;
     if Settings.MaxVisibleDistanceSection.AnimProgress > 0.01 then
     begin
       SectionHeight := Round(180 * Settings.MaxVisibleDistanceSection.AnimProgress);
       if SectionHeight > 40 then
       begin
-        // РЎР»Р°Р№РґРµСЂ РґР°Р»СЊРЅРѕСЃС‚Рё
+        // Слайдер дальности
         if InRect(X, Y, WorldWindow.X + MARGIN + 16, MaxVisibleDistanceSectionY + 15, SLIDER_WIDTH + 30, 30) then
         begin
           StartSliderDrag(Settings.MaxVisibleDistanceSlider, X);
           Exit;
         end;
         
-        // Р§РµРєР±РѕРєСЃС‹
+        // Чекбоксы
         if (SectionHeight > 70) and InRect(X, Y, WorldWindow.X + MARGIN + 16, MaxVisibleDistanceSectionY + 60, 200, 20) then
         begin
           Settings.ShowWires := not Settings.ShowWires;
@@ -6693,12 +6802,12 @@ begin
     end;
     Inc(ContentY, ITEM_HEIGHT + MARGIN);
 
-    // NewSky СЃРµРєС†РёСЏ (MegaRealism + city)
+    // NewSky секция (MegaRealism + city)
     if Settings.NewSkySection.AnimProgress > 0.01 then
     begin
       SectionHeight := Round(70 * Settings.NewSkySection.AnimProgress);
       if Settings.MegaRealism then
-        SectionHeight := SectionHeight + Round(30 * Settings.NewSkySection.AnimProgress);
+        SectionHeight := SectionHeight + Round(18 * Settings.NewSkySection.AnimProgress);
 
       // MegaRealism checkbox
       if (SectionHeight > 10) and InRect(X, Y, WorldWindow.X + MARGIN + 16, ContentY + 5, 200, ITEM_HEIGHT) then
@@ -6709,21 +6818,11 @@ begin
         Exit;
       end;
 
-      // City selector
-      if Settings.MegaRealism and (SectionHeight > 40) and
-         InRect(X, Y, WorldWindow.X + MARGIN + 32, ContentY + 35, 200, ITEM_HEIGHT) then
-      begin
-        Settings.MegaRealismCityIndex := (Settings.MegaRealismCityIndex + 1) mod MEGA_REALISM_CITY_COUNT;
-        SaveConfig;
-        SyncMegaRealismConfig(Settings.MegaRealism, Settings.MegaRealismCityIndex);
-        Exit;
-      end;
-
       Inc(ContentY, SectionHeight + MARGIN);
     end;
 
-    // System Time toggle вЂ” РїРёС€РµС‚ РІ InitSystemTimeEnable, РєРѕС‚РѕСЂС‹Р№
-    // SystemTime.pas С‡РёС‚Р°РµС‚ РЅР° РєР°Р¶РґС‹Р№ РєР°РґСЂ.
+    // System Time toggle — пишет в InitSystemTimeEnable, который
+    // SystemTime.pas читает на каждый кадр.
     if InRect(X, Y, WorldWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
       Settings.SystemTimeEnable := not Settings.SystemTimeEnable;
@@ -6738,7 +6837,7 @@ begin
   begin
     ContentY := LocomotiveWindow.Y + HEADER_HEIGHT + MARGIN;
 
-    // Р—Р°РіРѕР»РѕРІРѕРє РґР»СЏ РґСЂР°РіРіРёРЅРіР°
+    // Заголовок для драггинга
     if InRect(X, Y, LocomotiveWindow.X, LocomotiveWindow.Y, LocomotiveWindow.Width, HEADER_HEIGHT) then
     begin
       LocomotiveWindow.IsDragging := True;
@@ -6749,7 +6848,7 @@ begin
       Exit;
     end;
 
-    // 160 Р‘Р›РћРљ
+    // 160 БЛОК
     if InRect(X, Y, LocomotiveWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
       Settings.Block160 := not Settings.Block160;
@@ -6759,7 +6858,7 @@ begin
     end;
     Inc(ContentY, ITEM_HEIGHT + MARGIN);
 
-    // РСЃРїСЂР°РІР»РµРЅРёСЏ РљР›РЈР‘
+    // Исправления КЛУБ
     if InRect(X, Y, LocomotiveWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
       Settings.NewClubPositions := not Settings.NewClubPositions;
@@ -6772,10 +6871,10 @@ begin
     end;
     Inc(ContentY, ITEM_HEIGHT + MARGIN);
 
-    // РњРµРЅСЋ СЂР°Р·СЂР°Р±РѕС‚С‡РёРєР° вЂ” РєР»РёРє РїРѕ РєРЅРѕРїРєРµ expand РР›Р РїРѕ toggle:
-    //   РѕР±Рµ РїСЂРµРІСЂР°С‚РёР»РёСЃСЊ РІ РѕРґРЅРѕ РґРµР№СЃС‚РІРёРµ вЂ” В«РѕС‚РєСЂС‹С‚СЊ С„СѓР»Р»СЃРєСЂРёРЅ Dev EditorВ».
-    //   Inline-РїР°РЅРµР»СЊ (Speed/Limit/Target/Distance + Custom texts) Р±РѕР»СЊС€Рµ РЅРµ
-    //   СЂР°Р·РІРѕСЂР°С‡РёРІР°РµРј вЂ” РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ С…РѕС‡РµС‚ СЃСЂР°Р·Сѓ СЂРµРґР°РєС‚РѕСЂ.
+    // Меню разработчика — клик по кнопке expand ИЛИ по toggle:
+    //   обе превратились в одно действие — «открыть фуллскрин Dev Editor».
+    //   Inline-панель (Speed/Limit/Target/Distance + Custom texts) больше не
+    //   разворачиваем — пользователь хочет сразу редактор.
     if InRect(X, Y, LocomotiveWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) or
        InRect(X, Y, LocomotiveWindow.X + MARGIN, ContentY, 220, ITEM_HEIGHT) then
     begin
@@ -6789,20 +6888,25 @@ begin
     end;
     Inc(ContentY, ITEM_HEIGHT + MARGIN);
 
-    // === РљР»РёРєР°Р±РµР»СЊРЅС‹Рµ Р·РѕРЅС‹ РІРЅСѓС‚СЂРё Developer-СЃРµРєС†РёРё вЂ” РѕСЃС‚Р°РІР»РµРЅС‹ РЅР° СЃР»СѓС‡Р°Р№,
-    // РµСЃР»Рё РєС‚Рѕ-С‚Рѕ РІСЂСѓС‡РЅСѓСЋ СЂР°Р·РІРµСЂРЅС‘С‚ inline-РїР°РЅРµР»СЊ РёР· РєРѕРЅС„РёРіР°. Р’ РЅРѕСЂРјР°Р»СЊРЅРѕР№
-    // СЂР°Р±РѕС‚Рµ РјС‹ РµС‘ Р±РѕР»СЊС€Рµ РЅРµ РїРѕРєР°Р·С‹РІР°РµРј ===
+    // === Кликабельные зоны внутри Developer-секции — оставлены на случай,
+    // если кто-то вручную развернёт inline-панель из конфига. В нормальной
+    // работе мы её больше не показываем ===
     if Settings.DeveloperMenu and (Settings.DeveloperSection.AnimProgress > 0.5) then
       HandleDeveloperSectionClick(X, Y, ContentY);
-
-    // RA3 РїРѕРґСЃРІРµС‚РєР°
-    Inc(ContentY, ITEM_HEIGHT + MARGIN);
+    if Settings.DeveloperSection.AnimProgress>0.01 then Inc(ContentY,Round(GetDeveloperContentHeight*Settings.DeveloperSection.AnimProgress)+MARGIN);
     if InRect(X, Y, LocomotiveWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
       Settings.RA3Hover := not Settings.RA3Hover;
       SaveConfig;
       Exit;
     end;
+    Inc(ContentY,ITEM_HEIGHT+MARGIN);
+    if InRect(X,Y,LocomotiveWindow.X+MARGIN,ContentY,270,ITEM_HEIGHT) then begin
+      PAEnabled:=not PAEnabled;
+      if not PAEnabled then PAStop(True);
+      SaveConfig;Exit
+    end;
+
   end;
 end;
 
@@ -6811,36 +6915,36 @@ begin
   Result := Settings.RA3Hover;
 end;
 
-// === РћРџРўРРњРР—РР РћР’РђРќРќРђРЇ Р¤РЈРќРљР¦РРЇ РћРўРџРЈРЎРљРђРќРРЇ РњР«РЁР ===
+// === ОПТИМИЗИРОВАННАЯ ФУНКЦИЯ ОТПУСКАНИЯ МЫШИ ===
 procedure HandleMenuMouseUp; stdcall;
 begin
-  // Dev editor РІСЃРµРіРґР° РѕР±СЂР°Р±Р°С‚С‹РІР°РµС‚ СЃРІРѕР№ mouseUp (release scrollbar drag/auto-repeat),
-  // РґР°Р¶Рµ РµСЃР»Рё РѕСЃРЅРѕРІРЅРѕРµ РјРµРЅСЋ СЃРїСЂСЏС‚Р°РЅРѕ.
+  // Dev editor всегда обрабатывает свой mouseUp (release scrollbar drag/auto-repeat),
+  // даже если основное меню спрятано.
   if DevEditorVisible then
     HandleDevEditorMouseUp;
 
   if not MenuVisible then Exit;
   
-  // РћСЃС‚Р°РЅР°РІР»РёРІР°РµРј РґСЂР°РіРіРёРЅРі РѕРєРѕРЅ. РЎР±СЂР°СЃС‹РІР°РµРј paper-drag velocity, РёРЅР°С‡Рµ
-  // РїСЂРё СЃР»РµРґСѓСЋС‰РµРј РЅР°Р¶Р°С‚РёРё rotation РЅР°С‡РЅС‘С‚ СЃ inherit-Р·РЅР°С‡РµРЅРёСЏ.
+  // Останавливаем драггинг окон. Сбрасываем paper-drag velocity, иначе
+  // при следующем нажатии rotation начнёт с inherit-значения.
   RenderWindow.IsDragging := False;     RenderWindow.DragVelX := 0.0;
   WorldWindow.IsDragging := False;      WorldWindow.DragVelX := 0.0;
   LocomotiveWindow.IsDragging := False; LocomotiveWindow.DragVelX := 0.0;
   MenuWindow.IsDragging := False;       MenuWindow.DragVelX := 0.0;
   
-  // Р’РѕР·РІСЂР°С‰Р°РµРј СЂР°Р·РјРµСЂС‹ РѕРєРѕРЅ Рє РЅРѕСЂРјР°Р»СЊРЅС‹Рј
+  // Возвращаем размеры окон к нормальным
   RenderWindow.TargetDragWidthExpansion := 0.0;
   WorldWindow.TargetDragWidthExpansion := 0.0;
   LocomotiveWindow.TargetDragWidthExpansion := 0.0;
   MenuWindow.TargetDragWidthExpansion := 0.0;
 
-  // Р’РѕР·РІСЂР°С‰Р°РµРј С‚РµРЅРё Рє РЅРѕСЂРјР°Р»СЊРЅС‹Рј
+  // Возвращаем тени к нормальным
   RenderWindow.TargetShadowIntensity := 0.8;
   WorldWindow.TargetShadowIntensity := 0.8;
   LocomotiveWindow.TargetShadowIntensity := 0.8;
   MenuWindow.TargetShadowIntensity := 0.8;
 
-  // РЎР±СЂР°СЃС‹РІР°РµРј РЅР°РєР»РѕРЅ Рё РїРѕРґСЉС‘Рј РѕС‚ РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёСЏ вЂ” РїР»Р°РІРЅС‹Р№ РІРѕР·РІСЂР°С‚ Рє РЅРѕСЂРјРµ
+  // Сбрасываем наклон и подъём от перетаскивания — плавный возврат к норме
   RenderWindow.TargetRotation := 0.0;
   WorldWindow.TargetRotation := 0.0;
   LocomotiveWindow.TargetRotation := 0.0;
@@ -6851,7 +6955,7 @@ begin
   LocomotiveWindow.TargetScale := 1.0;
   MenuWindow.TargetScale := 1.0;
   
-  // РћСЃС‚Р°РЅР°РІР»РёРІР°РµРј РґСЂР°РіРіРёРЅРі СЃР»Р°Р№РґРµСЂРѕРІ
+  // Останавливаем драггинг слайдеров
   Settings.BrightnessSlider.IsDragging := False;
   Settings.BasespeedSlider.IsDragging := False;
   Settings.FastspeedSlider.IsDragging := False;
@@ -6861,15 +6965,15 @@ begin
   Settings.ViewAngleSlider.IsDragging := False;
   Settings.CameraSensitivitySlider.IsDragging := False;
 
-  // Р•СЃР»Рё drag СЃР»Р°Р№РґРµСЂР° СѓСЃРїРµР» Р·Р°РїР°С‡РєР°С‚СЊ РЅР°СЃС‚СЂРѕР№РєРё, РЅРѕ throttle РЅРµ РґР°Р»
-  // Р·Р°РїРёСЃР°С‚СЊ РЅР° РґРёСЃРє вЂ” С„РёРЅР°Р»СЊРЅС‹Р№ РіР°СЂР°РЅС‚РёСЂРѕРІР°РЅРЅС‹Р№ save РїСЂРё РѕС‚РїСѓСЃРєР°РЅРёРё.
+  // Если drag слайдера успел запачкать настройки, но throttle не дал
+  // записать на диск — финальный гарантированный save при отпускании.
   if SliderDirty then
   begin
     SaveConfig;
     SliderDirty := False;
   end;
 
-  // РЎР»Р°Р№РґРµСЂС‹ СЂРµРґР°РєС‚РѕСЂР° РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ
+  // Слайдеры редактора кастомных текстов
   if AnyCustomSliderDragging then
   begin
     WriteSlidersToSelected;
@@ -6882,9 +6986,9 @@ begin
   CustomRYSlider.IsDragging := False;
   CustomRZSlider.IsDragging := False;
   CustomScaleSlider.IsDragging := False;
-  // Р“РёР·РјРѕ РѕР±СЂР°Р±Р°С‚С‹РІР°РµС‚ MouseUp СЃР°Рј РІ UpdateGizmoFrameRA3.
+  // Гизмо обрабатывает MouseUp сам в UpdateGizmoFrameRA3.
 
-  // РџСЂРёРјРµРЅСЏРµРј РІСЃРµ РЅР°СЃС‚СЂРѕР№РєРё РїСЂРё РѕС‚РїСѓСЃРєР°РЅРёРё РјС‹С€Рё
+  // Применяем все настройки при отпускании мыши
   if Settings.MaxVisibleDistance then
     ApplyDistanceSettings;
   if Settings.MainCamera and Settings.CameraSensitivity then
@@ -6895,39 +6999,26 @@ procedure ToggleMenu; stdcall;
 var
   CenterX, CenterY: Integer;
 begin
+  MicOpen:=False;MicShown:=False;CityOpen:=False; CityVisible:=False; AstroShown:=False;
   // === F12-toggle ===
-  // UI РїРѕР»РЅРѕСЃС‚СЊСЋ Р·Р°РєСЂС‹С‚ Р РїРѕСЃР»РµРґРЅРёРј СЂРµР¶РёРјРѕРј Р±С‹Р» DevEditor в†’ РѕС‚РєСЂС‹РІР°РµРј
-  // СЂРµРґР°РєС‚РѕСЂ СЂРµР·РєРѕ (РѕРЅ СЃР°Рј С‚Р°Рє СѓСЃС‚СЂРѕРµРЅ).
-  if (not MenuVisible) and (not DevEditorVisible) and DevEditorIsLastMode then
-  begin
-    MenuVisible := True; // РЅСѓР¶РµРЅ РґР»СЏ CheckLocoChange/LoadConfig
-    DevEditorVisible := True;
-    ShowCursor(True);
-    LoadConfigForced;
-    LastFrameTime := GetTickCount;
-    // РЎСЂР°Р·Сѓ РїСЂРёРјРµРЅСЏРµРј РјРµРЅСЋ-РїР°С‚С‡ (С‚Р° Р¶Рµ Р»РѕРіРёРєР° С‡С‚Рѕ РІ РІРµС‚РєРµ РЅРёР¶Рµ РєРѕРіРґР°
-    // MenuVisible РїРµСЂРµРєР»СЋС‡Р°РµС‚СЃСЏ РІ True). Р‘РµР· СЌС‚РѕРіРѕ РїРµСЂРІС‹Р№ РєР°РґСЂ РїРѕСЃР»Рµ
-    // РѕС‚РєСЂС‹С‚РёСЏ DevEditor С‡РµСЂРµР· F12 РєСЂСѓС‚РёС‚ РёРіСЂРѕРІРѕР№ hover-handler СЃ
-    // РЅРµРёРЅРёС†РёР°Р»РёР·РёСЂРѕРІР°РЅРЅС‹РјРё СЃС‚СЂСѓРєС‚СѓСЂР°РјРё в†’ EAccessViolation $00721DA2.
-    ApplyMenuPatch;
-    Exit;
+  // Closing with F12 should always return to the standard menu next time.
+  DevEditorIsLastMode:=False;
+  if DevEditorVisible then begin
+    DevEditorVisible:=False;DevEditorScrollY:=0;
+    DevEditorComboboxOpen:=False;DEDragging:=False;
+    DevEditorBtnHeldCardIdx:=-1;
+    SaveConfig
   end;
 
-  // Р•СЃР»Рё РѕС‚РєСЂС‹С‚ DevEditor вЂ” Р·Р°РєСЂС‹РІР°РµРј РµРіРѕ. РћРєРЅР° РѕР±С‹С‡РЅРѕРіРѕ РјРµРЅСЋ (РєРѕС‚РѕСЂС‹Рµ Р±С‹Р»Рё
-  // РїРѕРґ РЅРёРј) СѓР№РґСѓС‚ С‡РµСЂРµР· Р°РЅРёРјР°С†РёСЋ Р·Р°РєСЂС‹С‚РёСЏ РІ else-РІРµС‚РєРµ РЅРёР¶Рµ. Р¤Р»Р°Рі
-  // DevEditorIsLastMode РЅРµ С‚СЂРѕРіР°РµРј вЂ” РѕРЅ РѕСЃС‚Р°С‘С‚СЃСЏ True, С‡С‚РѕР±С‹ СЃР»РµРґСѓСЋС‰РёР№ F12
-  // РѕС‚РєСЂС‹Р» DevEditor РѕР±СЂР°С‚РЅРѕ.
-  if DevEditorVisible then
-    DevEditorVisible := False;
-
   MenuVisible := not MenuVisible;
+  if MenuVisible then PAStop(False);
 
   if MenuVisible then
   begin
     ShowCursor(True);
     LoadConfigForced;
     
-    LastFrameTime := GetTickCount;
+    LastFrameTime := MenuClockSeconds;
     
     CenterX := InitResX div 2;
     CenterY := InitResY div 2;
@@ -6936,7 +7027,7 @@ begin
     MenuTargetProgress := 1.0;
     
     // === RENDER WINDOW ===
-    // РќР• РўР РћР“РђР•Рњ OriginalX Рё OriginalY!
+    // НЕ ТРОГАЕМ OriginalX и OriginalY!
     RenderWindow.X := CenterX;
     RenderWindow.Y := CenterY;
     RenderWindow.Alpha := 0.0;
@@ -7020,7 +7111,7 @@ begin
 
     MenuTargetProgress := 0.0;
 
-    // РћС‚РїСѓСЃРєР°РµРј РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёРµ, С‡С‚РѕР±С‹ РѕРєРЅР° РєРѕСЂСЂРµРєС‚РЅРѕ В«СѓР»РµС‚РµР»РёВ» РѕР±СЂР°С‚РЅРѕ Рє С†РµРЅС‚СЂСѓ
+    // Отпускаем перетаскивание, чтобы окна корректно «улетели» обратно к центру
     RenderWindow.IsDragging := False;
     WorldWindow.IsDragging := False;
     LocomotiveWindow.IsDragging := False;
@@ -7059,29 +7150,29 @@ begin
 end;
 
 // ===========================================================================
-//  DEV EDITOR вЂ” СЂРµР°Р»РёР·Р°С†РёСЏ
+//  DEV EDITOR — реализация
 // ===========================================================================
 
-// РџРѕРјРѕС‰РЅРёРє: True, РµСЃР»Рё С‚РѕС‡РєР° (X,Y) РІРЅСѓС‚СЂРё РїСЂСЏРјРѕСѓРіРѕР»СЊРЅРёРєР° RX..RX+RW Г— RY..RY+RH.
+// Помощник: True, если точка (X,Y) внутри прямоугольника RX..RX+RW ? RY..RY+RH.
 function DEInRect(X, Y, RX, RY, RW, RH: Integer): Boolean;
 begin
   Result := (X >= RX) and (X <= RX + RW) and (Y >= RY) and (Y <= RY + RH);
 end;
 
-// Р—Р°РіРѕР»РѕРІРѕРє СЃС‚РѕР»Р±С†Р° РЅР°Рґ СЏС‡РµР№РєРѕР№ вЂ” РѕС‚С†РµРЅС‚СЂРёСЂРѕРІР°РЅ РЅР°Рґ РїРѕР»РµРј Р·РЅР°С‡РµРЅРёСЏ,
-// РєСЂСѓРїРЅРµРµ Рё РєРѕРЅС‚СЂР°СЃС‚РЅРµРµ, С‡С‚РѕР±С‹ Р±С‹Р»Рѕ С‡РёС‚Р°РµРјРѕ.
+// Заголовок столбца над ячейкой — отцентрирован над полем значения,
+// крупнее и контрастнее, чтобы было читаемо.
 procedure DEDrawHdrLabel(CenterX, Y: Integer; const Lbl: string; Alpha: Integer);
 var
   W: Integer;
 begin
-  // Р“СЂСѓР±Р°СЏ РѕС†РµРЅРєР° С€РёСЂРёРЅС‹ С‚РµРєСЃС‚Р° (px РЅР° СЃРёРјРІРѕР» РїСЂРё size=0.6 в‰€ 7).
-  W := Length(Lbl) * 7;
+  // Грубая оценка ширины текста (px на символ при size=0.6 ? 7).
+  W := GetTextWidth(0,Lbl,0.6);
   DrawText2D(0, CenterX - W div 2 + 1, Y + 1, Lbl, COLOR_SHADOW, Alpha div 3, 0.6);
   DrawText2D(0, CenterX - W div 2, Y, Lbl, COLOR_ACCENT, Alpha, 0.6);
 end;
 
-// Р РёСЃСѓРµРј В«[в€’] value [+]В» СЏС‡РµР№РєСѓ СЃ Р·Р°РіРѕР»РѕРІРєРѕРј РЅР°Рґ РїРѕР»РµРј Р·РЅР°С‡РµРЅРёСЏ.
-// IsHotMinus/IsHotPlus вЂ” РґР»СЏ РїРѕРґСЃРІРµС‚РєРё РєРЅРѕРїРѕРє РїСЂРё hover.
+// Рисуем «[?] value [+]» ячейку с заголовком над полем значения.
+// IsHotMinus/IsHotPlus — для подсветки кнопок при hover.
 procedure DEDrawValueCell(X, Y: Integer; const Lbl, ValStr: string;
   Alpha: Integer; IsHotMinus, IsHotPlus: Boolean);
 var
@@ -7092,41 +7183,41 @@ begin
   BtnY := Y;
   ValX := X + DE_BTN_SMALL + 2;
 
-  // Р—Р°РіРѕР»РѕРІРѕРє СЃС‚РѕР»Р±С†Р° (X / Y / Z / RX / RY / RZ / Scale) вЂ” РЅР°Рґ value-РїРѕР»РµРј.
-  // РџРѕРґРЅСЏР»Рё РЅР° 3 px Р±Р»РёР¶Рµ Рє РІРµСЂС…Сѓ РєР°СЂС‚РѕС‡РєРё.
-  DEDrawHdrLabel(ValX + DE_VAL_W div 2, Y - 17, Lbl, Alpha);
+  // Заголовок столбца (X / Y / Z / RX / RY / RZ / Scale) — над value-полем.
+  // Подняли на 3 px ближе к верху карточки.
+  DEDrawHdrLabel(ValX + DE_VAL_W div 2, Y - 21, Lbl, Alpha);
 
-  // РљРЅРѕРїРєР° [-] ---------------------------------------------------------------
+  // Кнопка [-] ---------------------------------------------------------------
   if IsHotMinus then CMinus := COLOR_PRIMARY else CMinus := COLOR_SURFACE_VARIANT;
   DrawStyledRect(X, BtnY, DE_BTN_SMALL, DE_BTN_SMALL, CMinus, Alpha, True, COLOR_BORDER);
-  // В«в€’В» вЂ” С‚РµРєСЃС‚ С‡СѓС‚СЊ РІС‹С€Рµ С†РµРЅС‚СЂР° РєРЅРѕРїРєРё.
-  DrawText2D(0, X + (DE_BTN_SMALL - 6) div 2, BtnY + 1,
+  // «?» — текст чуть выше центра кнопки.
+  DrawText2D(0, X + (DE_BTN_SMALL - 6) div 2, BtnY - 1,
     '-', COLOR_ON_SURFACE, Alpha, 0.7);
 
-  // РџРѕР»Рµ Р·РЅР°С‡РµРЅРёСЏ -----------------------------------------------------------
+  // Поле значения -----------------------------------------------------------
   DrawStyledRect(ValX, BtnY, DE_VAL_W, DE_BTN_SMALL,
     COLOR_SURFACE, Alpha, True, COLOR_BORDER);
-  // Р¦РµРЅС‚СЂРёСЂСѓРµРј С‡РёСЃР»РѕРІРѕР№ С‚РµРєСЃС‚ (РѕС†РµРЅРєР° РїРѕ 7 px/СЃРёРјРІРѕР» РїСЂРё size=0.6).
-  TextW := Length(ValStr) * 7;
+  // Центрируем числовой текст (оценка по 7 px/символ при size=0.6).
+  TextW := GetTextWidth(0,ValStr,0.6);
   if TextW > DE_VAL_W - 4 then TextW := DE_VAL_W - 4;
   ValTextX := ValX + (DE_VAL_W - TextW) div 2;
-  // РџРѕРґРЅСЏР»Рё Р·РЅР°С‡РµРЅРёСЏ С‡СѓС‚СЊ РІС‹С€Рµ вЂ” Р±Р»РёР¶Рµ Рє РІРµСЂС…Сѓ РїРѕР»СЏ (Р±С‹Р»Рѕ +5).
-  ValTextY := BtnY + 2;
+  // Подняли значения чуть выше — ближе к верху поля (было +5).
+  ValTextY := BtnY;
   DrawText2D(0, ValTextX + 1, ValTextY + 1, ValStr, COLOR_SHADOW, Alpha div 3, 0.6);
   DrawText2D(0, ValTextX,     ValTextY,     ValStr, COLOR_ON_SURFACE, Alpha, 0.6);
 
-  // РљРЅРѕРїРєР° [+] --------------------------------------------------------------
+  // Кнопка [+] --------------------------------------------------------------
   if IsHotPlus then CPlus := COLOR_PRIMARY else CPlus := COLOR_SURFACE_VARIANT;
   DrawStyledRect(ValX + DE_VAL_W + 2, BtnY, DE_BTN_SMALL, DE_BTN_SMALL,
     CPlus, Alpha, True, COLOR_BORDER);
-  DrawText2D(0, ValX + DE_VAL_W + 2 + (DE_BTN_SMALL - 6) div 2, BtnY + 1,
+  DrawText2D(0, ValX + DE_VAL_W + 2 + (DE_BTN_SMALL - 6) div 2, BtnY - 1,
     '+', COLOR_ON_SURFACE, Alpha, 0.7);
 end;
 
-// РўРµСЃС‚РёСЂСѓРµРј, РІ РєР°РєРѕРј hot-spot'Рµ РЅР°С…РѕРґРёС‚СЃСЏ С‚РѕС‡РєР° (MX,MY) РѕС‚РЅРѕСЃРёС‚РµР»СЊРЅРѕ РєР°СЂС‚РѕС‡РєРё
-// СЃ РІРµСЂС…РЅРёРј Р»РµРІС‹Рј СѓРіР»РѕРј (CardX, CardY) Рё С€РёСЂРёРЅРѕР№ CardW. РљР°СЂС‚РѕС‡РєР° РёРјРµРµС‚
-// С„РёРєСЃРёСЂРѕРІР°РЅРЅСѓСЋ СЂР°СЃРєР»Р°РґРєСѓ вЂ” РґРѕР»Р¶РЅР° СЃРѕРІРїР°РґР°С‚СЊ СЃ DrawDevEditor.
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ DE_HOT_* РєРѕРґ РёР»Рё DE_HOT_NONE.
+// Тестируем, в каком hot-spot'е находится точка (MX,MY) относительно карточки
+// с верхним левым углом (CardX, CardY) и шириной CardW. Карточка имеет
+// фиксированную раскладку — должна совпадать с DrawDevEditor.
+// Возвращает DE_HOT_* код или DE_HOT_NONE.
 function DEHotspotAtPoint(MX, MY, CardX, CardY, CardW: Integer): Integer;
 var
   CellX, CellY: Integer;
@@ -7139,9 +7230,9 @@ begin
   Result := DE_HOT_NONE;
   CellY := CardY + 30;
 
-  // РџРѕР»Рµ "Name" вЂ” РЅР°Рґ index'РѕРј, РІ РІРµСЂС…РЅРµР№ РїРѕР»РѕСЃРµ РєР°СЂС‚РѕС‡РєРё. Р’С‹СЃРѕС‚Р° ~18px.
-  // РҐРёС‚Р±РѕРєСЃ С€РёСЂРµ С‡РµРј СЃР°Рј С‚РµРєСЃС‚ (РѕС‚ CardX РґРѕ РЅР°С‡Р°Р»Р° value-strip), С‡С‚РѕР±С‹ Р±С‹Р»Рѕ
-  // СѓРґРѕР±РЅРѕ РїРѕРїР°РґР°С‚СЊ РјС‹С€СЊСЋ.
+  // Поле "Name" — над index'ом, в верхней полосе карточки. Высота ~18px.
+  // Хитбокс шире чем сам текст (от CardX до начала value-strip), чтобы было
+  // удобно попадать мышью.
   if DEInRect(MX, MY, CardX + 4, CardY + 4, DE_IDX_W + DE_SOURCE_W - 4, 20) then
   begin
     Result := DE_HOT_NAME;
@@ -7149,18 +7240,18 @@ begin
   end;
 
   // Source-combobox / Path-display.
-  // Р’ СЂРµР¶РёРјРµ images РєР»РёРє РїРѕ path РЅРµ РѕС‚РєСЂС‹РІР°РµС‚ combobox, РІС‹РґРµР»СЏРµС‚ РєР°СЂС‚РѕС‡РєСѓ.
+  // В режиме images клик по path не открывает combobox, выделяет карточку.
   if DEInRect(MX, MY, CardX + DE_IDX_W, CellY, DE_SOURCE_W, DE_BTN_SMALL) then
   begin
     if DEEditMode = demImages then
-      Result := DE_HOT_NONE  // path РЅРµ РёРЅС‚РµСЂР°РєС‚РёРІРµРЅ; РІС‹РґРµР»РµРЅРёРµ С‡РµСЂРµР· РєР»РёРє "РїРѕ РїСѓСЃС‚РѕРјСѓ"
+      Result := DE_HOT_NONE  // path не интерактивен; выделение через клик "по пустому"
     else
       Result := DE_HOT_SOURCE;
     Exit;
   end;
 
-  // РЎРµРјСЊ -/value/+ СЏС‡РµРµРє РїРѕ СЃРїРёСЃРєСѓ. Value-rect РјРµР¶РґСѓ [-] Рё [+] вЂ”
-  // РѕС‚РґРµР»СЊРЅС‹Р№ hotspot Р°РєС‚РёРІРёСЂСѓРµС‚ text-input.
+  // Семь -/value/+ ячеек по списку. Value-rect между [-] и [+] —
+  // отдельный hotspot активирует text-input.
   Steps[0] := DE_HOT_X_MINUS;  StepHotMinus[0] := DE_HOT_X_MINUS;  StepHotPlus[0] := DE_HOT_X_PLUS;  StepHotVal[0] := DE_HOT_X_VAL;
   Steps[1] := DE_HOT_Y_MINUS;  StepHotMinus[1] := DE_HOT_Y_MINUS;  StepHotPlus[1] := DE_HOT_Y_PLUS;  StepHotVal[1] := DE_HOT_Y_VAL;
   Steps[2] := DE_HOT_Z_MINUS;  StepHotMinus[2] := DE_HOT_Z_MINUS;  StepHotPlus[2] := DE_HOT_Z_PLUS;  StepHotVal[2] := DE_HOT_Z_VAL;
@@ -7179,13 +7270,13 @@ begin
     if DEInRect(MX, MY, CellX + DE_BTN_SMALL + 2 + DE_VAL_W + 2, CellY,
       DE_BTN_SMALL, DE_BTN_SMALL) then
     begin Result := StepHotPlus[i]; Exit; end;
-    // VALUE вЂ” РјРµР¶РґСѓ РЅРёРјРё. РђРєС‚РёРІРёСЂСѓРµС‚ text-input.
+    // VALUE — между ними. Активирует text-input.
     if DEInRect(MX, MY, CellX + DE_BTN_SMALL + 2, CellY, DE_VAL_W, DE_BTN_SMALL) then
     begin Result := StepHotVal[i]; Exit; end;
     Inc(CellX, DE_CELL_W);
   end;
 
-  // Color swatch / Browse-РєРЅРѕРїРєР° вЂ” РїРѕ С‚РѕР№ Р¶Рµ РіРѕСЂРёР·РѕРЅС‚Р°Р»СЊРЅРѕР№ РїРѕР»РѕСЃРµ.
+  // Color swatch / Browse-кнопка — по той же горизонтальной полосе.
   if DEInRect(MX, MY, CellX, CellY, DE_SWATCH_W - 8, DE_BTN_SMALL) then
   begin
     if DEEditMode = demImages then
@@ -7206,8 +7297,8 @@ begin
   begin Result := DE_HOT_DELETE; Exit; end;
 end;
 
-// РҐРѕС‚СЃРїРѕС‚ РІРЅСѓС‚СЂРё value-strip РіСЂСѓРїРїС‹ (XYZ/RXRYRZ/Scale).
-// CellY = CardY + 30 (РєР°Рє Сѓ С‚РµРєСЃС‚Р°). CellX РЅР°С‡РёРЅР°РµС‚СЃСЏ СЃ CardX + 8.
+// Хотспот внутри value-strip группы (XYZ/RXRYRZ/Scale).
+// CellY = CardY + 30 (как у текста). CellX начинается с CardX + 8.
 function DEGrpHotspotAtPoint(MX, MY, CardX, CardY: Integer): Integer;
 var
   CellX, CellY, i: Integer;
@@ -7238,46 +7329,46 @@ begin
   end;
 end;
 
-// РџСЂРёРјРµРЅРёС‚СЊ С€Р°Рі +/в€’ Рє РІС‹Р±СЂР°РЅРЅРѕР№ РєР°СЂС‚РѕС‡РєРµ.
+// Применить шаг +/? к выбранной карточке.
 procedure DEApplyStep(CardIdx, Hotspot: Integer; Sign: Integer);
 begin
   if (CardIdx < 0) or (CardIdx >= Length(CustomTexts)) then Exit;
   case Hotspot of
-    DE_HOT_X_MINUS, DE_HOT_X_PLUS:   CustomTexts[CardIdx].X  := CustomTexts[CardIdx].X  + Sign * DE_STEP_POS;
-    DE_HOT_Y_MINUS, DE_HOT_Y_PLUS:   CustomTexts[CardIdx].Y  := CustomTexts[CardIdx].Y  + Sign * DE_STEP_POS;
-    DE_HOT_Z_MINUS, DE_HOT_Z_PLUS:   CustomTexts[CardIdx].Z  := CustomTexts[CardIdx].Z  + Sign * DE_STEP_POS;
-    DE_HOT_RX_MINUS, DE_HOT_RX_PLUS: CustomTexts[CardIdx].RX := CustomTexts[CardIdx].RX + Sign * DE_STEP_ANG;
-    DE_HOT_RY_MINUS, DE_HOT_RY_PLUS: CustomTexts[CardIdx].RY := CustomTexts[CardIdx].RY + Sign * DE_STEP_ANG;
-    DE_HOT_RZ_MINUS, DE_HOT_RZ_PLUS: CustomTexts[CardIdx].RZ := CustomTexts[CardIdx].RZ + Sign * DE_STEP_ANG;
+    DE_HOT_X_MINUS, DE_HOT_X_PLUS:   CustomTexts[CardIdx].X  := CustomTexts[CardIdx].X  + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_Y_MINUS, DE_HOT_Y_PLUS:   CustomTexts[CardIdx].Y  := CustomTexts[CardIdx].Y  + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_Z_MINUS, DE_HOT_Z_PLUS:   CustomTexts[CardIdx].Z  := CustomTexts[CardIdx].Z  + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_RX_MINUS, DE_HOT_RX_PLUS: CustomTexts[CardIdx].RX := CustomTexts[CardIdx].RX + Sign * GizmoRotSteps[GizmoRotIndex];
+    DE_HOT_RY_MINUS, DE_HOT_RY_PLUS: CustomTexts[CardIdx].RY := CustomTexts[CardIdx].RY + Sign * GizmoRotSteps[GizmoRotIndex];
+    DE_HOT_RZ_MINUS, DE_HOT_RZ_PLUS: CustomTexts[CardIdx].RZ := CustomTexts[CardIdx].RZ + Sign * GizmoRotSteps[GizmoRotIndex];
     DE_HOT_S_MINUS, DE_HOT_S_PLUS:
     begin
-      CustomTexts[CardIdx].Scale := CustomTexts[CardIdx].Scale + Sign * DE_STEP_SCALE;
+      CustomTexts[CardIdx].Scale := CustomTexts[CardIdx].Scale + Sign * GizmoScaleSteps[GizmoScaleIndex];
       if CustomTexts[CardIdx].Scale < 0.0005 then CustomTexts[CardIdx].Scale := 0.0005;
     end;
   end;
   if CardIdx = CustomTextSelectedIdx then SyncSlidersFromSelected;
 end;
 
-// +/- РґР»СЏ Р·РЅР°С‡РµРЅРёР№ РіСЂСѓРїРїС‹ (Р°РЅР°Р»РѕРі DEApplyStep РґР»СЏ CustomTextGroups).
+// +/- для значений группы (аналог DEApplyStep для CustomTextGroups).
 procedure DEApplyStepGroup(GrpIdx, Hotspot: Integer; Sign: Integer);
 begin
   if (GrpIdx < 0) or (GrpIdx >= Length(CustomTextGroups)) then Exit;
   case Hotspot of
-    DE_HOT_X_MINUS, DE_HOT_X_PLUS:   CustomTextGroups[GrpIdx].X  := CustomTextGroups[GrpIdx].X  + Sign * DE_STEP_POS;
-    DE_HOT_Y_MINUS, DE_HOT_Y_PLUS:   CustomTextGroups[GrpIdx].Y  := CustomTextGroups[GrpIdx].Y  + Sign * DE_STEP_POS;
-    DE_HOT_Z_MINUS, DE_HOT_Z_PLUS:   CustomTextGroups[GrpIdx].Z  := CustomTextGroups[GrpIdx].Z  + Sign * DE_STEP_POS;
-    DE_HOT_RX_MINUS, DE_HOT_RX_PLUS: CustomTextGroups[GrpIdx].RX := CustomTextGroups[GrpIdx].RX + Sign * DE_STEP_ANG;
-    DE_HOT_RY_MINUS, DE_HOT_RY_PLUS: CustomTextGroups[GrpIdx].RY := CustomTextGroups[GrpIdx].RY + Sign * DE_STEP_ANG;
-    DE_HOT_RZ_MINUS, DE_HOT_RZ_PLUS: CustomTextGroups[GrpIdx].RZ := CustomTextGroups[GrpIdx].RZ + Sign * DE_STEP_ANG;
+    DE_HOT_X_MINUS, DE_HOT_X_PLUS:   CustomTextGroups[GrpIdx].X  := CustomTextGroups[GrpIdx].X  + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_Y_MINUS, DE_HOT_Y_PLUS:   CustomTextGroups[GrpIdx].Y  := CustomTextGroups[GrpIdx].Y  + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_Z_MINUS, DE_HOT_Z_PLUS:   CustomTextGroups[GrpIdx].Z  := CustomTextGroups[GrpIdx].Z  + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_RX_MINUS, DE_HOT_RX_PLUS: CustomTextGroups[GrpIdx].RX := CustomTextGroups[GrpIdx].RX + Sign * GizmoRotSteps[GizmoRotIndex];
+    DE_HOT_RY_MINUS, DE_HOT_RY_PLUS: CustomTextGroups[GrpIdx].RY := CustomTextGroups[GrpIdx].RY + Sign * GizmoRotSteps[GizmoRotIndex];
+    DE_HOT_RZ_MINUS, DE_HOT_RZ_PLUS: CustomTextGroups[GrpIdx].RZ := CustomTextGroups[GrpIdx].RZ + Sign * GizmoRotSteps[GizmoRotIndex];
     DE_HOT_S_MINUS, DE_HOT_S_PLUS:
     begin
-      CustomTextGroups[GrpIdx].Scale := CustomTextGroups[GrpIdx].Scale + Sign * DE_STEP_SCALE;
+      CustomTextGroups[GrpIdx].Scale := CustomTextGroups[GrpIdx].Scale + Sign * GizmoScaleSteps[GizmoScaleIndex];
       if CustomTextGroups[GrpIdx].Scale < 0.0005 then CustomTextGroups[GrpIdx].Scale := 0.0005;
     end;
   end;
 end;
 
-// True РµСЃР»Рё С…РѕС‚-СЃРїРѕС‚ СЌС‚Рѕ +/- РєРЅРѕРїРєР° (РїРѕРґРґРµСЂР¶РёРІР°РµС‚ auto-repeat РїСЂРё СѓРґРµСЂР¶Р°РЅРёРё).
+// True если хот-спот это +/- кнопка (поддерживает auto-repeat при удержании).
 function DEIsRepeatableHotspot(H: Integer): Boolean;
 begin
   Result :=
@@ -7302,11 +7393,11 @@ begin
 end;
 
 // =====================================================================
-//  TEXT-INPUT helpers (textbox-СЂРµР¶РёРј РІ DevEditor)
+//  TEXT-INPUT helpers (textbox-режим в DevEditor)
 // =====================================================================
 
-// РљРѕРЅРІРµСЂС‚Р°С†РёСЏ VK-РєРѕРґР° (0..255) РІ ANSI-СЃРёРјРІРѕР» СЃ СѓС‡С‘С‚РѕРј С‚РµРєСѓС‰РµР№ СЂР°СЃРєР»Р°РґРєРё
-// Рё СЃРѕСЃС‚РѕСЏРЅРёСЏ SHIFT/CapsLock. #0 РµСЃР»Рё РєР»Р°РІРёС€Р° РЅРµ РґР°С‘С‚ printable-СЃРёРјРІРѕР»Р°.
+// Конвертация VK-кода (0..255) в ANSI-символ с учётом текущей раскладки
+// и состояния SHIFT/CapsLock. #0 если клавиша не даёт printable-символа.
 function DEVKToChar(VK: Integer): AnsiChar;
 var
   KbState: TKeyboardState;
@@ -7319,8 +7410,8 @@ begin
   if Res = 1 then Result := Buf[0];
 end;
 
-// True РµСЃР»Рё РІ СЌС‚РѕРј С‚РёРєРµ (СЃ СѓС‡С‘С‚РѕРј delay+rate) РєР»Р°РІРёС€Р° РґРѕР»Р¶РЅР° "РІС‹СЃС‚СЂРµР»РёС‚СЊ".
-// РџРѕРІРµРґРµРЅРёРµ: РїРµСЂРІС‹Р№ press в†’ fire СЃСЂР°Р·Сѓ, +350РјСЃ в†’ РЅР°С‡Р°С‚СЊ repeat, РїРѕС‚РѕРј РєР°Р¶РґС‹Рµ 50РјСЃ.
+// True если в этом тике (с учётом delay+rate) клавиша должна "выстрелить".
+// Поведение: первый press > fire сразу, +350мс > начать repeat, потом каждые 50мс.
 function DEKeyShouldFire(VK: Integer): Boolean;
 var
   Now_, FirstFire, LastFire: Cardinal;
@@ -7337,7 +7428,7 @@ begin
     Exit;
   end;
   Now_ := GetTickCount;
-  // РўРѕР»СЊРєРѕ С‡С‚Рѕ РЅР°Р¶Р°Р»Рё вЂ” fire СЃСЂР°Р·Сѓ.
+  // Только что нажали — fire сразу.
   if FirstFire = 0 then
   begin
     DETextInputKeyFirstFire[VK] := Now_;
@@ -7345,7 +7436,7 @@ begin
     Result := True;
     Exit;
   end;
-  // Repeat: РїРѕСЃР»Рµ Р·Р°РґРµСЂР¶РєРё 350РјСЃ вЂ” РєР°Р¶РґС‹Рµ 50РјСЃ.
+  // Repeat: после задержки 350мс — каждые 50мс.
   if (Now_ - FirstFire > 350) and (Now_ - LastFire > 50) then
   begin
     DETextInputKeyLastFire[VK] := Now_;
@@ -7353,7 +7444,7 @@ begin
   end;
 end;
 
-// Р§С‚РµРЅРёРµ СЃС‚СЂРѕРєРё РёР· СЃРёСЃС‚РµРјРЅРѕРіРѕ clipboard (CF_TEXT, ANSI).
+// Чтение строки из системного clipboard (CF_TEXT, ANSI).
 function DEClipboardGet: string;
 var
   H: THandle;
@@ -7376,7 +7467,7 @@ begin
   end;
 end;
 
-// Р—Р°РїРёСЃСЊ СЃС‚СЂРѕРєРё РІ clipboard (CF_TEXT, ANSI).
+// Запись строки в clipboard (CF_TEXT, ANSI).
 procedure DEClipboardSet(const S: string);
 var
   H: THandle;
@@ -7400,10 +7491,10 @@ begin
   end;
 end;
 
-// РћС‚РєСЂС‹С‚СЊ text-input РЅР° РєРѕРЅРєСЂРµС‚РЅРѕР№ РєР°СЂС‚РѕС‡РєРµ/РїРѕР»Рµ. Buffer Р·Р°РїРѕР»РЅСЏРµРј
-// С‚РµРєСѓС‰РёРј Р·РЅР°С‡РµРЅРёРµРј вЂ” РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РјРѕР¶РµС‚ СЃС‚РёСЂР°С‚СЊ РёР»Рё СЂРµРґР°РєС‚РёСЂРѕРІР°С‚СЊ.
-// РџСЂРё Р°РєС‚РёРІР°С†РёРё СЃРѕРґРµСЂР¶РёРјРѕРµ СЃСЂР°Р·Сѓ В«РІС‹РґРµР»РµРЅРѕВ» (AllSelected = True), РєР°Рє РІ РѕР±С‹С‡РЅРѕРј
-// textbox: РїРµСЂРІС‹Р№ РІРІРѕРґ СЃРёРјРІРѕР»Р° Р·Р°РјРµРЅСЏРµС‚ РІСЃС‘, Ctrl+C РєРѕРїРёСЂСѓРµС‚ С†РµР»РёРєРѕРј.
+// Открыть text-input на конкретной карточке/поле. Buffer заполняем
+// текущим значением — пользователь может стирать или редактировать.
+// При активации содержимое сразу «выделено» (AllSelected = True), как в обычном
+// textbox: первый ввод символа заменяет всё, Ctrl+C копирует целиком.
 procedure DETextInputBegin(Kind: TDETextInputKind; CardIdx, Hotspot: Integer);
 var
   V: Single;
@@ -7421,10 +7512,10 @@ begin
     tikValue:
     begin
       V := 0.0;
-      // Р”РѕСЃС‚Р°С‘Рј С‚РµРєСѓС‰РµРµ Р·РЅР°С‡РµРЅРёРµ РІ Р·Р°РІРёСЃРёРјРѕСЃС‚Рё РѕС‚ РїРѕР»СЏ + EditMode.
+      // Достаём текущее значение в зависимости от поля + EditMode.
       if CardIdx >= 10000 then
       begin
-        // Р—РЅР°С‡РµРЅРёРµ РіСЂСѓРїРїС‹ (CardIdx = GrpIdx + 10000)
+        // Значение группы (CardIdx = GrpIdx + 10000)
         i := CardIdx - 10000;
         if (i >= 0) and (i < Length(CustomTextGroups)) then
           case Hotspot of
@@ -7469,7 +7560,7 @@ begin
     begin
       if Hotspot = DE_HOT_GRP_NAME then
       begin
-        // РџРµСЂРµРёРјРµРЅРѕРІР°РЅРёРµ РіСЂСѓРїРїС‹
+        // Переименование группы
         if (CardIdx >= 0) and (CardIdx < Length(CustomTextGroups)) then
           DETextInputBuffer := CustomTextGroups[CardIdx].Name
         else
@@ -7493,8 +7584,8 @@ begin
   end;
 end;
 
-// РџР°СЂСЃРёС‚ DETextInputBuffer РєР°Рє Float (СЃ С‚РѕС‡РєРѕР№/Р·Р°РїСЏС‚РѕР№), РІРѕР·РІСЂР°С‰Р°РµС‚ True
-// РµСЃР»Рё СѓСЃРїРµС€РЅРѕ. Р”РµС„РѕР»С‚ = 0.0.
+// Парсит DETextInputBuffer как Float (с точкой/запятой), возвращает True
+// если успешно. Дефолт = 0.0.
 function DEParseInputFloat(out V: Single): Boolean;
 var
   S: string;
@@ -7507,7 +7598,7 @@ begin
   if not Result then V := 0.0;
 end;
 
-// РџСЂРёРјРµРЅСЏРµС‚ СЃРѕРґРµСЂР¶РёРјРѕРµ buffer'Р° Рє РІС‹Р±СЂР°РЅРЅРѕРјСѓ РїРѕР»СЋ Рё Р·Р°РєСЂС‹РІР°РµС‚ text-input.
+// Применяет содержимое buffer'а к выбранному полю и закрывает text-input.
 procedure DETextInputCommit;
 var
   V, K, OldSize: Single;
@@ -7520,7 +7611,7 @@ begin
     begin
       if DETextInputCardIdx >= 10000 then
       begin
-        // Р—РЅР°С‡РµРЅРёРµ РіСЂСѓРїРїС‹ (CardIdx = GrpIdx + 10000)
+        // Значение группы (CardIdx = GrpIdx + 10000)
         GI := DETextInputCardIdx - 10000;
         if (GI >= 0) and (GI < Length(CustomTextGroups)) then
           case DETextInputHotspot of
@@ -7549,7 +7640,7 @@ begin
             DE_HOT_RZ_VAL: CustomImages[DETextInputCardIdx].RZ := V;
             DE_HOT_S_VAL:
             begin
-              // Size = sqrt(W*H); РїСЂРѕРїРѕСЂС†РёРѕРЅР°Р»СЊРЅРѕ РјСѓС‚РёСЂСѓРµРј W Рё H.
+              // Size = sqrt(W*H); пропорционально мутируем W и H.
               OldSize := Sqrt(CustomImages[DETextInputCardIdx].Width *
                               CustomImages[DETextInputCardIdx].Height);
               if OldSize < 0.0001 then OldSize := 0.0001;
@@ -7576,8 +7667,8 @@ begin
               CustomTexts[DETextInputCardIdx].Scale := V;
             end;
           end;
-        // РЎР»Р°Р№РґРµСЂС‹ РІ Locomotive РѕРєРЅРµ Р·РµСЂРєР°Р»СЏС‚ РІС‹Р±СЂР°РЅРЅС‹Р№ С‚РµРєСЃС‚ вЂ”
-        // РѕР±РЅРѕРІРёРј РµСЃР»Рё РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ СЂРµРґР°РєС‚РёСЂРѕРІР°Р» РёРјРµРЅРЅРѕ РµРіРѕ.
+        // Слайдеры в Locomotive окне зеркалят выбранный текст —
+        // обновим если пользователь редактировал именно его.
         if DETextInputCardIdx = CustomTextSelectedIdx then
           SyncSlidersFromSelected;
       end;
@@ -7586,7 +7677,7 @@ begin
     begin
       if DETextInputHotspot = DE_HOT_GRP_NAME then
       begin
-        // РџРµСЂРµРёРјРµРЅРѕРІР°РЅРёРµ РіСЂСѓРїРїС‹
+        // Переименование группы
         if (DETextInputCardIdx >= 0) and (DETextInputCardIdx < Length(CustomTextGroups)) then
           CustomTextGroups[DETextInputCardIdx].Name := DETextInputBuffer;
       end
@@ -7598,7 +7689,7 @@ begin
       else
       begin
         if (DETextInputCardIdx >= 0) and (DETextInputCardIdx < Length(CustomTexts)) then
-          CustomTexts[DETextInputCardIdx].Name := DETextInputBuffer;
+          CustomTexts[DETextInputCardIdx].Name := StringReplace(StringReplace(DETextInputBuffer,#13,' ',[rfReplaceAll]),#10,' ',[rfReplaceAll]);
       end;
     end;
   end;
@@ -7607,14 +7698,14 @@ begin
   SaveConfig;
 end;
 
-// Р—Р°РєСЂС‹С‚СЊ text-input Р±РµР· РїСЂРёРјРµРЅРµРЅРёСЏ.
+// Закрыть text-input без применения.
 procedure DETextInputCancel;
 begin
   DETextInputActive := False;
   DETextInputBuffer := '';
 end;
 
-// Per-frame РѕР±СЂР°Р±РѕС‚РєР° РєР»Р°РІРёР°С‚СѓСЂС‹ РІ textbox-СЂРµР¶РёРјРµ. Р—РѕРІС‘С‚СЃСЏ РёР· UpdateDevEditorPerFrame.
+// Per-frame обработка клавиатуры в textbox-режиме. Зовётся из UpdateDevEditorPerFrame.
 procedure DEProcessTextInputKeys;
 var
   c: AnsiChar;
@@ -7625,8 +7716,8 @@ begin
   if not DETextInputActive then Exit;
   CtrlHeld := (GetAsyncKeyState(VK_CONTROL) and $8000) <> 0;
 
-  // Enter вЂ” apply; Esc вЂ” cancel; Tab вЂ” apply (Рё Р·Р°РєСЂС‹С‚СЊ, С‡С‚РѕР±С‹ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ
-  // РјРѕРі Р±С‹СЃС‚СЂРѕ РїРµСЂРµР№С‚Рё РІ СЃР»РµРґСѓСЋС‰РµРµ РїРѕР»Рµ РєР»РёРєРѕРј).
+  // Enter — apply; Esc — cancel; Tab — apply (и закрыть, чтобы пользователь
+  // мог быстро перейти в следующее поле кликом).
   if DEKeyShouldFire(VK_RETURN) then
   begin
     DETextInputCommit;
@@ -7643,13 +7734,13 @@ begin
     Exit;
   end;
 
-  // BackSpace вЂ” СѓРґР°Р»РёС‚СЊ РїРѕСЃР»РµРґРЅРёР№ СЃРёРјРІРѕР». Р”Р»СЏ СѓРїСЂРѕС‰РµРЅРёСЏ РєСѓСЂСЃРѕСЂ РІСЃРµРіРґР°
-  // РІ РєРѕРЅС†Рµ СЃС‚СЂРѕРєРё (Р±РµР· LEFT/RIGHT/HOME/END).
+  // BackSpace — удалить последний символ. Для упрощения курсор всегда
+  // в конце строки (без LEFT/RIGHT/HOME/END).
   if DEKeyShouldFire(VK_BACK) then
   begin
     if DETextInputAllSelected then
     begin
-      // В«Р’С‹РґРµР»РµРЅРѕВ» вЂ” РїСЂРѕСЃС‚Рѕ С‡РёСЃС‚РёРј РІСЃС‘.
+      // «Выделено» — просто чистим всё.
       DETextInputBuffer := '';
       DETextInputAllSelected := False;
     end
@@ -7658,7 +7749,7 @@ begin
     Exit;
   end;
 
-  // Delete вЂ” С‚Рѕ Р¶Рµ С‡С‚Рѕ Backspace РґР»СЏ РЅР°С€РµРіРѕ СѓРїСЂРѕС‰С‘РЅРЅРѕРіРѕ СЂРµРґР°РєС‚РѕСЂР°.
+  // Delete — то же что Backspace для нашего упрощённого редактора.
   if DEKeyShouldFire(VK_DELETE) then
   begin
     if DETextInputAllSelected then
@@ -7669,14 +7760,14 @@ begin
     Exit;
   end;
 
-  // Ctrl+C вЂ” РєРѕРїРёСЂРѕРІР°С‚СЊ РІСЃС‘ (selection РёР»Рё РІРµСЃСЊ buffer вЂ” Сѓ РЅР°СЃ РѕРґРЅРѕ Рё С‚Рѕ Р¶Рµ).
+  // Ctrl+C — копировать всё (selection или весь buffer — у нас одно и то же).
   if CtrlHeld and DEKeyShouldFire(Ord('C')) then
   begin
     DEClipboardSet(DETextInputBuffer);
-    // Selection РѕСЃС‚Р°С‘С‚СЃСЏ, С‡С‚РѕР±С‹ РјРѕР¶РЅРѕ Р±С‹Р»Рѕ СЃСЂР°Р·Сѓ РЅР°Р¶Р°С‚СЊ Ctrl+V РІ РґСЂСѓРіРѕРј РїРѕР»Рµ.
+    // Selection остаётся, чтобы можно было сразу нажать Ctrl+V в другом поле.
     Exit;
   end;
-  // Ctrl+V вЂ” РІСЃС‚Р°РІРёС‚СЊ. Р•СЃР»Рё РІС‹РґРµР»РµРЅРѕ вЂ” Р·Р°РјРµРЅСЏРµС‚; РёРЅР°С‡Рµ append РІ РєРѕРЅРµС†.
+  // Ctrl+V — вставить. Если выделено — заменяет; иначе append в конец.
   if CtrlHeld and DEKeyShouldFire(Ord('V')) then
   begin
     if DETextInputAllSelected then
@@ -7688,7 +7779,7 @@ begin
       DETextInputBuffer := DETextInputBuffer + DEClipboardGet;
     Exit;
   end;
-  // Ctrl+X вЂ” РІС‹СЂРµР·Р°С‚СЊ (copy + clear).
+  // Ctrl+X — вырезать (copy + clear).
   if CtrlHeld and DEKeyShouldFire(Ord('X')) then
   begin
     DEClipboardSet(DETextInputBuffer);
@@ -7696,16 +7787,16 @@ begin
     DETextInputAllSelected := False;
     Exit;
   end;
-  // Ctrl+A вЂ” re-select РІСЃРµ. РќРµ РѕС‡РёС‰Р°РµС‚ (clipboard РїРѕС‚РѕРј РІРѕР·СЊРјС‘С‚ РІСЃС‘).
+  // Ctrl+A — re-select все. Не очищает (clipboard потом возьмёт всё).
   if CtrlHeld and DEKeyShouldFire(Ord('A')) then
   begin
     DETextInputAllSelected := True;
     Exit;
   end;
 
-  // РћР±С‹С‡РЅС‹Рµ printable-РєР»Р°РІРёС€Рё. РРґС‘Рј РїРѕ РґРёР°РїР°Р·РѕРЅСѓ 0..255 VK-РєРѕРґРѕРІ Рё Р±РµСЂС‘Рј
-  // С‚Рµ, С‡С‚Рѕ РґР°СЋС‚ printable char С‡РµСЂРµР· ToAscii. Р­С‚Рѕ honors СЂР°СЃРєР»Р°РґРєСѓ Рё SHIFT.
-  // Ctrl-РєРѕРјР±РёРЅР°С†РёРё СѓР¶Рµ РѕР±СЂР°Р±РѕС‚Р°РЅС‹ РІС‹С€Рµ вЂ” Р·РґРµСЃСЊ РёС… РїСЂРѕРїСѓСЃРєР°РµРј.
+  // Обычные printable-клавиши. Идём по диапазону 0..255 VK-кодов и берём
+  // те, что дают printable char через ToAscii. Это honors раскладку и SHIFT.
+  // Ctrl-комбинации уже обработаны выше — здесь их пропускаем.
   if CtrlHeld then Exit;
 
   for vk := 32 to 222 do
@@ -7714,18 +7805,18 @@ begin
     begin
       c := DEVKToChar(vk);
       if c = #0 then Continue;
-      // Р”Р»СЏ tikValue С„РёР»СЊС‚СЂСѓРµРј вЂ” РґРѕРїСѓСЃРєР°РµРј С‚РѕР»СЊРєРѕ С†РёС„СЂС‹, С‚РѕС‡РєСѓ/Р·Р°РїСЏС‚СѓСЋ, РјРёРЅСѓСЃ.
+      // Для tikValue фильтруем — допускаем только цифры, точку/запятую, минус.
       CharsAllowed := False;
       case DETextInputKind of
         tikValue:
           CharsAllowed := (c in ['0'..'9', '.', ',', '-', '+']);
         tikName:
-          // РРјСЏ вЂ” Р»СЋР±РѕР№ printable-СЃРёРјРІРѕР», РЅРѕ РЅРµ СѓРїСЂР°РІР»СЏСЋС‰РёРµ.
+          // Имя — любой printable-символ, но не управляющие.
           CharsAllowed := (Ord(c) >= 32) and (Ord(c) <> 127);
       end;
       if CharsAllowed then
       begin
-        // Р•СЃР»Рё Р±С‹Р» РІС‹РґРµР»РµРЅ РІРµСЃСЊ buffer вЂ” РїРµСЂРІС‹Р№ РІРІРѕРґ Р·Р°РјРµРЅСЏРµС‚ (РєР°Рє РІ РѕР±С‹С‡РЅРѕРј textbox).
+        // Если был выделен весь buffer — первый ввод заменяет (как в обычном textbox).
         if DETextInputAllSelected then
         begin
           DETextInputBuffer := '';
@@ -7738,35 +7829,35 @@ begin
 end;
 
 // =====================================================================
-//  IMAGE-CARD helpers (DevEditor СЂРµР¶РёРј Images)
+//  IMAGE-CARD helpers (DevEditor режим Images)
 // =====================================================================
 
-// РџСЂРёРјРµРЅРёС‚СЊ +/- С€Р°Рі Рє РїРѕР»СЋ image-РєР°СЂС‚РѕС‡РєРё. CardIdx = РёРЅРґРµРєСЃ РІ CustomImages.
+// Применить +/- шаг к полю image-карточки. CardIdx = индекс в CustomImages.
 procedure DEApplyStepImage(CardIdx, Hotspot, Sign: Integer);
 begin
   if (CardIdx < 0) or (CardIdx >= Length(CustomImages)) then Exit;
   case Hotspot of
-    DE_HOT_X_MINUS, DE_HOT_X_PLUS:   CustomImages[CardIdx].X      := CustomImages[CardIdx].X      + Sign * DE_STEP_POS;
-    DE_HOT_Y_MINUS, DE_HOT_Y_PLUS:   CustomImages[CardIdx].Y      := CustomImages[CardIdx].Y      + Sign * DE_STEP_POS;
-    DE_HOT_Z_MINUS, DE_HOT_Z_PLUS:   CustomImages[CardIdx].Z      := CustomImages[CardIdx].Z      + Sign * DE_STEP_POS;
-    DE_HOT_RX_MINUS, DE_HOT_RX_PLUS: CustomImages[CardIdx].RX     := CustomImages[CardIdx].RX     + Sign * DE_STEP_ANG;
-    DE_HOT_RY_MINUS, DE_HOT_RY_PLUS: CustomImages[CardIdx].RY     := CustomImages[CardIdx].RY     + Sign * DE_STEP_ANG;
-    DE_HOT_RZ_MINUS, DE_HOT_RZ_PLUS: CustomImages[CardIdx].RZ     := CustomImages[CardIdx].RZ     + Sign * DE_STEP_ANG;
-    // S-РєРЅРѕРїРєРё РІ СЂРµР¶РёРјРµ images РїРµСЂРµРёРЅС‚РµСЂРїСЂРµС‚РёСЂСѓСЋС‚СЃСЏ: РѕРґРЅРѕРІСЂРµРјРµРЅРЅРѕ РјРµРЅСЏСЋС‚ W Рё H
-    // РїСЂРѕРїРѕСЂС†РёРѕРЅР°Р»СЊРЅРѕ (uniform scale). Р•СЃР»Рё РЅСѓР¶РµРЅ СЂР°Р·РґРµР»СЊРЅС‹Р№ edit вЂ” РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ
-    // РёСЃРїРѕР»СЊР·СѓРµС‚ gizmo + scale-mode Р»РёР±Рѕ РїСЂР°РІРёС‚ custom_images.cfg РІСЂСѓС‡РЅСѓСЋ.
+    DE_HOT_X_MINUS, DE_HOT_X_PLUS:   CustomImages[CardIdx].X      := CustomImages[CardIdx].X      + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_Y_MINUS, DE_HOT_Y_PLUS:   CustomImages[CardIdx].Y      := CustomImages[CardIdx].Y      + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_Z_MINUS, DE_HOT_Z_PLUS:   CustomImages[CardIdx].Z      := CustomImages[CardIdx].Z      + Sign * GizmoPosSteps[GizmoPosIndex];
+    DE_HOT_RX_MINUS, DE_HOT_RX_PLUS: CustomImages[CardIdx].RX     := CustomImages[CardIdx].RX     + Sign * GizmoRotSteps[GizmoRotIndex];
+    DE_HOT_RY_MINUS, DE_HOT_RY_PLUS: CustomImages[CardIdx].RY     := CustomImages[CardIdx].RY     + Sign * GizmoRotSteps[GizmoRotIndex];
+    DE_HOT_RZ_MINUS, DE_HOT_RZ_PLUS: CustomImages[CardIdx].RZ     := CustomImages[CardIdx].RZ     + Sign * GizmoRotSteps[GizmoRotIndex];
+    // S-кнопки в режиме images переинтерпретируются: одновременно меняют W и H
+    // пропорционально (uniform scale). Если нужен раздельный edit — пользователь
+    // использует gizmo + scale-mode либо правит custom_images.cfg вручную.
     DE_HOT_S_MINUS, DE_HOT_S_PLUS:
     begin
-      CustomImages[CardIdx].Width  := CustomImages[CardIdx].Width  + Sign * DE_STEP_SIZE;
-      CustomImages[CardIdx].Height := CustomImages[CardIdx].Height + Sign * DE_STEP_SIZE;
+      CustomImages[CardIdx].Width  := CustomImages[CardIdx].Width  + Sign * GizmoScaleSteps[GizmoScaleIndex];
+      CustomImages[CardIdx].Height := CustomImages[CardIdx].Height + Sign * GizmoScaleSteps[GizmoScaleIndex];
       if CustomImages[CardIdx].Width  < 0.005 then CustomImages[CardIdx].Width  := 0.005;
       if CustomImages[CardIdx].Height < 0.005 then CustomImages[CardIdx].Height := 0.005;
     end;
   end;
 end;
 
-// РћС‚РєСЂС‹РІР°РµС‚ GetOpenFileName-РґРёР°Р»РѕРі Windows, РІРѕР·РІСЂР°С‰Р°РµС‚ РІС‹Р±СЂР°РЅРЅС‹Р№ РїСѓС‚СЊ.
-// РџРѕРґРґРµСЂР¶РёРІР°РµРјС‹Рµ СЂР°СЃС€РёСЂРµРЅРёСЏ Р·РµСЂРєР°Р»СЏС‚ LoadTextureFromFile (BMP/JPG/TGA + O3TC).
+// Открывает GetOpenFileName-диалог Windows, возвращает выбранный путь.
+// Поддерживаемые расширения зеркалят LoadTextureFromFile (BMP/JPG/TGA + O3TC).
 function BrowseForImageFile(out FilePath: string): Boolean;
 var
   Ofn: TOpenFilename;
@@ -7776,7 +7867,7 @@ begin
   FillChar(Ofn, SizeOf(Ofn), 0);
   FillChar(Buf, SizeOf(Buf), 0);
   Ofn.lStructSize := SizeOf(Ofn);
-  // hWnd: 0 = topmost dialog. РЈ DLL РЅРµС‚ main-window'Р°, Рё С‚Р°Рє РЅРѕСЂРјР°Р»СЊРЅРѕ.
+  // hWnd: 0 = topmost dialog. У DLL нет main-window'а, и так нормально.
   Ofn.hwndOwner   := 0;
   Ofn.lpstrFilter :=
     'Images (*.bmp;*.jpg;*.tga;*.o3tc)' + #0 + '*.bmp;*.jpg;*.tga;*.o3tc' + #0 +
@@ -7792,9 +7883,9 @@ begin
   end;
 end;
 
-// РЈРґРѕР±РЅС‹Р№ helper: РґРѕР±Р°РІРёС‚СЊ РЅРѕРІСѓСЋ РєР°СЂС‚РёРЅРєСѓ Рё СЃСЂР°Р·Сѓ РѕС‚РєСЂС‹С‚СЊ Browse-РґРёР°Р»РѕРі
-// РґР»СЏ РІС‹Р±РѕСЂР° С„Р°Р№Р»Р°. Р•СЃР»Рё РґРёР°Р»РѕРі РѕС‚РјРµРЅРёР»Рё вЂ” РєР°СЂС‚РёРЅРєР° РІСЃС‘ СЂР°РІРЅРѕ РґРѕР±Р°РІР»РµРЅР°,
-// РЅРѕ Р±РµР· С‚РµРєСЃС‚СѓСЂС‹ (РјРѕР¶РЅРѕ РїРѕС‚РѕРј РЅР°Р¶Р°С‚СЊ Browse РІ РµС‘ РєР°СЂС‚РѕС‡РєРµ).
+// Удобный helper: добавить новую картинку и сразу открыть Browse-диалог
+// для выбора файла. Если диалог отменили — картинка всё равно добавлена,
+// но без текстуры (можно потом нажать Browse в её карточке).
 procedure AddCustomImageAndBrowse;
 var
   P: string;
@@ -7805,17 +7896,17 @@ begin
   if (N < 0) then Exit;
   if BrowseForImageFile(P) then
   begin
-    // SetSelectedImageTexturePath СЂР°Р±РѕС‚Р°РµС‚ СЃ С‚РµРєСѓС‰РёРј CustomImageSelectedIdx,
-    // РЅРѕ AddCustomImage СѓР¶Рµ РІС‹СЃС‚Р°РІРёР» РµРіРѕ РІ N вЂ” С‚Р°Рє С‡С‚Рѕ РїСЂРѕСЃС‚Рѕ Р·РѕРІС‘Рј.
+    // SetSelectedImageTexturePath работает с текущим CustomImageSelectedIdx,
+    // но AddCustomImage уже выставил его в N — так что просто зовём.
     SetSelectedImageTexturePath(P);
   end;
-  // РђРєС‚РёРІРёСЂСѓРµРј РіРёР·РјРѕ РґР»СЏ РЅРѕРІРѕР№ РєР°СЂС‚РёРЅРєРё.
+  // Активируем гизмо для новой картинки.
   GT_SelectImage(N);
   SaveConfig;
 end;
 
-// РћС‚РєСЂС‹С‚СЊ РґРёР°Р»РѕРі РІС‹Р±РѕСЂР° С„Р°Р№Р»Р° Рё Р·Р°РјРµРЅРёС‚СЊ С‚РµРєСЃС‚СѓСЂСѓ Сѓ С‚РµРєСѓС‰РµР№ РІС‹РґРµР»РµРЅРЅРѕР№ РєР°СЂС‚РёРЅРєРё.
-// Р•СЃР»Рё РІС‹РґРµР»РµРЅР° РЅРµ РєР°СЂС‚РёРЅРєР° вЂ” РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµС‚.
+// Открыть диалог выбора файла и заменить текстуру у текущей выделенной картинки.
+// Если выделена не картинка — ничего не делает.
 procedure DoBrowseForSelectedImage;
 var
   P: string;
@@ -7828,25 +7919,25 @@ begin
   end;
 end;
 
-// РџРѕСЃС‚СЂРѕРёС‚СЊ display list РґР»СЏ С‚РµРєСЃС‚РѕРІРѕРіРѕ СЂРµР¶РёРјР° DevEditor:
-// РїРѕСЂСЏРґРѕРє вЂ” РіСЂСѓРїРїС‹ (РєР°Р¶РґР°СЏ в†’ Р·Р°РіРѕР»РѕРІРѕРє + СЂР°СЃРєСЂС‹С‚С‹Рµ РґРµС‚Рё), РїРѕС‚РѕРј РєРѕСЂРЅРµРІС‹Рµ СЌР»РµРјРµРЅС‚С‹.
-// ListY вЂ” Р°Р±СЃРѕР»СЋС‚РЅР°СЏ Y-РєРѕРѕСЂРґРёРЅР°С‚Р° РІРµСЂС…Р° СЃРїРёСЃРєР°. Р РµР·СѓР»СЊС‚Р°С‚ вЂ” СЃСѓРјРјР°СЂРЅР°СЏ РІС‹СЃРѕС‚Р° РєРѕРЅС‚РµРЅС‚Р°.
+// Построить display list для текстового режима DevEditor:
+// порядок — группы (каждая > заголовок + раскрытые дети), потом корневые элементы.
+// ListY — абсолютная Y-координата верха списка. Результат — суммарная высота контента.
 procedure BuildDEDisplayList(ListY: Integer);
 var
   g, i, CurY: Integer;
   Cnt: Integer;
   GH: Integer;
 begin
-  // РџРѕРґСЃС‡РёС‚Р°РµРј РјР°РєСЃРёРјР°Р»СЊРЅС‹Р№ СЂР°Р·РјРµСЂ
+  // Подсчитаем максимальный размер
   Cnt := Length(CustomTextGroups);
   for i := 0 to Length(CustomTexts) - 1 do Inc(Cnt);
   SetLength(DEDisplayList, Cnt);
   DEDisplayCount := 0;
   CurY := ListY + 6;
-  // РЎРЅР°С‡Р°Р»Р° РіСЂСѓРїРїС‹ СЃ РёС… РґРµС‚СЊРјРё
+  // Сначала группы с их детьми
   for g := 0 to Length(CustomTextGroups) - 1 do
   begin
-    // Р’С‹Р±СЂР°РЅРЅР°СЏ РіСЂСѓРїРїР° вЂ” СѓРІРµР»РёС‡РµРЅРЅР°СЏ РІС‹СЃРѕС‚Р° (СЃ РєРѕРЅС‚СЂРѕР»Р°РјРё XYZ/RX/RY/RZ/S)
+    // Выбранная группа — увеличенная высота (с контролами XYZ/RX/RY/RZ/S)
     if g = CustomGroupSelectedIdx then GH := DE_GROUP_H_SEL
     else GH := DE_GROUP_H;
     if DEDisplayCount >= Length(DEDisplayList) then
@@ -7873,7 +7964,7 @@ begin
           Inc(CurY, DE_CARD_H + DE_CARD_GAP);
         end;
   end;
-  // РљРѕСЂРЅРµРІС‹Рµ СЌР»РµРјРµРЅС‚С‹ (GroupIdx < 0)
+  // Корневые элементы (GroupIdx < 0)
   for i := 0 to Length(CustomTexts) - 1 do
     if CustomTexts[i].GroupIdx < 0 then
     begin
@@ -7890,8 +7981,8 @@ begin
   DEDisplayContentH := CurY - ListY - 6;
 end;
 
-// РќР°Р№С‚Рё РІРёР·СѓР°Р»СЊРЅСѓСЋ Y-РєРѕРѕСЂРґРёРЅР°С‚Сѓ РєР°СЂС‚РѕС‡РєРё С‚РµРєСЃС‚Р° (СЃ СѓС‡С‘С‚РѕРј scroll).
-// Р•СЃР»Рё СЌР»РµРјРµРЅС‚ СЃРєСЂС‹С‚ (СЃРІС‘СЂРЅСѓС‚Р°СЏ РіСЂСѓРїРїР°) вЂ” РІРµСЂРЅС‘С‚ -10000 (off-screen).
+// Найти визуальную Y-координату карточки текста (с учётом scroll).
+// Если элемент скрыт (свёрнутая группа) — вернёт -10000 (off-screen).
 function DEGetTextCardY(TextIdx, ScrollY: Integer): Integer;
 var
   d: Integer;
@@ -7905,7 +7996,7 @@ begin
     end;
 end;
 
-// РџРѕРґСЃС‡РёС‚Р°С‚СЊ РєРѕР»РёС‡РµСЃС‚РІРѕ СЌР»РµРјРµРЅС‚РѕРІ РІ РіСЂСѓРїРїРµ.
+// Подсчитать количество элементов в группе.
 function DEGroupItemCount(GrpIdx: Integer): Integer;
 var
   i: Integer;
@@ -7915,7 +8006,7 @@ begin
     if CustomTexts[i].GroupIdx = GrpIdx then Inc(Result);
 end;
 
-// Р”РѕР±Р°РІРёС‚СЊ РЅРѕРІСѓСЋ РіСЂСѓРїРїСѓ.
+// Добавить новую группу.
 procedure AddCustomTextGroup;
 var
   N: Integer;
@@ -7935,21 +8026,21 @@ begin
   GT_SelectGroup(N);
 end;
 
-// РЈРґР°Р»РёС‚СЊ РіСЂСѓРїРїСѓ вЂ” РІСЃРµ СЌР»РµРјРµРЅС‚С‹ РІРЅСѓС‚СЂРё РїРµСЂРµРјРµС‰Р°СЋС‚СЃСЏ РЅР° РєРѕСЂРЅРµРІРѕР№ СѓСЂРѕРІРµРЅСЊ.
+// Удалить группу — все элементы внутри перемещаются на корневой уровень.
 procedure DeleteCustomTextGroup(GrpIdx: Integer);
 var
   i, j: Integer;
 begin
   if (GrpIdx < 0) or (GrpIdx >= Length(CustomTextGroups)) then Exit;
-  // Р’СЃРµ РґРµС‚Рё в†’ РєРѕСЂРµРЅСЊ
+  // Все дети > корень
   for i := 0 to Length(CustomTexts) - 1 do
     if CustomTexts[i].GroupIdx = GrpIdx then
       CustomTexts[i].GroupIdx := -1;
-  // РЎРґРІРёРіР°РµРј СЃСЃС‹Р»РєРё: РёРЅРґРµРєСЃС‹ > GrpIdx СѓРјРµРЅСЊС€Р°СЋС‚СЃСЏ РЅР° 1
+  // Сдвигаем ссылки: индексы > GrpIdx уменьшаются на 1
   for i := 0 to Length(CustomTexts) - 1 do
     if CustomTexts[i].GroupIdx > GrpIdx then
       Dec(CustomTexts[i].GroupIdx);
-  // РЈРґР°Р»СЏРµРј РёР· РјР°СЃСЃРёРІР°
+  // Удаляем из массива
   for j := GrpIdx to Length(CustomTextGroups) - 2 do
     CustomTextGroups[j] := CustomTextGroups[j + 1];
   SetLength(CustomTextGroups, Length(CustomTextGroups) - 1);
@@ -7996,46 +8087,47 @@ begin
   if not DevEditorVisible then Exit;
   ScrW := InitResX;
   ScrH := InitResY;
+  // The draw, hover and click paths use the same column pitch.
+  DE_CELL_W:=EnsureRange((ScrW-462) div 7,100,310);
+  DE_VAL_W:=DE_CELL_W-2*DE_BTN_SMALL-4-DE_CELL_GAP;
 
   Begin2D;
   try
-    // РџРѕР»СѓРїСЂРѕР·СЂР°С‡РЅС‹Р№ С„РѕРЅ, С‡С‚РѕР±С‹ РєР°Р±РёРЅСѓ Р±С‹Р»Рѕ С…РѕСЂРѕС€Рѕ РІРёРґРЅРѕ СЃРєРІРѕР·СЊ СЂРµРґР°РєС‚РѕСЂ.
-    // Alpha 130 вЂ” UI РµС‰С‘ РєРѕРЅС‚СЂР°СЃС‚РЅРѕ С‡РёС‚Р°РµС‚СЃСЏ, РЅРѕ 3D-СЃС†РµРЅР° РїСЂРѕСЃРІРµС‡РёРІР°РµС‚ РЅР° ~50%.
+    // Полупрозрачный фон, чтобы кабину было хорошо видно сквозь редактор.
+    // Alpha 130 — UI ещё контрастно читается, но 3D-сцена просвечивает на ~50%.
     DrawRectangle2D(0, 0, ScrW, ScrH, COLOR_BACKGROUND, 130, True);
 
     // === HEADER ===
     HeaderY := DE_PAD_Y;
-    DrawRectangle2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
-      COLOR_PRIMARY, 255, True);
-    DrawRectangle2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
-      COLOR_PRIMARY_VARIANT, 255, False);
+    DrawSoftShadow2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
+      PANEL_RADIUS, 12, 4, COLOR_SHADOW, 110);
+    DrawRoundRectGradient2D(DE_PAD_X, HeaderY, ScrW - 2 * DE_PAD_X, DE_HEADER_H,
+      PANEL_RADIUS, COLOR_PRIMARY_HOVER, COLOR_PRIMARY_VARIANT, 255, 255);
 
-    // РљРЅРѕРїРєР° Back РЎР›Р•Р’Рђ вЂ” СЂСЏРґРѕРј СЃ РєСЂР°РµРј, С‡С‚РѕР±С‹ РЅРµ СѓС…РѕРґРёС‚СЊ РІ РїСЂР°РІС‹Р№ СѓРіРѕР».
+    // Кнопка Back СЛЕВА — рядом с краем, чтобы не уходить в правый угол.
     if DevEditorHoveredHotspot = DE_HOT_BACK then
       DrawStyledRect(DE_PAD_X + 12, HeaderY + 12, 110, DE_HEADER_H - 24,
         COLOR_ACCENT, 255, True, COLOR_ACCENT)
     else
       DrawStyledRect(DE_PAD_X + 12, HeaderY + 12, 110, DE_HEADER_H - 24,
         COLOR_PRIMARY_VARIANT, 255, True, COLOR_BORDER_LIGHT);
-    DrawText2D(0, DE_PAD_X + 12 + 18, HeaderY + 16,
-      '< BACK TO MENU', COLOR_ON_PRIMARY, 255, 0.55);
-
-    // Р—Р°РіРѕР»РѕРІРѕРє вЂ” СЃРїСЂР°РІР° РѕС‚ Back-РєРЅРѕРїРєРё.
-    DrawText2D(0, DE_PAD_X + 12 + 110 + 17, HeaderY + 14,
-      'ZDSIMULATOR BOOSTER  вЂ”  CUSTOM TEXT EDITOR',
-      COLOR_SHADOW, 100, 0.95);
-    DrawText2D(0, DE_PAD_X + 12 + 110 + 16, HeaderY + 13,
-      'ZDSIMULATOR BOOSTER  вЂ”  CUSTOM TEXT EDITOR',
-      COLOR_ON_PRIMARY, 255, 0.95);
+    DrawText2D(0, DE_PAD_X + 31, HeaderY + 15,'< Меню',COLOR_ON_PRIMARY,255,0.65);
+    DrawText2D(0, DE_PAD_X + 148, HeaderY + 11,'Gizmo режим',COLOR_ON_PRIMARY,255,1.0);
+    if ScrW>=1300 then
+      DrawText2D(0,DE_PAD_X+358,HeaderY+17,'F12  /  Закрыть',COLOR_ON_PRIMARY,235,0.60);
+    DrawStyledRect(ScrW-DE_PAD_X-540,HeaderY+12,168,32,COLOR_SURFACE,245,True,COLOR_PRIMARY_VARIANT);
+    DrawStyledRect(ScrW-DE_PAD_X-364,HeaderY+12,168,32,COLOR_SURFACE,245,True,COLOR_PRIMARY_VARIANT);
+    DrawStyledRect(ScrW-DE_PAD_X-188,HeaderY+12,168,32,COLOR_SURFACE,245,True,COLOR_PRIMARY_VARIANT);
+    DrawText2D(0,ScrW-DE_PAD_X-526,HeaderY+17,'Шаг   '+IntToStr(Round(GizmoPosSteps[GizmoPosIndex]*1000))+' мм   >',COLOR_ON_PRIMARY,255,0.60);
+    DrawText2D(0,ScrW-DE_PAD_X-350,HeaderY+17,'Угол   '+FormatGizmoFloat(GizmoRotSteps[GizmoRotIndex],1)+'°   >',COLOR_ON_PRIMARY,255,0.60);
+    DrawText2D(0,ScrW-DE_PAD_X-174,HeaderY+17,'Размер   '+FormatGizmoFloat(GizmoScaleSteps[GizmoScaleIndex],3)+'  >',COLOR_ON_PRIMARY,255,0.56);
 
     // === TOOLBAR ===
     ToolbarY := HeaderY + DE_HEADER_H + 6;
-    DrawRectangle2D(DE_PAD_X, ToolbarY, ScrW - 2 * DE_PAD_X, DE_TOOLBAR_H,
-      COLOR_SURFACE, 240, True);
-    DrawRectangle2D(DE_PAD_X, ToolbarY, ScrW - 2 * DE_PAD_X, DE_TOOLBAR_H,
-      COLOR_BORDER, 240, False);
+    DrawPanel(DE_PAD_X, ToolbarY, ScrW - 2 * DE_PAD_X, DE_TOOLBAR_H,
+      COLOR_SURFACE, 240, COLOR_BORDER, 240);
 
-    // [+ Add Text] / [+ Add Image] вЂ” Р·Р°РІРёСЃРёС‚ РѕС‚ EditMode. Visual position С‚Р° Р¶Рµ.
+    // [+ Add Text] / [+ Add Image] — зависит от EditMode. Visual position та же.
     if DevEditorHoveredHotspot = DE_HOT_ADD then
       DrawStyledRect(DE_PAD_X + 12, ToolbarY + 10, 110, 24,
         COLOR_ACCENT, 255, True, COLOR_ACCENT)
@@ -8043,19 +8135,19 @@ begin
       DrawStyledRect(DE_PAD_X + 12, ToolbarY + 10, 110, 24,
         COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT);
     if DEEditMode = demImages then
-      DrawText2D(0, DE_PAD_X + 28, ToolbarY + 13, '+ Add Image',
+      DrawText2D(0, DE_PAD_X + 28, ToolbarY + 10, '+ Рисунок',
         COLOR_ON_PRIMARY, 255, 0.65)
     else
-      DrawText2D(0, DE_PAD_X + 28, ToolbarY + 13, '+ Add Text',
+      DrawText2D(0, DE_PAD_X + 28, ToolbarY + 10, '+ Текст',
         COLOR_ON_PRIMARY, 255, 0.65);
 
     // === Mode selector: [Move XYZ] [Rotate XYZ] [Scale] ===
-    // РЎСЂР°Р·Сѓ РїРѕСЃР»Рµ Add Text. РњРµРЅСЏРµС‚ РіР»РѕР±Р°Р»СЊРЅС‹Р№ GizmoMode вЂ” РїСЂРё РІС‹Р±СЂР°РЅРЅРѕР№
-    // РєР°СЂС‚РѕС‡РєРµ РіРёР·РјРѕ РІ РєР°Р±РёРЅРµ РїРµСЂРµРєР»СЋС‡Р°РµС‚СЃСЏ РЅР° РЅСѓР¶РЅС‹Р№ СЂРµР¶РёРј.
-    DrawText2D(0, DE_PAD_X + 134, ToolbarY + 13,
-      'Gizmo:', COLOR_BORDER_LIGHT, 220, 0.55);
+    // Сразу после Add Text. Меняет глобальный GizmoMode — при выбранной
+    // карточке гизмо в кабине переключается на нужный режим.
+    DrawText2D(0, DE_PAD_X + 134, ToolbarY + 10,
+      'Оси', COLOR_ON_SURFACE, 225, 0.55);
 
-    // РљРЅРѕРїРєР° Move (gmTranslate)
+    // Кнопка Move (gmTranslate)
     if (GizmoMode = gmTranslate) then
       DrawStyledRect(DE_PAD_X + 184, ToolbarY + 10, 90, 24,
         COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT)
@@ -8065,10 +8157,10 @@ begin
     else
       DrawStyledRect(DE_PAD_X + 184, ToolbarY + 10, 90, 24,
         COLOR_SURFACE_VARIANT, 255, True, COLOR_BORDER);
-    DrawText2D(0, DE_PAD_X + 200, ToolbarY + 13,
-      'Move XYZ', COLOR_ON_PRIMARY, 255, 0.6);
+    DrawText2D(0, DE_PAD_X + 200, ToolbarY + 10,
+      'Сдвиг', COLOR_ON_PRIMARY, 255, 0.6);
 
-    // РљРЅРѕРїРєР° Rotate (gmRotate)
+    // Кнопка Rotate (gmRotate)
     if (GizmoMode = gmRotate) then
       DrawStyledRect(DE_PAD_X + 278, ToolbarY + 10, 100, 24,
         COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT)
@@ -8078,10 +8170,10 @@ begin
     else
       DrawStyledRect(DE_PAD_X + 278, ToolbarY + 10, 100, 24,
         COLOR_SURFACE_VARIANT, 255, True, COLOR_BORDER);
-    DrawText2D(0, DE_PAD_X + 290, ToolbarY + 13,
-      'Rotate XYZ', COLOR_ON_PRIMARY, 255, 0.6);
+    DrawText2D(0, DE_PAD_X + 290, ToolbarY + 10,
+      'Поворот', COLOR_ON_PRIMARY, 255, 0.6);
 
-    // РљРЅРѕРїРєР° Scale (gmScale)
+    // Кнопка Scale (gmScale)
     if (GizmoMode = gmScale) then
       DrawStyledRect(DE_PAD_X + 382, ToolbarY + 10, 70, 24,
         COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT)
@@ -8091,15 +8183,15 @@ begin
     else
       DrawStyledRect(DE_PAD_X + 382, ToolbarY + 10, 70, 24,
         COLOR_SURFACE_VARIANT, 255, True, COLOR_BORDER);
-    DrawText2D(0, DE_PAD_X + 401, ToolbarY + 13,
-      'Scale', COLOR_ON_PRIMARY, 255, 0.6);
+    DrawText2D(0, DE_PAD_X + 389, ToolbarY + 10,
+      'Размер', COLOR_ON_PRIMARY, 255, 0.6);
 
     // === Edit Mode tabs: [TEXTS] [IMAGES] ===
-    // РџРѕР»РѕР¶РµРЅРёРµ СЃРїСЂР°РІР° РѕС‚ mode-РєРЅРѕРїРѕРє. РџРѕР·РёС†РёСЏ Р·РµСЂРєР°Р»РёС‚ Mode-РєРЅРѕРїРєРё РІС‹С€Рµ.
-    DrawText2D(0, DE_PAD_X + 460, ToolbarY + 13,
-      'Edit:', COLOR_BORDER_LIGHT, 220, 0.55);
+    // Положение справа от mode-кнопок. Позиция зеркалит Mode-кнопки выше.
+    DrawText2D(0, DE_PAD_X + 460, ToolbarY + 10,
+      'Тип', COLOR_ON_SURFACE, 225, 0.55);
 
-    // РўР°Р± TEXTS
+    // Таб TEXTS
     if DEEditMode = demTexts then
       DrawStyledRect(DE_PAD_X + 500, ToolbarY + 10, 70, 24,
         COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT)
@@ -8109,10 +8201,10 @@ begin
     else
       DrawStyledRect(DE_PAD_X + 500, ToolbarY + 10, 70, 24,
         COLOR_SURFACE_VARIANT, 255, True, COLOR_BORDER);
-    DrawText2D(0, DE_PAD_X + 514, ToolbarY + 13,
-      'TEXTS', COLOR_ON_PRIMARY, 255, 0.6);
+    DrawText2D(0, DE_PAD_X + 514, ToolbarY + 10,
+      'Текст', COLOR_ON_PRIMARY, 255, 0.6);
 
-    // РўР°Р± IMAGES
+    // Таб IMAGES
     if DEEditMode = demImages then
       DrawStyledRect(DE_PAD_X + 574, ToolbarY + 10, 80, 24,
         COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT)
@@ -8122,19 +8214,19 @@ begin
     else
       DrawStyledRect(DE_PAD_X + 574, ToolbarY + 10, 80, 24,
         COLOR_SURFACE_VARIANT, 255, True, COLOR_BORDER);
-    DrawText2D(0, DE_PAD_X + 586, ToolbarY + 13,
-      'IMAGES', COLOR_ON_PRIMARY, 255, 0.6);
+    DrawText2D(0, DE_PAD_X + 586, ToolbarY + 10,
+      'Фото', COLOR_ON_PRIMARY, 255, 0.6);
 
-    // Counter (Total / Sel) вЂ” РїРµСЂРµРєР»СЋС‡Р°РµС‚СЃСЏ РїРѕ EditMode.
-    if DEEditMode = demImages then
+    // Counter (Total / Sel) — переключается по EditMode.
+    if ScrW>=1200 then if DEEditMode = demImages then
     begin
       if (CustomImageSelectedIdx >= 0) and (CustomImageSelectedIdx < Length(CustomImages)) then
         ValStr := '#' + IntToStr(CustomImageSelectedIdx)
       else
-        ValStr := 'вЂ”';
-      DrawText2D(0, DE_PAD_X + 670, ToolbarY + 13,
-        'Total: ' + IntToStr(Length(CustomImages)) +
-        '   |   Sel: ' + ValStr,
+        ValStr := '—';
+      DrawText2D(0, DE_PAD_X + 670, ToolbarY + 10,
+        'Всего ' + IntToStr(Length(CustomImages)) +
+        '   |   Выбрано ' + ValStr,
         COLOR_ON_SURFACE, 220, 0.6);
     end
     else
@@ -8142,14 +8234,14 @@ begin
       if (CustomTextSelectedIdx >= 0) and (CustomTextSelectedIdx < Length(CustomTexts)) then
         ValStr := '#' + IntToStr(CustomTextSelectedIdx)
       else
-        ValStr := 'вЂ”';
-      DrawText2D(0, DE_PAD_X + 670, ToolbarY + 13,
-        'Total: ' + IntToStr(Length(CustomTexts)) +
-        '   |   Sel: ' + ValStr,
+        ValStr := '—';
+      DrawText2D(0, DE_PAD_X + 670, ToolbarY + 10,
+        'Всего ' + IntToStr(Length(CustomTexts)) +
+        '   |   Выбрано ' + ValStr,
         COLOR_ON_SURFACE, 220, 0.6);
     end;
 
-    // [+ Add Group] вЂ” СЃР»РµРІР° РѕС‚ Apply, С‚РѕР»СЊРєРѕ РґР»СЏ С‚РµРєСЃС‚РѕРІРѕРіРѕ СЂРµР¶РёРјР°.
+    // [+ Add Group] — слева от Apply, только для текстового режима.
     if DEEditMode = demTexts then
     begin
       if DevEditorHoveredHotspot = DE_HOT_ADD_GROUP then
@@ -8158,24 +8250,21 @@ begin
       else
         DrawStyledRect(ScrW - DE_PAD_X - 220, ToolbarY + 10, 110, 24,
           COLOR_SURFACE_VARIANT, 255, True, COLOR_BORDER);
-      DrawText2D(0, ScrW - DE_PAD_X - 208, ToolbarY + 13, '+ Add Group',
+      DrawText2D(0, ScrW - DE_PAD_X - 208, ToolbarY + 10, '+ Группа',
         COLOR_ON_SURFACE, 255, 0.65);
     end;
 
-    // РљРЅРѕРїРєР° APPLY (Save) вЂ” СЃРїСЂР°РІР° РЅР° С‚СѓР»Р±Р°СЂРµ.
+    // Кнопка APPLY (Save) — справа на тулбаре.
     if DevEditorHoveredHotspot = DE_HOT_APPLY then
       DrawStyledRect(ScrW - DE_PAD_X - 100, ToolbarY + 10, 80, 24,
         COLOR_ACCENT, 255, True, COLOR_ACCENT)
     else
       DrawStyledRect(ScrW - DE_PAD_X - 100, ToolbarY + 10, 80, 24,
         COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT);
-    DrawText2D(0, ScrW - DE_PAD_X - 86, ToolbarY + 13,
-      'APPLY', COLOR_ON_PRIMARY, 255, 0.65);
+    DrawText2D(0, ScrW - DE_PAD_X - 86, ToolbarY + 10,
+      'Готово', COLOR_ON_PRIMARY, 255, 0.65);
 
-    // РџРѕРґСЃРєР°Р·РєР° вЂ” СЃР»РµРІР° РѕС‚ Apply.
-    DrawText2D(0, ScrW - DE_PAD_X - 380, ToolbarY + 13,
-      'Click row to select  |  Esc = cancel drag',
-      COLOR_BORDER_LIGHT, 200, 0.55);
+    // Подсказка — слева от Apply.
 
     // === LIST AREA ===
     ListY := ToolbarY + DE_TOOLBAR_H + 6;
@@ -8183,17 +8272,15 @@ begin
     DevEditorViewportTop := ListY;
     DevEditorViewportBottom := ListBottom;
 
-    // Р¤РѕРЅ СЃРїРёСЃРєР°
-    DrawRectangle2D(DE_PAD_X, ListY, ScrW - 2 * DE_PAD_X, ListBottom - ListY,
-      COLOR_BACKGROUND, 200, True);
-    DrawRectangle2D(DE_PAD_X, ListY, ScrW - 2 * DE_PAD_X, ListBottom - ListY,
-      COLOR_BORDER, 200, False);
+    // Фон списка
+    DrawPanel(DE_PAD_X, ListY, ScrW - 2 * DE_PAD_X, ListBottom - ListY,
+      COLOR_BACKGROUND, 200, COLOR_BORDER, 200);
 
     CardX := DE_PAD_X + 8;
     CardW := ScrW - 2 * DE_PAD_X - 16 - DE_SCROLLBAR_W - 4;
     CardInnerW := CardW;
 
-    // Р’С‹СЃРѕС‚Р° РІСЃРµРіРѕ РєРѕРЅС‚РµРЅС‚Р° Рё РѕРіСЂР°РЅРёС‡РµРЅРёРµ СЃРєСЂРѕР»Р»Р° вЂ” Р·Р°РІРёСЃРёС‚ РѕС‚ EditMode.
+    // Высота всего контента и ограничение скролла — зависит от EditMode.
     if DEEditMode = demImages then
       ContentH := Length(CustomImages) * (DE_CARD_H + DE_CARD_GAP)
     else
@@ -8209,10 +8296,10 @@ begin
     if DevEditorScrollY < 0 then DevEditorScrollY := 0;
 
     // ===== IMAGES BRANCH ============================================
-    // РЈРїСЂРѕС‰С‘РЅРЅС‹Р№ СЃРїРёСЃРѕРє РєР°СЂС‚РёРЅРѕРє: index + truncated path + 7 РїР°СЂ +/- (X,Y,Z,
-    // RX,RY,RZ,Size) + Browse + Visible + Delete. Р’СЃРµ hot-spot'С‹ Рё handlers
-    // РёСЃРїРѕР»СЊР·СѓСЋС‚СЃСЏ С‚Рµ Р¶Рµ DE_HOT_*; РІ HandleDevEditorClick РґРµР»Р°РµС‚СЃСЏ switch
-    // РїРѕ EditMode РґР»СЏ РІС‹Р±РѕСЂР° С†РµР»РµРІРѕРіРѕ РјР°СЃСЃРёРІР°.
+    // Упрощённый список картинок: index + truncated path + 7 пар +/- (X,Y,Z,
+    // RX,RY,RZ,Size) + Browse + Visible + Delete. Все hot-spot'ы и handlers
+    // используются те же DE_HOT_*; в HandleDevEditorClick делается switch
+    // по EditMode для выбора целевого массива.
     if DEEditMode = demImages then
     begin
       for i := 0 to Length(CustomImages) - 1 do
@@ -8238,37 +8325,36 @@ begin
           CardBg := COLOR_SURFACE;
           CardBorder := COLOR_BORDER;
         end;
-        DrawRectangle2D(CardX, CardY, CardInnerW, DE_CARD_H, CardBg, 240, True);
-        DrawRectangle2D(CardX, CardY, CardInnerW, DE_CARD_H, CardBorder, 240, False);
-        // РЇСЂРєР°СЏ РїРѕР»РѕСЃР°-РёРЅРґРёРєР°С‚РѕСЂ СЃР»РµРІР° РґР»СЏ РІС‹РґРµР»РµРЅРЅРѕР№ РєР°СЂС‚РѕС‡РєРё.
+        DrawPanel(CardX, CardY, CardInnerW, DE_CARD_H,
+          CardBg, 240, CardBorder, 240);
+        // Яркая полоса-индикатор слева для выделенной карточки.
         if IsSel then
-          DrawRectangle2D(CardX, CardY + 2, 4, DE_CARD_H - 4, COLOR_PRIMARY, 255, True);
+          DrawRoundRect2D(CardX + 2, CardY + 6, 3, DE_CARD_H - 12, 1, COLOR_PRIMARY, 255);
 
         // Index label + name
         DrawText2D(0, CardX + 10, CardY + 30, '#' + IntToStr(i),
           COLOR_ACCENT, 255, 0.7);
         if CustomImages[i].Name <> '' then
           DrawText2D(0, CardX + 10, CardY + 6,
-            CustomImages[i].Name, COLOR_ON_SURFACE, 255, 0.55)
+            Copy(CustomImages[i].Name,1,20), COLOR_ON_SURFACE, 255, 0.55)
         else
           DrawText2D(0, CardX + 10, CardY + 6,
-            'Name', COLOR_BORDER_LIGHT, 180, 0.5);
+            'Имя / текст', COLOR_ON_SURFACE, 200, 0.5);
 
-        // Path (place of "Source"). truncated РґРѕ DE_SOURCE_W РІ РїРёРєСЃРµР»СЏС….
-        DEDrawHdrLabel(CardX + DE_IDX_W + DE_SOURCE_W div 2, CardY + 13,
-          'Path', 240);
+        // Path (place of "Source"). truncated до DE_SOURCE_W в пикселях.
+
         DrawStyledRect(CardX + DE_IDX_W, CardY + 30, DE_SOURCE_W, DE_BTN_SMALL,
           COLOR_SURFACE_VARIANT, 240, True, COLOR_BORDER);
         ValStr := ExtractFileName(CustomImages[i].TexturePath);
-        if ValStr = '' then ValStr := '(no texture вЂ” click Browse)';
-        // 26 СЃРёРјРІРѕР»РѕРІ в‰€ РІР»РµР·Р°РµС‚ РІ DE_SOURCE_W РїСЂРё scale 0.55.
-        if Length(ValStr) > 26 then ValStr := 'вЂ¦' + Copy(ValStr, Length(ValStr) - 24, 25);
+        if ValStr = '' then ValStr := '(no texture — click Browse)';
+        // 26 символов ? влезает в DE_SOURCE_W при scale 0.55.
+      while (Length(ValStr)>1) and (GetTextWidth(0,ValStr,0.55)>DE_SOURCE_W-18) do Delete(ValStr,1,1);
         DrawText2D(0, CardX + DE_IDX_W + 8, CardY + 30,
           ValStr, COLOR_ON_SURFACE, 240, 0.55);
 
-        // РЎРµРјСЊ -/value/+ СЏС‡РµРµРє вЂ” С‚Рµ Р¶Рµ hotspot ID, РЅРѕ DEApplyStepImage РёРЅС‚РµСЂРїСЂРµС‚РёСЂСѓРµС‚
-        // S РєР°Рє W/H (uniform).
-        CellX := CardX + DE_IDX_W + DE_SOURCE_W + 12;
+      // Семь -/value/+ ячеек — те же hotspot ID, но DEApplyStepImage интерпретирует
+        // S как W/H (uniform).
+        CellX := CardX + DE_IDX_W + DE_SOURCE_W + 8;
         // X
         HotMinus := IsHover and (DevEditorHoveredHotspot = DE_HOT_X_MINUS);
         HotPlus  := IsHover and (DevEditorHoveredHotspot = DE_HOT_X_PLUS);
@@ -8305,27 +8391,27 @@ begin
         ValStr := FormatGizmoFloat(CustomImages[i].RZ, 1);
         DEDrawValueCell(CellX, CardY + 30, 'RZ', ValStr, 240, HotMinus, HotPlus);
         Inc(CellX, DE_CELL_W);
-        // Size = sqrt(W*H) вЂ” uniform handle. +/- РјРµРЅСЏРµС‚ W Рё H РїСЂРѕРїРѕСЂС†РёРѕРЅР°Р»СЊРЅРѕ.
+        // Size = sqrt(W*H) — uniform handle. +/- меняет W и H пропорционально.
         HotMinus := IsHover and (DevEditorHoveredHotspot = DE_HOT_S_MINUS);
         HotPlus  := IsHover and (DevEditorHoveredHotspot = DE_HOT_S_PLUS);
         ValStr := FormatGizmoFloat(Sqrt(CustomImages[i].Width * CustomImages[i].Height), 3);
         DEDrawValueCell(CellX, CardY + 30, 'Size', ValStr, 240, HotMinus, HotPlus);
         Inc(CellX, DE_CELL_W);
 
-        // Browse-РєРЅРѕРїРєР° (РЅР° РјРµСЃС‚Рµ Color swatch Сѓ С‚РµРєСЃС‚РѕРІ).
-        DEDrawHdrLabel(CellX + (DE_SWATCH_W - 8) div 2, CardY + 13, 'File', 240);
+        // Browse-кнопка (на месте Color swatch у текстов).
+        DEDrawHdrLabel(CellX + (DE_SWATCH_W - 8) div 2, CardY + 9, 'Файл', 240);
         if IsHover and (DevEditorHoveredHotspot = DE_HOT_IMG_BROWSE) then
           DrawStyledRect(CellX, CardY + 30, DE_SWATCH_W - 8, DE_BTN_SMALL,
             COLOR_ACCENT, 255, True, COLOR_ACCENT)
         else
           DrawStyledRect(CellX, CardY + 30, DE_SWATCH_W - 8, DE_BTN_SMALL,
             COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT);
-        DrawText2D(0, CellX + 6, CardY + 30 + 1, 'Browse',
+        DrawText2D(0, CellX + 6, CardY + 30 + 1, '...',
           COLOR_ON_PRIMARY, 255, 0.55);
         Inc(CellX, DE_SWATCH_W);
 
         // Visible checkbox
-        DEDrawHdrLabel(CellX + DE_BTN_SMALL div 2, CardY + 13, 'Vis', 240);
+        DEDrawHdrLabel(CellX + DE_BTN_SMALL div 2, CardY + 9, 'Вид', 240);
         if CustomImages[i].Visible then
           DrawStyledRect(CellX, CardY + 30, DE_BTN_SMALL, DE_BTN_SMALL,
             COLOR_ACCENT, 255, True, COLOR_ACCENT)
@@ -8338,7 +8424,7 @@ begin
         Inc(CellX, DE_VISIBLE_W);
 
         // Delete button
-        DEDrawHdrLabel(CellX + (DE_DELETE_W - 4) div 2, CardY + 13, 'Del', 240);
+        DEDrawHdrLabel(CellX + (DE_DELETE_W - 4) div 2, CardY + 9, 'Уд.', 240);
         if IsHover and (DevEditorHoveredHotspot = DE_HOT_DELETE) then
           DrawStyledRect(CellX, CardY + 30, DE_DELETE_W - 4, DE_BTN_SMALL,
             COLOR_ACCENT, 255, True, COLOR_ACCENT)
@@ -8350,12 +8436,12 @@ begin
       end;
     end
     else
-    // РљР°СЂС‚РѕС‡РєРё (TEXTS) вЂ” РёС‚РµСЂРёСЂСѓРµРј РїРѕ display list (РіСЂСѓРїРїС‹ + СЌР»РµРјРµРЅС‚С‹)
+    // Карточки (TEXTS) — итерируем по display list (группы + элементы)
     for d := 0 to DEDisplayCount - 1 do
     begin
       DI := DEDisplayList[d];
       CardY := DI.YPos - DevEditorScrollY;
-      // Off-screen вЂ” СЃРєРёРї.
+      // Off-screen — скип.
       if (CardY + DI.ItemH < ListY) or (CardY > ListBottom) then Continue;
 
       // ========= GROUP HEADER =========
@@ -8372,10 +8458,10 @@ begin
         else
         begin CardBg := COLOR_SURFACE; CardBorder := COLOR_BORDER; end;
 
-        DrawRectangle2D(CardX, CardY, CardInnerW, DI.ItemH, CardBg, 240, True);
-        DrawRectangle2D(CardX, CardY, CardInnerW, DI.ItemH, CardBorder, 240, False);
+        DrawPanel(CardX, CardY, CardInnerW, DI.ItemH,
+          CardBg, 240, CardBorder, 240);
         if IsGrpSel then
-          DrawRectangle2D(CardX, CardY + 2, 4, DI.ItemH - 4, COLOR_PRIMARY, 255, True);
+          DrawRoundRect2D(CardX + 2, CardY + 6, 3, DI.ItemH - 12, 1, COLOR_PRIMARY, 255);
 
         // Expand/collapse triangle
         if CustomTextGroups[GrpIdx].Expanded then
@@ -8414,7 +8500,7 @@ begin
         DrawText2D(0, CardInnerW + CardX - 24, CardY + 9,
           'X', COLOR_ON_SURFACE, 255, 0.6);
 
-        // === РљРѕРЅС‚СЂРѕР»С‹ XYZ / RX RY RZ / Scale (С‚РѕР»СЊРєРѕ РґР»СЏ РІС‹Р±СЂР°РЅРЅРѕР№ РіСЂСѓРїРїС‹) ===
+        // === Контролы XYZ / RX RY RZ / Scale (только для выбранной группы) ===
         if IsGrpSel then
         begin
           CellX := CardX + 8;
@@ -8458,10 +8544,10 @@ begin
           HotMinus := IsGrpHover and (DevEditorHoveredGroupHotspot = DE_HOT_S_MINUS);
           HotPlus  := IsGrpHover and (DevEditorHoveredGroupHotspot = DE_HOT_S_PLUS);
           ValStr := FormatGizmoFloat(CustomTextGroups[GrpIdx].Scale, 3);
-          DEDrawValueCell(CellX, CardY + 30, 'Scale', ValStr, 240, HotMinus, HotPlus);
+          DEDrawValueCell(CellX, CardY + 30, 'Размер', ValStr, 240, HotMinus, HotPlus);
         end;
 
-        Continue; // РіСЂСѓРїРїР° РѕС‚СЂРёСЃРѕРІР°РЅР°, РёРґС‘Рј РґР°Р»СЊС€Рµ
+        Continue; // группа отрисована, идём дальше
       end;
 
       // ========= TEXT CARD =========
@@ -8485,45 +8571,46 @@ begin
         CardBg := COLOR_SURFACE;
         CardBorder := COLOR_BORDER;
       end;
-      DrawRectangle2D(CardX + DI.Indent, CardY, CardInnerW - DI.Indent, DE_CARD_H, CardBg, 240, True);
-      DrawRectangle2D(CardX + DI.Indent, CardY, CardInnerW - DI.Indent, DE_CARD_H, CardBorder, 240, False);
-      // РЇСЂРєР°СЏ РїРѕР»РѕСЃР°-РёРЅРґРёРєР°С‚РѕСЂ СЃР»РµРІР° РґР»СЏ РІС‹РґРµР»РµРЅРЅРѕР№ РєР°СЂС‚РѕС‡РєРё.
+      DrawPanel(CardX + DI.Indent, CardY, CardInnerW - DI.Indent, DE_CARD_H,
+        CardBg, 240, CardBorder, 240);
+      // Яркая полоса-индикатор слева для выделенной карточки.
       if IsSel then
-        DrawRectangle2D(CardX + DI.Indent, CardY + 2, 4, DE_CARD_H - 4, COLOR_PRIMARY, 255, True);
+        DrawRoundRect2D(CardX + DI.Indent + 2, CardY + 6, 3, DE_CARD_H - 12, 1, COLOR_PRIMARY, 255);
 
-      // Р’СЃРµ РёРЅС‚РµСЂР°РєС‚РёРІРЅС‹Рµ СЌР»РµРјРµРЅС‚С‹ вЂ” РЅР° РіРѕСЂРёР·РѕРЅС‚Р°Р»СЊРЅРѕР№ РїРѕР»РѕСЃРµ CardY+30, h=22.
-      // РќР°Рґ РЅРёРјРё вЂ” column-labels (X/Y/Z/...) РЅР° РІС‹СЃРѕС‚Рµ CardY+13 (РЅР° 3 px РІС‹С€Рµ).
+      // Все интерактивные элементы — на горизонтальной полосе CardY+30, h=22.
+      // Над ними — column-labels (X/Y/Z/...) на высоте CardY+13 (на 3 px выше).
 
-      // Index label (#N) Рё РёРјСЏ СЌР»РµРјРµРЅС‚Р° РЅР°Рґ РЅРёРј. РРјСЏ СЂРµРґР°РєС‚РёСЂСѓРµС‚СЃСЏ С‡РµСЂРµР·
-      // text-input (РєР»РёРє РїРѕ В«NameВ»-СЃС‚СЂРѕРєРµ РІРЅСѓС‚СЂРё РєР°СЂС‚РѕС‡РєРё Р°РєС‚РёРІРёСЂСѓРµС‚ РІРІРѕРґ).
+      // Index label (#N) и имя элемента над ним. Имя редактируется через
+      // text-input (клик по «Name»-строке внутри карточки активирует ввод).
       DrawText2D(0, CardX + DI.Indent + 10, CardY + 30,
         '#' + IntToStr(i), COLOR_ACCENT, 255, 0.7);
-      // В«РРјСЏВ» вЂ” РЅР°Рґ Index label'РѕРј (РІС‹С€Рµ column-labels). РџСѓСЃС‚РѕРµ РїРѕР»Рµ
-      // РїРѕРґСЃРєР°Р·С‹РІР°РµС‚ В«NameВ» СЃРµСЂС‹Рј; Р·Р°РґР°РЅРёРµ РёРјРµРЅРё вЂ” Р±РµР»С‹Рј.
+      // «Имя» — над Index label'ом (выше column-labels). Пустое поле
+      // подсказывает «Name» серым; задание имени — белым.
       if CustomTexts[i].Name <> '' then
         DrawText2D(0, CardX + DI.Indent + 10, CardY + 6,
-          CustomTexts[i].Name, COLOR_ON_SURFACE, 255, 0.55)
+          Copy(CustomTexts[i].Name,1,20), COLOR_ON_SURFACE, 255, 0.55)
       else
         DrawText2D(0, CardX + DI.Indent + 10, CardY + 6,
-          'Name', COLOR_BORDER_LIGHT, 180, 0.5);
+          'Имя / текст', COLOR_ON_SURFACE, 200, 0.5);
 
-      // "Source" Р·Р°РіРѕР»РѕРІРѕРє РЅР°Рґ combobox'РѕРј вЂ” РїРѕРґРЅСЏС‚ РЅР° 3 px.
-      DEDrawHdrLabel(CardX + DI.Indent + DE_IDX_W + DE_SOURCE_W div 2, CardY + 13,
-        'Source', 240);
+      // "Source" заголовок над combobox'ом — поднят на 3 px.
 
-      // Source combobox вЂ” РІС‹СЃРѕС‚Р° СЃРѕРІРїР°РґР°РµС‚ СЃ РєРЅРѕРїРєР°РјРё, С†РµРЅС‚СЂ СЃРѕРІРїР°РґР°РµС‚ СЃ РєРЅРѕРїРєР°РјРё.
+      // Source combobox — высота совпадает с кнопками, центр совпадает с кнопками.
       DrawStyledRect(CardX + DI.Indent + DE_IDX_W, CardY + 30, DE_SOURCE_W, DE_BTN_SMALL,
         COLOR_SURFACE_VARIANT, 240, True, COLOR_BORDER);
       DrawText2D(0, CardX + DI.Indent + DE_IDX_W + 8, CardY + 30,
         KlubSourceName(T.Source), COLOR_ON_SURFACE, 240, 0.6);
       DrawText2D(0, CardX + DI.Indent + DE_IDX_W + DE_SOURCE_W - 14, CardY + 30,
         'v', COLOR_BORDER_LIGHT, 240, 0.6);
-      // РџРѕРґ combobox'РѕРј вЂ” С‚РµРєСѓС‰РµРµ Р¶РёРІРѕРµ Р·РЅР°С‡РµРЅРёРµ РёСЃС‚РѕС‡РЅРёРєР° (-3 px).
+      // Под combobox'ом — текущее живое значение источника (-3 px).
       DrawText2D(0, CardX + DI.Indent + DE_IDX_W + 8, CardY + 53,
-        '= ' + GetKlubSourceValue(T.Source), COLOR_ACCENT, 220, 0.55);
+        '= ' + Copy(WidgetValue(T),1,21), COLOR_ACCENT, 220, 0.55);
 
-      // РЎРµРјСЊ -/value/+ СЏС‡РµРµРє
-      CellX := CardX + DI.Indent + DE_IDX_W + DE_SOURCE_W + 12;
+        if T.Source=ksUserText then
+        DrawText2D(0,CardX+DI.Indent+DE_IDX_W+DE_SOURCE_W+18,CardY+53,
+          'Текст    {UR}   {TM}   {TC}   {V}   {LIMIT}   {TIME}   {DIST}   {DATE}   {HHMM}   {TARGET}   {TRACK}   {STOP}   {TOSTOP}',COLOR_ON_SURFACE,205,0.55);
+      // Семь -/value/+ ячеек
+      CellX := CardX + DI.Indent + DE_IDX_W + DE_SOURCE_W + 8;
       // X
       HotMinus := IsHover and (DevEditorHoveredHotspot = DE_HOT_X_MINUS);
       HotPlus  := IsHover and (DevEditorHoveredHotspot = DE_HOT_X_PLUS);
@@ -8564,11 +8651,11 @@ begin
       HotMinus := IsHover and (DevEditorHoveredHotspot = DE_HOT_S_MINUS);
       HotPlus  := IsHover and (DevEditorHoveredHotspot = DE_HOT_S_PLUS);
       ValStr := FormatGizmoFloat(T.Scale, 3);
-      DEDrawValueCell(CellX, CardY + 30, 'Scale', ValStr, 240, HotMinus, HotPlus);
+      DEDrawValueCell(CellX, CardY + 30, 'Размер', ValStr, 240, HotMinus, HotPlus);
       Inc(CellX, DE_CELL_W);
 
-      // Color swatch вЂ” РЅР° С‚РѕР№ Р¶Рµ РіРѕСЂРёР·РѕРЅС‚Р°Р»СЊРЅРѕР№ РїРѕР»РѕСЃРµ.
-      DEDrawHdrLabel(CellX + (DE_SWATCH_W - 8) div 2, CardY + 13, 'Color', 240);
+      // Color swatch — на той же горизонтальной полосе.
+      DEDrawHdrLabel(CellX + (DE_SWATCH_W - 8) div 2, CardY + 9, 'Цвет', 240);
       DrawStyledRect(CellX, CardY + 30, DE_SWATCH_W - 8, DE_BTN_SMALL,
         Integer(T.Color), 255, True, COLOR_BORDER_LIGHT);
       if IsHover and (DevEditorHoveredHotspot = DE_HOT_COLOR) then
@@ -8577,7 +8664,7 @@ begin
       Inc(CellX, DE_SWATCH_W);
 
       // Visible checkbox
-      DEDrawHdrLabel(CellX + DE_BTN_SMALL div 2, CardY + 13, 'Vis', 240);
+      DEDrawHdrLabel(CellX + DE_BTN_SMALL div 2, CardY + 9, 'Вид', 240);
       if T.Visible then
         DrawStyledRect(CellX, CardY + 30, DE_BTN_SMALL, DE_BTN_SMALL,
           COLOR_PRIMARY, 255, True, COLOR_PRIMARY_VARIANT)
@@ -8592,8 +8679,8 @@ begin
           COLOR_ACCENT, 255, False);
       Inc(CellX, DE_VISIBLE_W);
 
-      // Delete button [Г—]
-      DEDrawHdrLabel(CellX + (DE_DELETE_W - 4) div 2, CardY + 13, 'Del', 240);
+      // Delete button [?]
+      DEDrawHdrLabel(CellX + (DE_DELETE_W - 4) div 2, CardY + 9, 'Уд.', 240);
       if IsHover and (DevEditorHoveredHotspot = DE_HOT_DELETE) then
         DrawStyledRect(CellX, CardY + 30, DE_DELETE_W - 4, DE_BTN_SMALL,
           COLOR_WARNING, 255, True, COLOR_WARNING)
@@ -8611,9 +8698,9 @@ begin
       ScrollbarH := ListBottom - ListY - 8;
       DrawRectangle2D(ScrW - DE_PAD_X - 4 - DE_SCROLLBAR_W, ScrollbarY,
         DE_SCROLLBAR_W, ScrollbarH, COLOR_SURFACE, 220, True);
-      // РџРѕР»Р·СѓРЅРѕРє
+      // Ползунок
       k := Round(ScrollbarH * (DevEditorScrollY / (DevEditorScrollY + ScrollbarH * 0.5)));
-      // Р’С‹СЃРѕС‚Р° РїРѕР»Р·СѓРЅРєР° РїСЂРѕРїРѕСЂС†РёРѕРЅР°Р»СЊРЅР° РІРёРґРёРјРѕР№ С‡Р°СЃС‚Рё.
+      // Высота ползунка пропорциональна видимой части.
       ScrollbarH := Round((ListBottom - ListY - 8) *
         (ListBottom - ListY - 8) / (ContentH));
       if ScrollbarH < 24 then ScrollbarH := 24;
@@ -8627,32 +8714,30 @@ begin
     // === DRAG & DROP OVERLAY ===
     if DEDragging and (DEDragStartIdx >= 0) and (DEDragStartIdx < Length(CustomTexts)) then
     begin
-      // РџРѕРґСЃРІРµС‚РєР° С†РµР»РµРІРѕР№ РіСЂСѓРїРїС‹ (РёР»Рё РёРЅРґРёРєР°С‚РѕСЂ В«РІ РєРѕСЂРµРЅСЊВ»).
+      // Подсветка целевой группы (или индикатор «в корень»).
       if DEDragDropTarget >= 0 then
       begin
-        // РџРѕРґСЃРІРµС‡РёРІР°РµРј Р·Р°РіРѕР»РѕРІРѕРє С†РµР»РµРІРѕР№ РіСЂСѓРїРїС‹
+        // Подсвечиваем заголовок целевой группы
         for d := 0 to DEDisplayCount - 1 do
           if (DEDisplayList[d].Kind = dekGroup) and (DEDisplayList[d].DataIdx = DEDragDropTarget) then
           begin
             CardY := DEDisplayList[d].YPos - DevEditorScrollY;
-            DrawRectangle2D(CardX, CardY, CardInnerW, DE_GROUP_H,
-              COLOR_ACCENT, 80, True);
-            DrawRectangle2D(CardX, CardY, CardInnerW, DE_GROUP_H,
-              COLOR_ACCENT, 200, False);
+            DrawPanel(CardX, CardY, CardInnerW, DE_GROUP_H,
+              COLOR_ACCENT, 80, COLOR_ACCENT, 200);
             Break;
           end;
       end
       else if DEDragDropTarget = -1 then
       begin
-        // РРЅРґРёРєР°С‚РѕСЂ В«drop to rootВ»: РіРѕСЂРёР·РѕРЅС‚Р°Р»СЊРЅР°СЏ Р»РёРЅРёСЏ РїРѕРґ РІСЃРµРјРё СЌР»РµРјРµРЅС‚Р°РјРё
+        // Индикатор «drop to root»: горизонтальная линия под всеми элементами
         DrawRectangle2D(CardX, ListBottom - 4, CardInnerW, 3,
           COLOR_ACCENT, 200, True);
       end;
-      // РњРµС‚РєР° Сѓ РєСѓСЂСЃРѕСЂР°
+      // Метка у курсора
       MX := Round(MoveXcoord);
       MY := Round(MoveYcoord);
-      DrawRectangle2D(MX + 12, MY - 10, 140, 20, COLOR_SURFACE, 220, True);
-      DrawRectangle2D(MX + 12, MY - 10, 140, 20, COLOR_ACCENT, 220, False);
+      DrawPanel(MX + 12, MY - 10, 140, 20,
+        COLOR_SURFACE, 220, COLOR_ACCENT, 220);
       if (DEDragDropTarget >= 0) and (DEDragDropTarget < Length(CustomTextGroups)) then
         DrawText2D(0, MX + 16, MY - 7, '-> ' + CustomTextGroups[DEDragDropTarget].Name,
           COLOR_ACCENT, 255, 0.55)
@@ -8669,16 +8754,16 @@ begin
       Idx := DevEditorComboboxCardIdx;
       CardY := DEGetTextCardY(Idx, DevEditorScrollY);
       CmbX := CardX + DE_IDX_W;
-      // Р”СЂРѕРїРґР°СѓРЅ РІС‹РїР°РґР°РµС‚ РЎР РђР—РЈ РїРѕРґ combobox'РѕРј (combobox: CardY+30, h=DE_BTN_SMALL).
+      // Дропдаун выпадает СРАЗУ под combobox'ом (combobox: CardY+30, h=DE_BTN_SMALL).
       CmbY := CardY + 30 + DE_BTN_SMALL + 2;
       CmbW := DE_SOURCE_W;
-      CmbH := KLUB_SOURCE_COUNT * DE_COMBO_DROP_H + 4;
-      // Р•СЃР»Рё РІС‹РїР°РґР°РµС‚ Р·Р° РЅРёР· вЂ” СЂРёСЃСѓРµРј РЅР°Рґ РєР°СЂС‚РѕС‡РєРѕР№.
+      CmbH := KLUB_SOURCE_COUNT * DE_COMBO_DROP_H + 12;
+      // Если выпадает за низ — рисуем над карточкой.
       if CmbY + CmbH > ScrH - DE_PAD_Y then
         CmbY := CardY - CmbH - 2;
 
-      DrawRectangle2D(CmbX, CmbY, CmbW, CmbH, COLOR_SURFACE, 245, True);
-      DrawRectangle2D(CmbX, CmbY, CmbW, CmbH, COLOR_ACCENT, 255, False);
+      DrawPanel(CmbX, CmbY, CmbW, CmbH,
+        COLOR_SURFACE, 245, COLOR_ACCENT, 255);
       for k := 0 to KLUB_SOURCE_COUNT - 1 do
       begin
         DrawText2D(0, CmbX + 8, CmbY + 4 + k * DE_COMBO_DROP_H + 4,
@@ -8697,7 +8782,7 @@ begin
     begin
       Idx := DevEditorColorPickerCardIdx;
       CardY := DEGetTextCardY(Idx, DevEditorScrollY);
-      // Р Р°СЃРїРѕР»РѕР¶РµРЅРёРµ palette: СЃРїСЂР°РІР° РѕС‚ swatch'Р°. РЎС‡РёС‚Р°РµРј X swatch'Р°.
+      // Расположение palette: справа от swatch'а. Считаем X swatch'а.
       CellX := CardX + DE_IDX_W + DE_SOURCE_W + 8 + 7 * DE_CELL_W;
       PkrW := DE_PICKER_COLS * (DE_PICKER_SIZE + 2) + 8;
       PkrH := DE_PICKER_ROWS * (DE_PICKER_SIZE + 2) + 8;
@@ -8706,8 +8791,8 @@ begin
       PkrY := CardY + DE_CARD_H + 4;
       if PkrY + PkrH > ScrH - DE_PAD_Y then PkrY := CardY - PkrH - 4;
 
-      DrawRectangle2D(PkrX, PkrY, PkrW, PkrH, COLOR_SURFACE, 245, True);
-      DrawRectangle2D(PkrX, PkrY, PkrW, PkrH, COLOR_ACCENT, 255, False);
+      DrawPanel(PkrX, PkrY, PkrW, PkrH,
+        COLOR_SURFACE, 245, COLOR_ACCENT, 255);
       for Row := 0 to DE_PICKER_ROWS - 1 do
         for Col := 0 to DE_PICKER_COLS - 1 do
         begin
@@ -8724,20 +8809,20 @@ begin
     end;
 
     // === TEXT INPUT OVERLAY ===
-    // Р•СЃР»Рё Р°РєС‚РёРІРµРЅ text-input вЂ” СЂРёСЃСѓРµРј РїРѕРІРµСЂС… СЂРµРґР°РєС‚РёСЂСѓРµРјРѕРіРѕ РїРѕР»СЏ
-    // (value-cell РёР»Рё Name-rect) СЂР°РјРєСѓ, СЃРѕРґРµСЂР¶РёРјРѕРµ buffer'Р° Рё РјРёРіР°СЋС‰РёР№ РєСѓСЂСЃРѕСЂ.
+    // Если активен text-input — рисуем поверх редактируемого поля
+    // (value-cell или Name-rect) рамку, содержимое buffer'а и мигающий курсор.
     if DETextInputActive and (DETextInputCardIdx >= 0) then
     begin
-      // РћРїСЂРµРґРµР»СЏРµРј CardY СЃ СѓС‡С‘С‚РѕРј scroll Рё С‚РѕРіРѕ, РєР°РєРѕР№ РјР°СЃСЃРёРІ СЂРµРґР°РєС‚РёСЂСѓРµС‚СЃСЏ.
+      // Определяем CardY с учётом scroll и того, какой массив редактируется.
       Idx := DETextInputCardIdx;
       if DETextInputHotspot = DE_HOT_GRP_NAME then
       begin
-        // Р РµРґР°РєС‚РёСЂРѕРІР°РЅРёРµ РёРјРµРЅРё РіСЂСѓРїРїС‹
+        // Редактирование имени группы
         if Idx >= Length(CustomTextGroups) then DETextInputActive := False;
       end
       else if Idx >= 10000 then
       begin
-        // Р РµРґР°РєС‚РёСЂРѕРІР°РЅРёРµ Р·РЅР°С‡РµРЅРёСЏ РіСЂСѓРїРїС‹ (CardIdx = GrpIdx + 10000)
+        // Редактирование значения группы (CardIdx = GrpIdx + 10000)
         if (Idx - 10000) >= Length(CustomTextGroups) then DETextInputActive := False;
       end
       else if DEEditMode = demImages then
@@ -8752,7 +8837,7 @@ begin
       begin
         if (DETextInputHotspot = DE_HOT_GRP_NAME) or (Idx >= 10000) then
         begin
-          // РС‰РµРј Y-РїРѕР·РёС†РёСЋ РіСЂСѓРїРїС‹ РІ display list
+          // Ищем Y-позицию группы в display list
           CardY := -10000;
           k := Idx;
           if k >= 10000 then k := k - 10000;
@@ -8764,36 +8849,36 @@ begin
           CardY := ListY + 6 + Idx * (DE_CARD_H + DE_CARD_GAP) - DevEditorScrollY
         else
           CardY := DEGetTextCardY(Idx, DevEditorScrollY);
-        // РљРѕРѕСЂРґРёРЅР°С‚С‹ СЂРµРґР°РєС‚РёСЂСѓРµРјРѕРіРѕ rect Р·Р°РІРёСЃСЏС‚ РѕС‚ Hotspot.
+        // Координаты редактируемого rect зависят от Hotspot.
         case DETextInputKind of
           tikValue:
           begin
-            // РџРѕР»Рµ value: СЏС‡РµР№РєР° РЅРѕРјРµСЂ k (0..6) РґР»СЏ X/Y/Z/RX/RY/RZ/S.
+            // Поле value: ячейка номер k (0..6) для X/Y/Z/RX/RY/RZ/S.
             k := DETextInputHotspot - DE_HOT_X_VAL; // 0..6
             if (k < 0) or (k > 6) then k := 0;
             if Idx >= 10000 then
-              // Р“СЂСѓРїРїР°: cells РЅР°С‡РёРЅР°СЋС‚СЃСЏ СЃ CardX + 8
+              // Группа: cells начинаются с CardX + 8
               CellX := CardX + 8 + k * DE_CELL_W + DE_BTN_SMALL + 2
             else
               CellX := CardX + DE_IDX_W + DE_SOURCE_W + 8 + k * DE_CELL_W
                        + DE_BTN_SMALL + 2;
-            // Р•СЃР»Рё РІС‹РґРµР»РµРЅ РІРµСЃСЊ buffer вЂ” С„РѕРЅ РіРѕР»СѓР±РѕР№ (РєР°Рє Windows-style highlight),
-            // РёРЅР°С‡Рµ С‚С‘РјРЅС‹Р№ (РѕР±С‹С‡РЅРѕРµ editing).
+            // Если выделен весь buffer — фон голубой (как Windows-style highlight),
+            // иначе тёмный (обычное editing).
             if DETextInputAllSelected then
               DrawRectangle2D(CellX, CardY + 30, DE_VAL_W, DE_BTN_SMALL,
                 COLOR_PRIMARY, 255, True)
             else
               DrawRectangle2D(CellX, CardY + 30, DE_VAL_W, DE_BTN_SMALL,
                 COLOR_BACKGROUND, 255, True);
-            // РўРѕР»СЃС‚Р°СЏ accent-СЂР°РјРєР° вЂ” РёРЅРґРёРєР°С‚РѕСЂ Р°РєС‚РёРІРЅРѕРіРѕ СЂРµРґР°РєС‚РёСЂРѕРІР°РЅРёСЏ.
+            // Толстая accent-рамка — индикатор активного редактирования.
             DrawRectangle2D(CellX - 1, CardY + 30 - 1, DE_VAL_W + 2, DE_BTN_SMALL + 2,
               COLOR_ACCENT, 255, False);
             DrawRectangle2D(CellX, CardY + 30, DE_VAL_W, DE_BTN_SMALL,
               COLOR_ACCENT, 255, False);
-            // РўРµРєСЃС‚ buffer'Р°. РџСЂРё РІС‹РґРµР»РµРЅРёРё РѕРЅ РЅР° СЃРёРЅРµРј вЂ” Р±РµР»С‹Р№ С‚РµРєСЃС‚ С…РѕСЂРѕС€Рѕ РІРёРґРµРЅ.
+            // Текст buffer'а. При выделении он на синем — белый текст хорошо виден.
             DrawText2D(0, CellX + 4, CardY + 30 + 2,
               DETextInputBuffer, COLOR_ON_SURFACE, 255, 0.6);
-            // РњРёРіР°СЋС‰РёР№ РєСѓСЂСЃРѕСЂ РІРёРґРµРЅ С‚РѕР»СЊРєРѕ РєРѕРіРґР° selection СЃРЅСЏС‚.
+            // Мигающий курсор виден только когда selection снят.
             if (not DETextInputAllSelected) and
                (((GetTickCount - DETextInputCursorBlinkStart) mod 1000) < 530) then
               DrawText2D(0, CellX + 4 + Length(DETextInputBuffer) * 7, CardY + 30 + 2,
@@ -8803,7 +8888,7 @@ begin
           begin
             if DETextInputHotspot = DE_HOT_GRP_NAME then
             begin
-              // Р“СЂСѓРїРїР°: name-rect РІРЅСѓС‚СЂРё group header.
+              // Группа: name-rect внутри group header.
               if DETextInputAllSelected then
                 DrawRectangle2D(CardX + 34, CardY + 4, 200, 28,
                   COLOR_PRIMARY, 255, True)
@@ -8821,7 +8906,7 @@ begin
             end
             else
             begin
-              // Text card: Name-rect: РІРµСЂС…РЅСЏСЏ РїРѕР»РѕСЃР° РєР°СЂС‚РѕС‡РєРё.
+              // Text card: Name-rect: верхняя полоса карточки.
               if DETextInputAllSelected then
                 DrawRectangle2D(CardX + 4, CardY + 4, DE_IDX_W + DE_SOURCE_W - 4, 20,
                   COLOR_PRIMARY, 255, True)
@@ -8848,7 +8933,7 @@ begin
   end;
 end;
 
-// True РµСЃР»Рё С‚РѕС‡РєР° РїРѕРїР°РґР°РµС‚ РІ Р»СЋР±РѕР№ UI-СЌР»РµРјРµРЅС‚ Dev Editor'Р° (РґР»СЏ РіРµР№С‚РёРЅРіР° РіРёР·РјРѕ).
+// True если точка попадает в любой UI-элемент Dev Editor'а (для гейтинга гизмо).
 function DevEditorPointInUI(MX, MY: Integer): Boolean;
 begin
   Result := DevEditorVisible and
@@ -8874,15 +8959,15 @@ var
   d: Integer;
   DI: TDEDisplayItem;
 begin
-  // Р•СЃР»Рё РіРёР·РјРѕ-drag Р°РєС‚РёРІРµРЅ вЂ” РєР»РёРє РїСЂРёРЅР°РґР»РµР¶РёС‚ РіРёР·РјРѕ, РЅРµ DevEditor'Сѓ.
+  // Если гизмо-drag активен — клик принадлежит гизмо, не DevEditor'у.
   if GizmoDragging then Exit;
 
-  // Р›СЋР±РѕР№ РєР»РёРє РјС‹С€Рё РїСЂРё Р°РєС‚РёРІРЅРѕРј text-input вЂ” СЃРЅР°С‡Р°Р»Р° РїСЂРёРјРµРЅСЏРµС‚ С‚РµРєСѓС‰РµРµ
-  // Р·РЅР°С‡РµРЅРёРµ buffer'Р° (commit) Рё Р·Р°РєСЂС‹РІР°РµС‚ input. Р”Р°Р»СЊС€Рµ РѕР±С‹С‡РЅР°СЏ РѕР±СЂР°Р±РѕС‚РєР°
-  // РєР»РёРєР° вЂ” РїРѕР»СЊР·РѕРІР°С‚РµР»СЊ РјРѕР¶РµС‚, РЅР°РїСЂРёРјРµСЂ, РєР»РёРєРЅСѓС‚СЊ РІ РґСЂСѓРіРѕРµ РїРѕР»Рµ.
+  // Любой клик мыши при активном text-input — сначала применяет текущее
+  // значение buffer'а (commit) и закрывает input. Дальше обычная обработка
+  // клика — пользователь может, например, кликнуть в другое поле.
   if DETextInputActive then
     DETextInputCommit;
-  // Р›СЋР±РѕР№ РЅРѕРІС‹Р№ РєР»РёРє РѕС‚РјРµРЅСЏРµС‚ РЅРµР·Р°РІРµСЂС€С‘РЅРЅС‹Р№ drag.
+  // Любой новый клик отменяет незавершённый drag.
   DEDragging := False;
   DEDragStartIdx := -1;
   DEDragDropTarget := -2;
@@ -8896,7 +8981,7 @@ begin
   CardX := DE_PAD_X + 8;
   CardW := ScrW - 2 * DE_PAD_X - 16 - DE_SCROLLBAR_W - 4;
 
-  // 1) РћС‚РєСЂС‹С‚С‹Р№ combobox вЂ” РєР»РёРє РЅР° РїСѓРЅРєС‚ РёР»Рё РІРЅРµ в†’ Р·Р°РєСЂС‹С‚СЊ.
+  // 1) Открытый combobox — клик на пункт или вне > закрыть.
   if DevEditorComboboxOpen and
      (DevEditorComboboxCardIdx >= 0) and
      (DevEditorComboboxCardIdx < Length(CustomTexts)) then
@@ -8906,7 +8991,7 @@ begin
     CmbX := CardX + DE_IDX_W;
     CmbY := CardY + 30 + DE_BTN_SMALL + 2;
     CmbW := DE_SOURCE_W;
-    CmbH := KLUB_SOURCE_COUNT * DE_COMBO_DROP_H + 4;
+    CmbH := KLUB_SOURCE_COUNT * DE_COMBO_DROP_H + 12;
     if CmbY + CmbH > ScrH - DE_PAD_Y then CmbY := CardY - CmbH - 2;
     if DEInRect(MX, MY, CmbX, CmbY, CmbW, CmbH) then
     begin
@@ -8914,6 +8999,7 @@ begin
       if (k >= 0) and (k < KLUB_SOURCE_COUNT) then
       begin
         CustomTexts[Idx].Source := TKlubSource(k);
+        if TKlubSource(k)=ksUserText then DETextInputBegin(tikName, Idx, DE_HOT_NAME);
         SaveConfig;
       end;
     end;
@@ -8922,7 +9008,7 @@ begin
     Exit;
   end;
 
-  // 2) РћС‚РєСЂС‹С‚С‹Р№ color picker вЂ” РєР»РёРє РЅР° РїСѓРЅРєС‚ РёР»Рё РІРЅРµ в†’ Р·Р°РєСЂС‹С‚СЊ.
+  // 2) Открытый color picker — клик на пункт или вне > закрыть.
   if DevEditorColorPickerOpen and
      (DevEditorColorPickerCardIdx >= 0) and
      (DevEditorColorPickerCardIdx < Length(CustomTexts)) then
@@ -8958,9 +9044,14 @@ begin
     Exit;
   end;
 
-  // 3) Header вЂ” РєРЅРѕРїРєР° "< BACK TO MENU"
-  // Р’РѕР·РІСЂР°С‰Р°РµРјСЃСЏ РІ РѕР±С‹С‡РЅРѕРµ РјРµРЅСЋ (4 РѕРєРЅР°). РЎР±СЂР°СЃС‹РІР°РµРј РІС‹РґРµР»РµРЅРёРµ вЂ” РіРёР·РјРѕ
-  // СЃРєСЂС‹РІР°РµС‚СЃСЏ, РїРѕРєР° СЋР·РµСЂ СЃРЅРѕРІР° РЅРµ РІС‹Р±РµСЂРµС‚ СЌР»РµРјРµРЅС‚.
+  // 3) Header — кнопка "< BACK TO MENU"
+  // Возвращаемся в обычное меню (4 окна). Сбрасываем выделение — гизмо
+  if DEInRect(MX,MY,ScrW-DE_PAD_X-540,HeaderY+12,168,32) then begin
+    GizmoPosIndex:=(GizmoPosIndex+1) mod 4;SaveConfig;Exit end;
+  if DEInRect(MX,MY,ScrW-DE_PAD_X-364,HeaderY+12,168,32) then begin
+    GizmoRotIndex:=(GizmoRotIndex+1) mod 4;SaveConfig;Exit end;
+  if DEInRect(MX,MY,ScrW-DE_PAD_X-188,HeaderY+12,168,32) then begin
+    GizmoScaleIndex:=(GizmoScaleIndex+1) mod 4;SaveConfig;Exit end;
   if DEInRect(MX, MY, DE_PAD_X + 12, HeaderY + 12, 110, DE_HEADER_H - 24) then
   begin
     GT_DeselectAll;
@@ -8972,11 +9063,11 @@ begin
     Exit;
   end;
 
-  // 4) Toolbar вЂ” Add Text / Add Image (Р·Р°РІРёСЃРёС‚ РѕС‚ DEEditMode)
+  // 4) Toolbar — Add Text / Add Image (зависит от DEEditMode)
   if DEInRect(MX, MY, DE_PAD_X + 12, ToolbarY + 10, 110, 24) then
   begin
     if DEEditMode = demImages then
-      AddCustomImageAndBrowse  // РѕС‚РєСЂС‹РІР°РµС‚ GetOpenFileName Рё Р°РєС‚РёРІРёСЂСѓРµС‚ gizmo
+      AddCustomImageAndBrowse  // открывает GetOpenFileName и активирует gizmo
     else
     begin
       AddCustomText;
@@ -8985,7 +9076,7 @@ begin
     Exit;
   end;
 
-  // 4b) Toolbar вЂ” Mode selector (Move / Rotate / Scale)
+  // 4b) Toolbar — Mode selector (Move / Rotate / Scale)
   if DEInRect(MX, MY, DE_PAD_X + 184, ToolbarY + 10, 90, 24) then
   begin
     GizmoMode := gmTranslate;
@@ -9005,11 +9096,11 @@ begin
     Exit;
   end;
 
-  // 4c) Toolbar вЂ” Edit Mode tabs (TEXTS / IMAGES)
+  // 4c) Toolbar — Edit Mode tabs (TEXTS / IMAGES)
   if DEInRect(MX, MY, DE_PAD_X + 500, ToolbarY + 10, 70, 24) then
   begin
     DEEditMode := demTexts;
-    GT_DeselectAll; // СЃР±СЂР°СЃС‹РІР°РµРј РІС‹Р±РѕСЂ, С‡С‚РѕР±С‹ РіРёР·РјРѕ РЅРµ "РІРёСЃРµР»" РІ РІРѕР·РґСѓС…Рµ
+    GT_DeselectAll; // сбрасываем выбор, чтобы гизмо не "висел" в воздухе
     DevEditorScrollY := 0;
     Exit;
   end;
@@ -9021,7 +9112,7 @@ begin
     Exit;
   end;
 
-  // 4d) Toolbar вЂ” Add Group button (С‚РѕР»СЊРєРѕ С‚РµРєСЃС‚РѕРІС‹Р№ СЂРµР¶РёРј)
+  // 4d) Toolbar — Add Group button (только текстовый режим)
   if (DEEditMode = demTexts) and
      DEInRect(MX, MY, ScrW - DE_PAD_X - 220, ToolbarY + 10, 110, 24) then
   begin
@@ -9030,7 +9121,7 @@ begin
     Exit;
   end;
 
-  // 4e) Toolbar вЂ” APPLY button (Save)
+  // 4e) Toolbar — APPLY button (Save)
   if DEInRect(MX, MY, ScrW - DE_PAD_X - 100, ToolbarY + 10, 80, 24) then
   begin
     SaveConfig;
@@ -9058,7 +9149,7 @@ begin
       DevEditorScrollbarDragOffsetY := MY - ScrollbarHandleY;
       Exit;
     end;
-    // РљР»РёРє РІ РїСѓСЃС‚СѓСЋ С‡Р°СЃС‚СЊ РїРѕР»РѕСЃС‹ вЂ” page-scroll.
+    // Клик в пустую часть полосы — page-scroll.
     if DEInRect(MX, MY, ScrollbarX, ScrollbarTop, DE_SCROLLBAR_W, VisibleH) then
     begin
       if MY < ScrollbarHandleY then DevEditorScrollY := DevEditorScrollY - VisibleH div 2
@@ -9069,7 +9160,7 @@ begin
     end;
   end;
 
-  // 6) РљР°СЂС‚РѕС‡РєРё вЂ” СЃРµР»РµРєС‚ + С…РѕС‚СЃРїРѕС‚С‹. Р¦РёРєР» / РІС‹Р±РѕСЂ Р·Р°РІРёСЃСЏС‚ РѕС‚ DEEditMode.
+  // 6) Карточки — селект + хотспоты. Цикл / выбор зависят от DEEditMode.
   if (MY < ListY) or (MY > ListBottom) then Exit;
   HitCard := -1;
   HitHotspot := DE_HOT_NONE;
@@ -9091,7 +9182,7 @@ begin
   end
   else
   begin
-    // РС‚РµСЂРёСЂСѓРµРј РїРѕ display list (РіСЂСѓРїРїС‹ + СЌР»РµРјРµРЅС‚С‹)
+    // Итерируем по display list (группы + элементы)
     for d := 0 to DEDisplayCount - 1 do
     begin
       DI := DEDisplayList[d];
@@ -9109,7 +9200,7 @@ begin
           else if DEInRect(MX, MY, CardX + 36, CardY + 6, 200, 24) then
             HitGroupHotspot := DE_HOT_GRP_NAME
           else if (DI.ItemH > DE_GROUP_H) and (MY >= CardY + 30) then
-            // РљР»РёРє РІ РѕР±Р»Р°СЃС‚СЊ value cells (XYZ/RXRYRZ/Scale)
+            // Клик в область value cells (XYZ/RXRYRZ/Scale)
             HitGroupHotspot := DEGrpHotspotAtPoint(MX, MY, CardX, CardY)
           else
             HitGroupHotspot := DE_HOT_NONE;
@@ -9128,7 +9219,7 @@ begin
     end;
   end;
 
-  // РћР±СЂР°Р±РѕС‚РєР° РєР»РёРєР° РїРѕ РіСЂСѓРїРїРµ
+  // Обработка клика по группе
   if HitGroup >= 0 then
   begin
     GT_SelectGroup(HitGroup);
@@ -9149,7 +9240,7 @@ begin
         DeleteCustomTextGroup(HitGroup);
         SaveConfig;
       end;
-      // +/- РєРЅРѕРїРєРё РґР»СЏ XYZ/RXRYRZ/Scale РіСЂСѓРїРїС‹
+      // +/- кнопки для XYZ/RXRYRZ/Scale группы
       DE_HOT_X_MINUS, DE_HOT_X_PLUS,
       DE_HOT_Y_MINUS, DE_HOT_Y_PLUS,
       DE_HOT_Z_MINUS, DE_HOT_Z_PLUS,
@@ -9160,12 +9251,12 @@ begin
       begin
         DEApplyStepGroup(HitGroup, HitGroupHotspot, DEHotspotSign(HitGroupHotspot));
         DevEditorBtnHeldHotspot := HitGroupHotspot;
-        DevEditorBtnHeldCardIdx := HitGroup + 10000; // +10000 = РјР°СЂРєРµСЂ В«РіСЂСѓРїРїР°, РЅРµ С‚РµРєСЃС‚В»
+        DevEditorBtnHeldCardIdx := HitGroup + 10000; // +10000 = маркер «группа, не текст»
         DevEditorBtnHeldStartTime := GetTickCount;
         DevEditorBtnLastFireTime := DevEditorBtnHeldStartTime;
         SaveConfig;
       end;
-      // Textbox-СЂРµРґР°РєС‚РёСЂРѕРІР°РЅРёРµ Р·РЅР°С‡РµРЅРёСЏ РіСЂСѓРїРїС‹ (+10000 = РјР°СЂРєРµСЂ В«РіСЂСѓРїРїР°В»)
+      // Textbox-редактирование значения группы (+10000 = маркер «группа»)
       DE_HOT_X_VAL, DE_HOT_Y_VAL, DE_HOT_Z_VAL,
       DE_HOT_RX_VAL, DE_HOT_RY_VAL, DE_HOT_RZ_VAL,
       DE_HOT_S_VAL:
@@ -9176,30 +9267,30 @@ begin
 
   if HitCard < 0 then
   begin
-    // РљР»РёРє РІ РїСѓСЃС‚РѕРµ РїСЂРѕСЃС‚СЂР°РЅСЃС‚РІРѕ СЃРїРёСЃРєР° вЂ” СЃРЅРёРјР°РµРј РІС‹РґРµР»РµРЅРёРµ Рё РіРёР·РјРѕ.
+    // Клик в пустое пространство списка — снимаем выделение и гизмо.
     GT_DeselectAll;
     Exit;
   end;
 
-  // Р’С‹РґРµР»СЏРµРј вЂ” СЌС‚Рѕ Р°РєС‚РёРІРёСЂСѓРµС‚ РіРёР·РјРѕ РІ РєР°Р±РёРЅРµ (С‡РµСЂРµР· GT_*).
+  // Выделяем — это активирует гизмо в кабине (через GT_*).
   if DEEditMode = demImages then
     GT_SelectImage(HitCard)
   else
   begin
     GT_SelectText(HitCard);
     SyncSlidersFromSelected;
-    // РќР°С‡РёРЅР°РµРј РѕС‚СЃР»РµР¶РёРІР°С‚СЊ РїРѕС‚РµРЅС†РёР°Р»СЊРЅС‹Р№ drag (РµСЃР»Рё РјС‹С€СЊ СЃРґРІРёРЅРµС‚СЃСЏ >5px вЂ” drag mode)
+    // Начинаем отслеживать потенциальный drag (если мышь сдвинется >5px — drag mode)
     DEDragStartIdx := HitCard;
     DEDragStartMY := MY;
   end;
 
-  // Hotspot-РґРµР№СЃС‚РІРёСЏ. Р‘РѕР»СЊС€РёРЅСЃС‚РІРѕ С…РѕС‚СЃРїРѕС‚РѕРІ РѕР±С‰РёРµ, РЅРѕ Source/Color СЂР°Р±РѕС‚Р°СЋС‚
-  // С‚РѕР»СЊРєРѕ РґР»СЏ С‚РµРєСЃС‚РѕРІ; Browse вЂ” С‚РѕР»СЊРєРѕ РґР»СЏ РєР°СЂС‚РёРЅРѕРє; Visible/Delete/+в€’
-  // РґРµР»РµРіРёСЂСѓСЋС‚СЃСЏ РІ РїСЂР°РІРёР»СЊРЅСѓСЋ РІРµС‚РєСѓ РїРѕ EditMode.
+  // Hotspot-действия. Большинство хотспотов общие, но Source/Color работают
+  // только для текстов; Browse — только для картинок; Visible/Delete/+?
+  // делегируются в правильную ветку по EditMode.
   case HitHotspot of
     DE_HOT_SOURCE:
     begin
-      // С‚РѕР»СЊРєРѕ РґР»СЏ С‚РµРєСЃС‚РѕРІ (DEHotspotAtPoint РІ СЂРµР¶РёРјРµ images РІРѕР·РІСЂР°С‰Р°РµС‚ NONE)
+      // только для текстов (DEHotspotAtPoint в режиме images возвращает NONE)
       DevEditorComboboxOpen := True;
       DevEditorComboboxCardIdx := HitCard;
     end;
@@ -9215,7 +9306,7 @@ begin
         DEApplyStepImage(HitCard, HitHotspot, DEHotspotSign(HitHotspot))
       else
         DEApplyStep(HitCard, HitHotspot, DEHotspotSign(HitHotspot));
-      // Р—Р°РїСѓСЃРєР°РµРј auto-repeat вЂ” РїСЂРѕРґРѕР»Р¶Р°РµС‚СЃСЏ, РїРѕРєР° Р›РљРњ Р·Р°Р¶Р°С‚Р°.
+      // Запускаем auto-repeat — продолжается, пока ЛКМ зажата.
       DevEditorBtnHeldHotspot := HitHotspot;
       DevEditorBtnHeldCardIdx := HitCard;
       DevEditorBtnHeldStartTime := GetTickCount;
@@ -9229,12 +9320,12 @@ begin
     end;
     DE_HOT_IMG_BROWSE:
     begin
-      // Browse-РєРЅРѕРїРєР° РІ image-РєР°СЂС‚РѕС‡РєРµ вЂ” РѕС‚РєСЂС‹С‚СЊ РґРёР°Р»РѕРі Рё Р·Р°РјРµРЅРёС‚СЊ РїСѓС‚СЊ.
-      // SetSelectedImageTexturePath СЂР°Р±РѕС‚Р°РµС‚ СЃ CustomImageSelectedIdx,
-      // РєРѕС‚РѕСЂС‹Р№ РјС‹ С‚РѕР»СЊРєРѕ С‡С‚Рѕ РІС‹СЃС‚Р°РІРёР»Рё РІ GT_SelectImage(HitCard) РІС‹С€Рµ.
+      // Browse-кнопка в image-карточке — открыть диалог и заменить путь.
+      // SetSelectedImageTexturePath работает с CustomImageSelectedIdx,
+      // который мы только что выставили в GT_SelectImage(HitCard) выше.
       DoBrowseForSelectedImage;
     end;
-    // === Text-input mode (textbox-СЂРµРґР°РєС‚РёСЂРѕРІР°РЅРёРµ Р·РЅР°С‡РµРЅРёСЏ / РёРјРµРЅРё) ===
+    // === Text-input mode (textbox-редактирование значения / имени) ===
     DE_HOT_X_VAL, DE_HOT_Y_VAL, DE_HOT_Z_VAL,
     DE_HOT_RX_VAL, DE_HOT_RY_VAL, DE_HOT_RZ_VAL,
     DE_HOT_S_VAL:
@@ -9264,8 +9355,8 @@ begin
       SaveConfig;
     end;
   end;
-  // Р•СЃР»Рё РєР»РёРє РїРѕРїР°Р» РЅР° РєРѕРЅРєСЂРµС‚РЅС‹Р№ С…РѕС‚СЃРїРѕС‚ (РЅРµ РїСЂРѕСЃС‚Рѕ С‚РµР»Рѕ РєР°СЂС‚РѕС‡РєРё) вЂ” РѕС‚РјРµРЅСЏРµРј drag.
-  // Drag РёРЅРёС†РёРёСЂСѓРµС‚СЃСЏ С‚РѕР»СЊРєРѕ РїСЂРё РєР»РёРєРµ РІ В«РїСѓСЃС‚РѕРµ С‚РµР»РѕВ» РєР°СЂС‚РѕС‡РєРё (HitHotspot = NONE).
+  // Если клик попал на конкретный хотспот (не просто тело карточки) — отменяем drag.
+  // Drag инициируется только при клике в «пустое тело» карточки (HitHotspot = NONE).
   if HitHotspot <> DE_HOT_NONE then
     DEDragStartIdx := -1;
 end;
@@ -9275,14 +9366,14 @@ begin
   DevEditorScrollbarDragging := False;
   DevEditorBtnHeldHotspot := DE_HOT_NONE;
   DevEditorBtnHeldCardIdx := -1;
-  // Drag & drop: drop РїСЂРёРјРµРЅСЏРµС‚СЃСЏ РІ UpdateDevEditorPerFrame (РїРѕ GetAsyncKeyState).
-  // Р—РґРµСЃСЊ С‚РѕР»СЊРєРѕ СЃР±СЂРѕСЃ РЅР° СЃР»СѓС‡Р°Р№, РµСЃР»Рё per-frame РµС‰С‘ РЅРµ СѓСЃРїРµР».
+  // Drag & drop: drop применяется в UpdateDevEditorPerFrame (по GetAsyncKeyState).
+  // Здесь только сброс на случай, если per-frame ещё не успел.
   DEDragging := False;
   DEDragStartIdx := -1;
   DEDragDropTarget := -2;
 end;
 
-// Per-frame РѕР±РЅРѕРІР»РµРЅРёРµ: hover state, scrollbar drag, auto-repeat, mouse wheel.
+// Per-frame обновление: hover state, scrollbar drag, auto-repeat, mouse wheel.
 procedure UpdateDevEditorPerFrame;
 var
   MX, MY: Integer;
@@ -9300,20 +9391,20 @@ begin
   begin
     DevEditorHoveredCard := -1;
     DevEditorHoveredHotspot := DE_HOT_NONE;
-    // Р•СЃР»Рё СЂРµРґР°РєС‚РѕСЂ Р·Р°РєСЂС‹Р»Рё С‡РµСЂРµР· F12 вЂ” text-input С‚РѕР¶Рµ РїРѕРіР°СЃРёС‚СЊ, С‡С‚РѕР±С‹ РЅРµ
-    // Р·Р°РІРёСЃР°Р» РІ С„РѕРЅРµ.
+    // Если редактор закрыли через F12 — text-input тоже погасить, чтобы не
+    // зависал в фоне.
     if DETextInputActive then
       DETextInputCancel;
-    // РЎР±СЂРѕСЃ drag & drop РїСЂРё Р·Р°РєСЂС‹С‚РёРё СЂРµРґР°РєС‚РѕСЂР°
+    // Сброс drag & drop при закрытии редактора
     DEDragging := False;
     DEDragStartIdx := -1;
     DEDragDropTarget := -2;
     Exit;
   end;
 
-  // === Text-input СЂРµР¶РёРј: РєР»Р°РІРёР°С‚СѓСЂР° РЅР°РїСЂР°РІР»СЏРµС‚СЃСЏ РІ DETextInputBuffer. ===
-  // Hover/scroll/auto-repeat РІРЅСѓС‚СЂРё СЂРµРґР°РєС‚РѕСЂР° РІСЃС‘ РµС‰С‘ СЂР°Р±РѕС‚Р°СЋС‚, РЅРѕ keyboard-input
-  // РёРјРµРµС‚ РїСЂРёРѕСЂРёС‚РµС‚ Рё РѕР±СЂР°Р±Р°С‚С‹РІР°РµС‚СЃСЏ РїРµСЂРІС‹Рј.
+  // === Text-input режим: клавиатура направляется в DETextInputBuffer. ===
+  // Hover/scroll/auto-repeat внутри редактора всё ещё работают, но keyboard-input
+  // имеет приоритет и обрабатывается первым.
   if DETextInputActive then
     DEProcessTextInputKeys;
   MX := Round(MoveXcoord);
@@ -9327,19 +9418,19 @@ begin
   CardX := DE_PAD_X + 8;
   CardW := ScrW - 2 * DE_PAD_X - 16 - DE_SCROLLBAR_W - 4;
 
-  // Hover РЅР° header РєРЅРѕРїРєРµ Back
+  // Hover на header кнопке Back
   if DEInRect(MX, MY, DE_PAD_X + 12, HeaderY + 12, 110, DE_HEADER_H - 24) then
   begin
     DevEditorHoveredHotspot := DE_HOT_BACK;
     DevEditorHoveredCard := -1;
   end
-  // Hover РЅР° Add Text
+  // Hover на Add Text
   else if DEInRect(MX, MY, DE_PAD_X + 12, ToolbarY + 10, 110, 24) then
   begin
     DevEditorHoveredHotspot := DE_HOT_ADD;
     DevEditorHoveredCard := -1;
   end
-  // Hover РЅР° Mode-РєРЅРѕРїРєРё
+  // Hover на Mode-кнопки
   else if DEInRect(MX, MY, DE_PAD_X + 184, ToolbarY + 10, 90, 24) then
   begin
     DevEditorHoveredHotspot := DE_HOT_MODE_T;
@@ -9355,7 +9446,7 @@ begin
     DevEditorHoveredHotspot := DE_HOT_MODE_S;
     DevEditorHoveredCard := -1;
   end
-  // Hover РЅР° Edit-mode tabs (TEXTS / IMAGES)
+  // Hover на Edit-mode tabs (TEXTS / IMAGES)
   else if DEInRect(MX, MY, DE_PAD_X + 500, ToolbarY + 10, 70, 24) then
   begin
     DevEditorHoveredHotspot := DE_HOT_TAB_TEXTS;
@@ -9366,14 +9457,14 @@ begin
     DevEditorHoveredHotspot := DE_HOT_TAB_IMAGES;
     DevEditorHoveredCard := -1;
   end
-  // Hover РЅР° Add Group-РєРЅРѕРїРєРµ (СЃР»РµРІР° РѕС‚ Apply, С‚РѕР»СЊРєРѕ РІ С‚РµРєСЃС‚РѕРІРѕРј СЂРµР¶РёРјРµ)
+  // Hover на Add Group-кнопке (слева от Apply, только в текстовом режиме)
   else if (DEEditMode = demTexts) and
           DEInRect(MX, MY, ScrW - DE_PAD_X - 220, ToolbarY + 10, 110, 24) then
   begin
     DevEditorHoveredHotspot := DE_HOT_ADD_GROUP;
     DevEditorHoveredCard := -1;
   end
-  // Hover РЅР° Apply-РєРЅРѕРїРєРµ (СЃРїСЂР°РІР° РЅР° С‚СѓР»Р±Р°СЂРµ)
+  // Hover на Apply-кнопке (справа на тулбаре)
   else if DEInRect(MX, MY, ScrW - DE_PAD_X - 100, ToolbarY + 10, 80, 24) then
   begin
     DevEditorHoveredHotspot := DE_HOT_APPLY;
@@ -9381,7 +9472,7 @@ begin
   end
   else
   begin
-    // Hover РЅР° РєР°СЂС‚РѕС‡РєР°С… вЂ” РёС‚РµСЂРёСЂСѓРµРј РїРѕ СЃРѕРѕС‚РІРµС‚СЃС‚РІСѓСЋС‰РµРјСѓ РјР°СЃСЃРёРІСѓ.
+    // Hover на карточках — итерируем по соответствующему массиву.
     DevEditorHoveredCard := -1;
     DevEditorHoveredHotspot := DE_HOT_NONE;
     DevEditorHoveredGroupIdx := -1;
@@ -9404,7 +9495,7 @@ begin
       end
       else
       begin
-        // РС‚РµСЂРёСЂСѓРµРј РїРѕ display list (РіСЂСѓРїРїС‹ + СЌР»РµРјРµРЅС‚С‹)
+        // Итерируем по display list (группы + элементы)
         for d := 0 to DEDisplayCount - 1 do
         begin
           DI := DEDisplayList[d];
@@ -9412,11 +9503,11 @@ begin
           if (CardY + DI.ItemH < ListY) or (CardY > ListBottom) then Continue;
           if DI.Kind = dekGroup then
           begin
-            // Group header hover (РїРѕР»РЅР°СЏ РІС‹СЃРѕС‚Р° СЃ СѓС‡С‘С‚РѕРј value cells)
+            // Group header hover (полная высота с учётом value cells)
             if DEInRect(MX, MY, CardX, CardY, CardW, DI.ItemH) then
             begin
               DevEditorHoveredGroupIdx := DI.DataIdx;
-              // РћРїСЂРµРґРµР»СЏРµРј С…РѕС‚СЃРїРѕС‚ РІРЅСѓС‚СЂРё РіСЂСѓРїРїС‹
+              // Определяем хотспот внутри группы
               if DEInRect(MX, MY, CardX + 6, CardY + 6, 24, 24) then
                 DevEditorHoveredGroupHotspot := DE_HOT_GRP_EXPAND
               else if DEInRect(MX, MY, CardW + CardX - 32, CardY + 6, 24, 24) then
@@ -9424,7 +9515,7 @@ begin
               else if DEInRect(MX, MY, CardX + 36, CardY + 6, 200, 24) then
                 DevEditorHoveredGroupHotspot := DE_HOT_GRP_NAME
               else if (DI.ItemH > DE_GROUP_H) and (MY >= CardY + 30) then
-                // РћР±Р»Р°СЃС‚СЊ value cells вЂ” РёСЃРїРѕР»СЊР·СѓРµРј DEGrpHotspotAtPoint
+                // Область value cells — используем DEGrpHotspotAtPoint
                 DevEditorHoveredGroupHotspot := DEGrpHotspotAtPoint(MX, MY, CardX, CardY)
               else
                 DevEditorHoveredGroupHotspot := DE_HOT_NONE;
@@ -9433,7 +9524,7 @@ begin
           end
           else
           begin
-            // Text card hover (СЃ СѓС‡С‘С‚РѕРј indent)
+            // Text card hover (с учётом indent)
             if DEInRect(MX, MY, CardX + DI.Indent, CardY, CardW - DI.Indent, DE_CARD_H) then
             begin
               DevEditorHoveredCard := DI.DataIdx;
@@ -9446,12 +9537,12 @@ begin
     end;
   end;
 
-  // Drag & drop: РѕС‚СЃР»РµР¶РёРІР°РЅРёРµ РїРµСЂРµС‚Р°СЃРєРёРІР°РЅРёСЏ С‚РµРєСЃС‚РѕРІС‹С… СЌР»РµРјРµРЅС‚РѕРІ РјРµР¶РґСѓ РіСЂСѓРїРїР°РјРё.
+  // Drag & drop: отслеживание перетаскивания текстовых элементов между группами.
   if (DEDragStartIdx >= 0) and (DEEditMode = demTexts) then
   begin
     if (GetAsyncKeyState(VK_LBUTTON) and $8000) <> 0 then
     begin
-      // РњС‹С€СЊ Р·Р°Р¶Р°С‚Р° вЂ” РїСЂРѕРІРµСЂСЏРµРј РїРѕСЂРѕРі РґР»СЏ РЅР°С‡Р°Р»Р° drag'Р°
+      // Мышь зажата — проверяем порог для начала drag'а
       if not DEDragging then
       begin
         if Abs(MY - DEDragStartMY) > 5 then
@@ -9459,10 +9550,10 @@ begin
       end;
       if DEDragging then
       begin
-        // РћРїСЂРµРґРµР»СЏРµРј drop target РїРѕ РїРѕР·РёС†РёРё РјС‹С€Рё РІ display list.
-        // Р•СЃР»Рё РјС‹С€СЊ РЅР°Рґ РіСЂСѓРїРїРѕР№-Р·Р°РіРѕР»РѕРІРєРѕРј РёР»Рё РµС‘ РґРѕС‡РµСЂРЅРёРј СЌР»РµРјРµРЅС‚РѕРј вЂ” target = РіСЂСѓРїРїР°.
-        // Р•СЃР»Рё РјС‹С€СЊ РІРЅРµ РіСЂСѓРїРї вЂ” target = -1 (РєРѕСЂРµРЅСЊ).
-        DEDragDropTarget := -1; // РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ вЂ” РІ РєРѕСЂРµРЅСЊ
+        // Определяем drop target по позиции мыши в display list.
+        // Если мышь над группой-заголовком или её дочерним элементом — target = группа.
+        // Если мышь вне групп — target = -1 (корень).
+        DEDragDropTarget := -1; // по умолчанию — в корень
         for d := 0 to DEDisplayCount - 1 do
         begin
           DI := DEDisplayList[d];
@@ -9473,7 +9564,7 @@ begin
               DEDragDropTarget := DI.DataIdx
             else if (DI.Indent > 0) and (DI.DataIdx >= 0) and
                     (DI.DataIdx < Length(CustomTexts)) then
-              // РњС‹С€СЊ РЅР°Рґ РґРѕС‡РµСЂРЅРёРј СЌР»РµРјРµРЅС‚РѕРј РіСЂСѓРїРїС‹ вЂ” target = РµРіРѕ РіСЂСѓРїРїР°
+              // Мышь над дочерним элементом группы — target = его группа
               DEDragDropTarget := CustomTexts[DI.DataIdx].GroupIdx;
             Break;
           end;
@@ -9482,8 +9573,8 @@ begin
     end
     else
     begin
-      // РњС‹С€СЊ РѕС‚РїСѓС‰РµРЅР° вЂ” РїСЂРёРјРµРЅСЏРµРј drop Р·РґРµСЃСЊ (Р° РЅРµ РІ HandleDevEditorMouseUp),
-      // С‚.Рє. per-frame update РјРѕР¶РµС‚ РІС‹РїРѕР»РЅРёС‚СЊСЃСЏ СЂР°РЅСЊС€Рµ MouseUp-СЃРѕР±С‹С‚РёСЏ.
+      // Мышь отпущена — применяем drop здесь (а не в HandleDevEditorMouseUp),
+      // т.к. per-frame update может выполниться раньше MouseUp-события.
       if DEDragging then
       begin
         if (DEDragStartIdx >= 0) and (DEDragStartIdx < Length(CustomTexts)) and
@@ -9499,7 +9590,7 @@ begin
     end;
   end;
 
-  // Mouse wheel вЂ” РїСЂРѕРєСЂСѓС‚РєР° СЃРїРёСЃРєР°.
+  // Mouse wheel — прокрутка списка.
   WheelDelta := MouseWheelDelta;
   if (WheelDelta <> 0) and (DevEditorMaxScroll > 0) then
   begin
@@ -9508,7 +9599,7 @@ begin
     if DevEditorScrollY > DevEditorMaxScroll then DevEditorScrollY := DevEditorMaxScroll;
   end;
 
-  // Drag-СЃРєСЂРѕР»Р»Р±Р°СЂР°
+  // Drag-скроллбара
   if DevEditorScrollbarDragging and ((GetAsyncKeyState(VK_LBUTTON) and $8000) <> 0) then
   begin
     if DevEditorMaxScroll > 0 then
@@ -9531,12 +9622,12 @@ begin
   else
     DevEditorScrollbarDragging := False;
 
-  // Auto-repeat РґР»СЏ +/- РєРЅРѕРїРѕРє
+  // Auto-repeat для +/- кнопок
   if DevEditorBtnHeldHotspot <> DE_HOT_NONE then
   begin
     if (GetAsyncKeyState(VK_LBUTTON) and $8000) = 0 then
     begin
-      // РљРЅРѕРїРєР° РѕС‚РїСѓС‰РµРЅР° вЂ” СЃРѕС…СЂР°РЅСЏРµРј РёС‚РѕРіРѕРІС‹Р№ СЂРµР·СѓР»СЊС‚Р°С‚ РЅР° РґРёСЃРє.
+      // Кнопка отпущена — сохраняем итоговый результат на диск.
       DevEditorBtnHeldHotspot := DE_HOT_NONE;
       DevEditorBtnHeldCardIdx := -1;
       SaveConfig;
@@ -9549,7 +9640,7 @@ begin
         if TickNow - DevEditorBtnLastFireTime > DE_AUTO_REPEAT_RATE then
         begin
           if DevEditorBtnHeldCardIdx >= 10000 then
-            // Auto-repeat РґР»СЏ +/- РіСЂСѓРїРїС‹ (CardIdx = GrpIdx + 10000)
+            // Auto-repeat для +/- группы (CardIdx = GrpIdx + 10000)
             DEApplyStepGroup(DevEditorBtnHeldCardIdx - 10000,
               DevEditorBtnHeldHotspot, DEHotspotSign(DevEditorBtnHeldHotspot))
           else if DEEditMode = demImages then
@@ -9565,4 +9656,8 @@ begin
   end;
 end;
 
+initialization
+  MicNames:=nil;
+finalization
+  MicNames.Free
 end.

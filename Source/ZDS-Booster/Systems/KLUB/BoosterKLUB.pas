@@ -14,7 +14,7 @@ procedure DrawKLUBRuntime(X, Y, Z, AngZ: Single); stdcall;
 
 implementation
 
-uses DrawFunc3D, KlubData, BilServer, EngineUtils, Variables, Advanced3D, OpenGL, Math, Windows, SysUtils;
+uses DrawFunc3D, KlubData, EngineUtils, Variables, Advanced3D, OpenGL, Math, Windows, SysUtils;
 
 type
   TKlubVertexArray = array of array[0..2] of GLfloat;
@@ -751,7 +751,8 @@ begin
     end;
 
     // === ИНДИКАТОРЫ ДАВЛЕНИЯ (один batch для всех) ===
-    if (tc > 0) or (tm > 0) or (ur > 0) then
+    // RA3 shows three separate live pressure columns on its BLOK.
+    if not RA3NumberSelected and ((tc > 0) or (tm > 0) or (ur > 0)) then
     begin
       BeginObj3D;
       Position3D(-0.01, 0, 0.18);

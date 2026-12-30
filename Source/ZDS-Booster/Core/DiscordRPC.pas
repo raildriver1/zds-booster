@@ -11,6 +11,7 @@ procedure UpdateDiscordRPC;
 procedure ShutdownDiscordRPC;
 
 implementation
+uses DrawFunc3D;
 
 var
   PipeHandle: THandle = INVALID_HANDLE_VALUE;
@@ -357,7 +358,7 @@ begin
     
     if LocType > 0 then
     begin
-      LocName := GetLocomotiveName(LocType);
+      if RA3NumberSelected then LocName:='RA-3 01801' else LocName := GetLocomotiveName(LocType);
       State := 'Driving ' + LocName;  // Используем английский
       Details := 'ZDSimulator';
     end

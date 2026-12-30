@@ -1,4 +1,4 @@
-п»ї//----------------------------------------------------------------------------//
+//----------------------------------------------------------------------------//
 //DRON's OpenGl Engine V 1.0 http://dronprogs.mirgames.ru                     //
 //                                                                            //
 // GLDrawFunc3D.pas V 1.1, 13.04.2008                                         //
@@ -21,9 +21,9 @@
 unit DrawFunc3D;
 interface
 uses OpenGL, Variables, Windows, TFrustumClass, EngineUtils, SysUtils, DMD_MultyMesh,
-     Textures, DPC_Packages, Classes, KlubData, KlubProcessor, Math, TlHelp32, MMSystem, IniFiles, Sound, BilServer,
+     Textures, DPC_Packages, Classes, KlubData, KlubProcessor, Math, TlHelp32, MMSystem, IniFiles, Sound,
      BoosterLocomotiveRegistry, LocomotiveHookRegistry, BoosterLocomotiveIdentity, BoosterWorld,
-     BoosterConfigText, BoosterMemory, BoosterExtended;
+     BoosterConfigText, BoosterMemory, BoosterExtended, BoosterMegaRealism;
 
 
 type TVertex3D = record X,Y,Z : single; Color, Alpha : integer; TexX, TexY : single; end;
@@ -141,15 +141,18 @@ function CheckKPD3FilesExist(locType: Integer; locNum: string): Boolean;
 procedure InitKPD3Models;
 function CheckBLOKFilesExist(locType: Integer; locNum: string): Boolean;
 
-// РРґРµРЅС‚РёС„РёРєР°С†РёСЏ С‚РµРєСѓС‰РµРіРѕ Р»РѕРєРѕРјРѕС‚РёРІР°/СЃРѕСЃС‚Р°РІРЅРѕСЃС‚Рё вЂ” РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ РІ CheatMenu
-// РґР»СЏ per-loco РєРѕРЅС„РёРіРѕРІ РєР°СЃС‚РѕРјРЅС‹С… С‚РµРєСЃС‚РѕРІ.
+// Идентификация текущего локомотива/составности — используется в CheatMenu
+// для per-loco конфигов кастомных текстов.
 function GetLocomotiveFolder(locType: Integer): string;
 function GetLocomotiveTypeFromMemory: Integer;
 function GetLocNum: string;
 function GetSignalSequenceRuntime(AlsAddr: Cardinal): string;
 procedure InitializeTrafficLightSystemRuntime(const ARouteName: string);
+function RA3Asset(const path:string):string;
 function GetRouteName: string;
 function GetFloatDigit(Position: Integer): string;
+function IsBoosterRenderNight: Boolean;
+function CurrentSolarState: TSunState;
 function GetMegaRealismSunrise: Integer;
 function GetMegaRealismSunset: Integer;
 
@@ -168,7 +171,7 @@ var
   KLUBUFont: Integer;
 Config_NewSky: Boolean;
   Config_MegaRealism: Boolean;
-  Config_MainCamera: Boolean;   // Р’РєР»СЋС‡РµРЅР° Р»Рё РЅР°СЃС‚СЂРѕР№РєР° РѕСЃРЅРѕРІРЅРѕР№ РєР°РјРµСЂС‹
+  Config_MainCamera: Boolean;   // Включена ли настройка основной камеры
   _dlgAls: Cardinal = $00400000 + $8C07ECC;
   s1, s2: TStringList;
   TrafficSystemInitialized: Boolean;
@@ -181,7 +184,7 @@ Config_NewSky: Boolean;
 procedure WriteHookAddress; stdcall;
 procedure WriteHookAddressCHS8; stdcall;
 procedure WriteHookAddressED4M; stdcall;
-function GetCurrentHour: Integer; stdcall;  // РµСЃР»Рё РµС‰Рµ РЅРµС‚
+function GetCurrentHour: Integer; stdcall;  // если еще нет
 function IsNightTime: Boolean;
 function GetCurrentSeason: string;
 procedure ProcessFreecam; stdcall;
@@ -214,23 +217,24 @@ var
   statek137: Boolean = False;
   als_en_state: Boolean = False;
 
-// Runtime state freecam'Р° вЂ” Р±С‹Р» РѕР±СЉСЏРІР»РµРЅ РІ implementation, РЅРѕ РЅСѓР¶РµРЅ
-// РёР· RA3Patches.pas РґР»СЏ СЂРµС€РµРЅРёСЏ РєРѕРіРґР° РїРёСЃР°С‚СЊ camera anchor. РћР±СЉСЏРІР»РµРЅРёРµ
-// С„Р°РєС‚РёС‡РµСЃРєРѕРіРѕ var-Р° РѕСЃС‚Р°С‘С‚СЃСЏ РІ implementation; Р·РґРµСЃСЊ С‚РѕР»СЊРєРѕ external
-// reference, С‡С‚РѕР±С‹ РЅРµ Р»РѕРјР°С‚СЊ СЃСѓС‰РµСЃС‚РІСѓСЋС‰РёРµ РјРµСЃС‚Р°.
+// Runtime state freecam'а — был объявлен в implementation, но нужен
+// из RA3Patches.pas для решения когда писать camera anchor. Объявление
+// фактического var-а остаётся в implementation; здесь только external
+// reference, чтобы не ломать существующие места.
 var
   FreecamEnabled: Boolean;
   FreecamCollision: Boolean;
   FreecamWalkMode: Boolean;
-  // 0 = WASD, 1 = РЎС‚СЂРµР»РѕС‡РєРё (СЃС‚СЂРµР»РєРё)
+  // 0 = WASD, 1 = Стрелочки (стрелки)
   FreecamControlMode: Integer;
-  // РљРЅРѕРїРєР° РІСЂРµРјРµРЅРЅРѕРіРѕ РѕС‚РєР»СЋС‡РµРЅРёСЏ РєРѕР»Р»РёР·РёРё: 0 = РћС‚РєР», 1 = Shift, 2 = Ctrl
+  // Кнопка временного отключения коллизии: 0 = Откл, 1 = Shift, 2 = Ctrl
   FreecamCollisionDisableKey: Integer;
 
 
 
 var
   ConfigLoaded: Boolean;
+function RouteRangeMeters:Integer;
 procedure ApplyMaxVisibleDistance; stdcall;
 procedure ProcessStepForwardConfig; stdcall;
 procedure DrawSky(x, y, z: Single); stdcall;
@@ -239,7 +243,7 @@ procedure PatchDrawSkyCall; stdcall;
 procedure RestoreOriginalSkyCall; stdcall;
 procedure ProcessAllModules; stdcall;
 
-// Р¤СѓРЅРєС†РёРё РґР»СЏ СЃРёРЅС…СЂРѕРЅРёР·Р°С†РёРё СЃ РјРµРЅСЋ
+// Функции для синхронизации с меню
 procedure SyncConfigFromMenu(Freecam, MainCamera, MaxDistance, NewSky: Boolean); stdcall;
 function GetConfigFreecam: Boolean; stdcall;
 function GetConfigMainCamera: Boolean; stdcall;
@@ -332,22 +336,22 @@ procedure _glTexCoord3f(X,Y,Z : GLFloat; Layer : integer = -1);
 
 const
   CustomModelPath: PChar = 'Data\loc\1.dmd';
-  TIME_STRUCT_PTR    = $09008034;  // [Launcher.exe+34B5F0] - СѓРєР°Р·Р°С‚РµР»СЊ РЅР° РІСЂРµРјСЏ
-  ABSOLUTE_TIME_PTR  = $0538D920;  // [Launcher.exe+34AEF0] - Р°Р±СЃРѕР»СЋС‚РЅРѕРµ РІСЂРµРјСЏ
-  RASSET_HOUR_PTR    = $00749768;  // [Launcher.exe+34B190] - С‡Р°СЃ СЂР°СЃСЃРІРµС‚Р°
-  ZAKAT_HOUR_PTR     = $0074976C;  // [Launcher.exe+34B824] - С‡Р°СЃ Р·Р°РєР°С‚Р°
-  LIGHTING_CHECK_PTR = $090043A4;  // [Launcher.exe+34AEA4] - РїСЂРѕРІРµСЂРєР° РѕСЃРІРµС‰РµРЅРёСЏ
+  TIME_STRUCT_PTR    = $09008034;  // [Launcher.exe+34B5F0] - указатель на время
+  ABSOLUTE_TIME_PTR  = $0538D920;  // [Launcher.exe+34AEF0] - абсолютное время
+  RASSET_HOUR_PTR    = $00749768;  // [Launcher.exe+34B190] - час рассвета
+  ZAKAT_HOUR_PTR     = $0074976C;  // [Launcher.exe+34B824] - час заката
+  LIGHTING_CHECK_PTR = $090043A4;  // [Launcher.exe+34AEA4] - проверка освещения
   
-  // РђРґСЂРµСЃР° СЂРµСЃСѓСЂСЃРѕРІ
-  TEXTURES_PTR       = $09110D60;  // [Launcher.exe+34B8AC] - С‚РµРєСЃС‚СѓСЂС‹
-  MODELS_PTR         = $09110D70;  // [Launcher.exe+34B56C] - РјРѕРґРµР»Рё
+  // Адреса ресурсов
+  TEXTURES_PTR       = $09110D60;  // [Launcher.exe+34B8AC] - текстуры
+  MODELS_PTR         = $09110D70;  // [Launcher.exe+34B56C] - модели
   
-  // РђР»СЊС„Р°-РєРѕРЅСЃС‚Р°РЅС‚С‹
+  // Альфа-константы
   BASE_ALPHA         = 240;        // F0
   FULL_ALPHA         = 255;        // FF
   MINUTE_MULTIPLIER  = 4;
   
-  // РљРѕРЅСЃС‚Р°РЅС‚С‹ РІСЂР°С‰РµРЅРёСЏ РЅРµР±Р°
+  // Константы вращения неба
   SKY_ROTATION_MUL   = 15.0;
   SKY_ROTATION_DIV   = 3600.0;
   SKY_ROTATION_SUB   = 180.0;
@@ -361,6 +365,13 @@ In2DWeAre : boolean = false;
 CurTexture : cardinal = 0;
 
 SettingsLoaded: Boolean = False;
+RA3NumberSelected: Boolean = False;
+  RA3ParentPitch:Single;
+  RA3PitchStack:array[0..63] of Single;
+CHS544Display: Integer;
+RA3NativeKeys: Cardinal;
+RA3FrameDrawn: Boolean = False;
+RA3WheelLogged: Boolean = False;
 LocNum: string = '';
 LocomotiveType: Integer = 822;
 CustomModelLoaded: Boolean = False;
@@ -369,12 +380,12 @@ CustomTextureID: Cardinal = 0;
 
 SystemInitialized: Boolean = False;
   
-// РћРїС‚РёРјРёР·Р°С†РёСЏ РІСЂРµРјРµРЅРё
+// Оптимизация времени
 LastTimeCheck: Cardinal = 0;
-TimeCheckInterval: Cardinal = 300; // СЂР°Р· РІ 100РјСЃ
+TimeCheckInterval: Cardinal = 300; // раз в 100мс
 
-LastFreecamConfigState: Boolean = False;  // РџСЂРµРґС‹РґСѓС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ РёР· РєРѕРЅС„РёРіР°
-FreecamConfigStateInitialized: Boolean = False;  // Р¤Р»Р°Рі РёРЅРёС†РёР°Р»РёР·Р°С†РёРё
+LastFreecamConfigState: Boolean = False;  // Предыдущее состояние из конфига
+FreecamConfigStateInitialized: Boolean = False;  // Флаг инициализации
 
 StationsList: TStringList;
 StationsLoaded: Boolean = False;
@@ -394,11 +405,12 @@ fbo_w, fbo_h, fbo_z : cardinal;
 fbo2 : cardinal;
 
 implementation
-uses Advanced3D, DrawFunc2D, RA3, CheatMenu, BoosterKPD3Runtime, BoosterBLOKRuntime,
+uses RA3Session, Advanced3D, DrawFunc2D, RA3, CheatMenu, BoosterKPD3Runtime, BoosterBLOKRuntime,
      BoosterPrimitives, BoosterKPD3Display, BoosterKLUB, BoosterTrafficRuntime,
-     BoosterStationRuntime, BoosterCHS7, BoosterCHS8, BoosterED4M, BoosterVL85;
+     BoosterStationRuntime, BoosterCHS7, BoosterCHS8, BoosterED4M, BoosterVL85, WeatherFX, FreecamWorldAnchor;
 
 type TAMesh = record
+NativeCabPart,NativeWheel,WeatherBoundary:Boolean;
 Ident : cardinal;
 Mesh : TGLMultyMesh;
 end;
@@ -410,155 +422,50 @@ TScene = record
  Models : array of TSceneMesh;
 end;
 
-// ===== Р”РћР‘РђР’РРўР¬ Р’ РЎР•РљР¦РР® VAR РџР•Р Р•Р” IMPLEMENTATION =====
+// ===== ДОБАВИТЬ В СЕКЦИЮ VAR ПЕРЕД IMPLEMENTATION =====
 var
   LastStationUpdate: Cardinal = 0;
-  StationUpdateInterval: Cardinal = 1000; // РћР±РЅРѕРІР»СЏС‚СЊ РєР°Р¶РґСѓСЋ СЃРµРєСѓРЅРґСѓ
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РІС‹РґРІРёРіР°СЋС‰РµРіРѕСЃСЏ РёРЅС‚РµСЂС„РµР№СЃР°
+  StationUpdateInterval: Cardinal = 1000; // Обновлять каждую секунду
+  // Переменные для выдвигающегося интерфейса
   KeyboardPanelExpanded: Boolean = False;
   KeyboardPanelAnimation: Single = 0.0;
   KeyboardPanelTargetWidth: Single = 0.0;
   LastMousePos: TPoint;
 
   _dlgPressureTm: Cardinal = $00400000 + $8D10738;
-  LastFloatValue: Single = -999.0; // Р”Р»СЏ РѕС‚СЃР»РµР¶РёРІР°РЅРёСЏ РёР·РјРµРЅРµРЅРёР№
+  LastFloatValue: Single = -999.0; // Для отслеживания изменений
   FloatAsInt: Integer;
   FloatStr: string;
 
-    // РџРµСЂРµРјРµРЅРЅС‹Рµ РєРѕРЅС„РёРіСѓСЂР°С†РёРё
-  Config_SAUT: Boolean = True;   // РћС‚РѕР±СЂР°Р¶РµРЅРёРµ СЌР»РµРјРµРЅС‚РѕРІ СЃРєРѕСЂРѕСЃС‚Рё Рё Р»РёРјРёС‚РѕРІ (14, 15, 16)
-  Config_BGSD: Boolean = True;   // РћС‚РѕР±СЂР°Р¶РµРЅРёРµ РѕСЃРЅРѕРІРЅС‹С… РґР°РЅРЅС‹С… (0-13)
-  Config_STUPEN: Boolean = True;  // в†ђ Р”РћР‘РђР’РРўР¬ Р­РўРЈ РЎРўР РћРљРЈ
+    // Переменные конфигурации
+  Config_SAUT: Boolean = True;   // Отображение элементов скорости и лимитов (14, 15, 16)
+  Config_BGSD: Boolean = True;   // Отображение основных данных (0-13)
+  Config_STUPEN: Boolean = True;  // < ДОБАВИТЬ ЭТУ СТРОКУ
 
-  Config_Freecam: Boolean = True;      // Р’РєР»СЋС‡РµРЅ Р»Рё С„СЂРёРєР°Рј
-  Config_MaxDistance: Boolean = True;  // Р’РєР»СЋС‡РµРЅР° Р»Рё РЅР°СЃС‚СЂРѕР№РєР° РґРёСЃС‚Р°РЅС†РёРё
-  Config_MegaRealismCityIndex: Integer = 2; // РРЅРґРµРєСЃ РіРѕСЂРѕРґР° (2 = РњРѕСЃРєРІР°)
+  Config_Freecam: Boolean = True;      // Включен ли фрикам
+  Config_MaxDistance: Boolean = True;  // Включена ли настройка дистанции
+  Config_MegaRealismCityIndex: Integer = 2; // Индекс города (2 = Москва)
 
-  // ===== РќРћР’Р«Р• РџР•Р Р•РњР•РќРќР«Р• Р”Р›РЇ Р¤Р РРљРђРњРђ =====
-  Config_BaseSpeed: Single = 0.0;        // Р‘Р°Р·РѕРІР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ С„СЂРёРєР°РјР°
-  Config_FastSpeed: Single = 2.2;        // Р‘С‹СЃС‚СЂР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ С„СЂРёРєР°РјР° (Shift)
-  Config_TurnSpeed: Single = 1.5;        // РЎРєРѕСЂРѕСЃС‚СЊ РїРѕРІРѕСЂРѕС‚Р° РєР°РјРµСЂС‹
-  Config_MaxVisibleDistance: Integer = 1600; // РњР°РєСЃРёРјР°Р»СЊРЅР°СЏ РґРёСЃС‚Р°РЅС†РёСЏ РІРёРґРёРјРѕСЃС‚Рё
+  // ===== НОВЫЕ ПЕРЕМЕННЫЕ ДЛЯ ФРИКАМА =====
+  Config_BaseSpeed: Single = 0.0;        // Базовая скорость фрикама
+  Config_FastSpeed: Single = 2.2;        // Быстрая скорость фрикама (Shift)
+  Config_TurnSpeed: Single = 1.5;        // Скорость поворота камеры
+  Config_MaxVisibleDistance: Integer = 1600; // Максимальная дистанция видимости
 
-  Config_StepForward: Single;              // Р—РЅР°С‡РµРЅРёРµ stepForward
+  Config_StepForward: Single;              // Значение stepForward
 
   // World sky state is declared in the public compatibility section above.
 
   SkorSharedTextureID: Cardinal = 0;
 
 const
-  PANEL_BASE_WIDTH = 80;      // Р‘Р°Р·РѕРІР°СЏ С€РёСЂРёРЅР° РїР°РЅРµР»Рё
-  PANEL_EXPANDED_WIDTH = 300; // Р Р°СЃС€РёСЂРµРЅРЅР°СЏ С€РёСЂРёРЅР°
-  PANEL_HEIGHT = 200;         // Р’С‹СЃРѕС‚Р° РїР°РЅРµР»Рё
-  PANEL_MARGIN = 10;          // РћС‚СЃС‚СѓРї РѕС‚ РєСЂР°СЏ СЌРєСЂР°РЅР°
-  ANIMATION_SPEED = 8.0;      // РЎРєРѕСЂРѕСЃС‚СЊ Р°РЅРёРјР°С†РёРё
+  PANEL_BASE_WIDTH = 80;      // Базовая ширина панели
+  PANEL_EXPANDED_WIDTH = 300; // Расширенная ширина
+  PANEL_HEIGHT = 200;         // Высота панели
+  PANEL_MARGIN = 10;          // Отступ от края экрана
+  ANIMATION_SPEED = 8.0;      // Скорость анимации
 
-  // === MEGA REALISM: sunrise/sunset data from dateandtime.info ===
-  // For the 15th day of each month, 2026 (local timezone)
-  MEGA_REALISM_CITY_COUNT = 21;
-
-  // Sunrise hour per city per month [cityIndex, month 1..12]
-  // Source: dateandtime.info, 15th of each month, 2026
-  MRSunriseH: array[0..MEGA_REALISM_CITY_COUNT-1, 1..12] of Byte = (
-    (8, 7, 6, 5, 4, 4, 4, 5, 6, 7, 8, 8),     // Kaliningrad
-    (9, 8, 7, 5, 4, 3, 4, 5, 6, 7, 8, 9),     // Sankt-Peterburg
-    (8, 7, 6, 5, 4, 3, 4, 5, 6, 7, 8, 8),     // Moskva
-    (8, 7, 6, 5, 4, 4, 4, 5, 5, 6, 7, 8),     // Voronezh
-    (7, 7, 6, 5, 4, 3, 4, 4, 5, 6, 7, 7),     // Volgograd
-    (8, 7, 6, 5, 4, 4, 4, 5, 5, 6, 7, 8),     // Rostov-na-Donu
-    (8, 7, 6, 4, 3, 3, 3, 4, 5, 6, 7, 8),     // Nizhniy Novgorod
-    (8, 7, 5, 4, 3, 2, 3, 4, 5, 6, 7, 8),     // Kazan
-    (8, 7, 6, 5, 4, 4, 4, 5, 6, 7, 8, 8),     // Samara
-    (9, 8, 7, 6, 5, 4, 4, 5, 6, 7, 8, 9),     // Ufa
-    (9, 8, 7, 5, 4, 4, 4, 5, 6, 7, 8, 9),     // Chelyabinsk
-    (9, 8, 7, 5, 4, 4, 4, 5, 6, 7, 8, 9),     // Ekaterinburg
-    (9, 8, 7, 6, 4, 4, 4, 5, 6, 7, 9, 9),     // Perm
-    (9, 8, 7, 6, 4, 4, 4, 5, 6, 7, 8, 9),     // Omsk
-    (9, 8, 7, 6, 5, 4, 5, 6, 7, 7, 9, 9),     // Novosibirsk
-    (9, 8, 7, 5, 4, 4, 4, 5, 6, 7, 8, 9),     // Krasnoyarsk
-    (9, 8, 7, 6, 5, 4, 4, 5, 6, 7, 8, 9),     // Irkutsk
-    (9, 8, 7, 5, 4, 4, 4, 5, 6, 7, 8, 9),     // Chita
-    (8, 8, 7, 6, 5, 5, 5, 6, 6, 7, 8, 8),     // Blagoveshchensk
-    (8, 8, 7, 6, 5, 4, 5, 5, 6, 7, 8, 8),     // Khabarovsk
-    (8, 8, 7, 6, 5, 5, 5, 6, 6, 7, 8, 8)      // Vladivostok
-  );
-
-  // Sunrise minute per city per month
-  MRSunriseM: array[0..MEGA_REALISM_CITY_COUNT-1, 1..12] of Byte = (
-    (51, 59, 52, 35, 31, 0, 21, 13, 10, 7, 8, 54),     // Kaliningrad
-    (45, 36, 15, 41, 20, 35, 3, 13, 26, 37, 56, 55),    // Sankt-Peterburg
-    (49, 53, 44, 24, 17, 44, 6, 1, 1, 0, 4, 52),        // Moskva
-    (22, 37, 37, 26, 30, 4, 22, 8, 58, 47, 41, 23),     // Voronezh
-    (49, 9, 15, 11, 20, 58, 15, 55, 38, 22, 10, 47),    // Volgograd
-    (3, 25, 33, 32, 44, 24, 40, 17, 58, 39, 24, 0),     // Rostov-na-Donu
-    (26, 29, 19, 57, 48, 14, 36, 33, 35, 35, 41, 31),   // Nizhniy Novgorod
-    (3, 7, 58, 38, 31, 58, 19, 15, 15, 14, 18, 7),      // Kazan
-    (45, 57, 53, 39, 40, 11, 31, 19, 13, 5, 3, 47),     // Samara
-    (30, 37, 30, 13, 9, 38, 59, 51, 48, 45, 46, 33),    // Ufa
-    (10, 17, 9, 50, 45, 13, 34, 28, 26, 23, 26, 13),    // Chelyabinsk
-    (23, 25, 13, 49, 39, 3, 26, 25, 28, 30, 37, 28),    // Ekaterinburg
-    (48, 46, 30, 3, 50, 11, 35, 38, 44, 49, 1, 54),     // Perm
-    (22, 28, 21, 3, 58, 26, 47, 41, 38, 35, 38, 24),    // Omsk
-    (44, 50, 43, 24, 20, 48, 9, 2, 0, 57, 0, 46),       // Novosibirsk
-    (9, 13, 3, 42, 35, 1, 23, 19, 19, 19, 24, 13),      // Krasnoyarsk
-    (5, 18, 17, 5, 7, 40, 59, 45, 36, 27, 23, 5),       // Irkutsk
-    (14, 21, 14, 56, 52, 21, 41, 34, 31, 28, 30, 16),   // Chita
-    (56, 16, 22, 17, 26, 4, 20, 0, 44, 28, 16, 54),     // Blagoveshchensk
-    (46, 7, 13, 9, 19, 57, 13, 52, 36, 19, 6, 44),      // Khabarovsk
-    (41, 10, 24, 30, 49, 32, 46, 17, 51, 25, 4, 36)     // Vladivostok
-  );
-
-  // Sunset hour per city per month
-  MRSunsetH: array[0..MEGA_REALISM_CITY_COUNT-1, 1..12] of Byte = (
-    (16, 17, 18, 19, 20, 21, 21, 20, 18, 17, 16, 16),  // Kaliningrad
-    (16, 17, 19, 20, 21, 22, 22, 20, 19, 17, 16, 15),  // Sankt-Peterburg
-    (16, 17, 18, 19, 20, 21, 21, 20, 18, 17, 16, 15),  // Moskva
-    (16, 17, 18, 19, 20, 20, 20, 19, 18, 17, 16, 16),  // Voronezh
-    (16, 17, 18, 18, 19, 20, 20, 19, 18, 17, 16, 16),  // Volgograd
-    (16, 17, 18, 19, 19, 20, 20, 19, 18, 17, 16, 16),  // Rostov-na-Donu
-    (15, 17, 18, 19, 20, 20, 20, 19, 18, 17, 15, 15),  // Nizhniy Novgorod
-    (15, 16, 17, 18, 19, 20, 20, 19, 18, 16, 15, 15),  // Kazan
-    (16, 17, 18, 19, 20, 21, 20, 20, 18, 17, 16, 16),  // Samara
-    (17, 18, 19, 20, 21, 21, 21, 20, 19, 18, 17, 16),  // Ufa
-    (16, 17, 18, 19, 20, 21, 21, 20, 19, 17, 16, 16),  // Chelyabinsk
-    (16, 17, 18, 20, 21, 21, 21, 20, 19, 17, 16, 16),  // Ekaterinburg
-    (17, 18, 19, 20, 21, 22, 22, 21, 19, 18, 16, 16),  // Perm
-    (17, 18, 19, 20, 21, 21, 21, 20, 19, 18, 17, 16),  // Omsk
-    (17, 18, 19, 20, 21, 22, 21, 21, 19, 18, 17, 16),  // Novosibirsk
-    (16, 17, 18, 19, 20, 21, 21, 20, 19, 17, 16, 16),  // Krasnoyarsk
-    (17, 18, 19, 20, 20, 21, 21, 20, 19, 18, 17, 16),  // Irkutsk
-    (17, 18, 19, 20, 20, 21, 21, 20, 19, 18, 16, 16),  // Chita
-    (17, 18, 19, 19, 20, 21, 21, 20, 19, 18, 17, 17),  // Blagoveshchensk
-    (17, 18, 19, 19, 20, 21, 20, 20, 19, 18, 17, 17),  // Khabarovsk
-    (18, 18, 19, 19, 20, 20, 20, 20, 19, 18, 17, 17)   // Vladivostok
-  );
-
-  // Sunset minute per city per month
-  MRSunsetM: array[0..MEGA_REALISM_CITY_COUNT-1, 1..12] of Byte = (
-    (42, 44, 41, 40, 37, 16, 6, 11, 55, 40, 36, 11),   // Kaliningrad
-    (30, 49, 0, 15, 29, 23, 6, 52, 21, 51, 30, 52),     // Sankt-Peterburg
-    (28, 33, 32, 34, 34, 15, 4, 6, 48, 30, 23, 56),     // Moskva
-    (42, 37, 27, 19, 8, 43, 35, 47, 38, 30, 33, 13),    // Voronezh
-    (33, 22, 6, 52, 36, 6, 0, 17, 15, 13, 22, 6),       // Volgograd
-    (57, 44, 26, 9, 50, 18, 13, 33, 34, 34, 46, 31),    // Rostov-na-Donu
-    (59, 6, 6, 10, 11, 54, 43, 43, 23, 3, 55, 26),      // Nizhniy Novgorod
-    (42, 47, 46, 48, 48, 29, 19, 20, 2, 44, 37, 10),    // Kazan
-    (51, 49, 42, 38, 31, 8, 59, 7, 56, 44, 44, 21),     // Samara
-    (20, 22, 19, 19, 15, 55, 45, 49, 34, 18, 14, 49),   // Ufa
-    (56, 59, 57, 58, 55, 36, 25, 29, 12, 56, 50, 24),   // Chelyabinsk
-    (50, 58, 59, 5, 8, 52, 40, 38, 17, 56, 46, 16),     // Ekaterinburg
-    (0, 12, 17, 26, 32, 19, 6, 0, 35, 11, 57, 25),      // Perm
-    (9, 12, 9, 9, 7, 47, 37, 41, 24, 8, 3, 38),         // Omsk
-    (31, 33, 31, 31, 29, 9, 59, 3, 46, 30, 25, 59),     // Novosibirsk
-    (45, 51, 51, 54, 54, 36, 25, 26, 7, 49, 41, 13),    // Krasnoyarsk
-    (19, 15, 6, 0, 50, 26, 18, 28, 19, 9, 11, 49),      // Irkutsk
-    (3, 5, 2, 2, 58, 38, 29, 33, 17, 2, 57, 32),        // Chita
-    (38, 28, 12, 59, 42, 13, 7, 24, 22, 20, 29, 12),    // Blagoveshchensk
-    (31, 20, 4, 49, 32, 2, 57, 15, 13, 11, 21, 4),      // Khabarovsk
-    (2, 42, 18, 54, 28, 53, 50, 16, 23, 30, 49, 38)     // Vladivostok
-  );
-
-  // РўРёРї РґР»СЏ С…СЂР°РЅРµРЅРёСЏ РёРЅС„РѕСЂРјР°С†РёРё Рѕ СЃС‚Р°РЅС†РёРё
+  // Тип для хранения информации о станции
 type
   TStationInfo = record
     name: string;
@@ -570,6 +477,7 @@ var
   RenderedTex : GlUint;
   MultyCoordOffset : array [1..5] of array [0..3] of GLfloat;
 
+  MeshIndex:array[0..65535] of Cardinal;
   Meshs : array of TAMesh;
   MeshsCount : cardinal = 0;
   OverAllMeshUsed :cardinal = 0;
@@ -581,13 +489,13 @@ var
   mat_shininess : GLfloat = 0.0;
 
   LastStationCheck: Cardinal = 0;
-  StationCheckInterval: Cardinal = 2000; // РєР°Р¶РґС‹Рµ 2 СЃРµРєСѓРЅРґС‹
+  StationCheckInterval: Cardinal = 2000; // каждые 2 секунды
   CachedCurrentStation: string = '';
   CachedNextStation: string = '';
 
 
   KeyDebounceTime: array[0..11] of Cardinal;
-  DebounceInterval: Cardinal = 50; // 50РјСЃ Р·Р°РґРµСЂР¶РєР°
+  DebounceInterval: Cardinal = 50; // 50мс задержка
 
   light_ambient : array [0..3] of GLfloat = ( 0.0, 0.0, 0.0, 1.0 );
   light_diffuse : array [0..3] of GLfloat = ( 1.0, 1.0, 1.0, 1.0 );
@@ -598,17 +506,17 @@ var
   CachedGreenBlockID: Word = 0;
   LightBlockIDsCached: Boolean = False;
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ СЃРІРµС‚РѕС„РѕСЂРѕРІ СЌРєСЃРїРѕСЂС‚РёСЂСѓСЋС‚СЃСЏ РёР· interface РґР»СЏ BoosterTrafficRuntime.
+  // Переменные светофоров экспортируются из interface для BoosterTrafficRuntime.
   HookAddressWritten: Boolean = False;
 
-  // Р“Р»РѕР±Р°Р»СЊРЅС‹Рµ РїРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РѕР±СЂР°Р±РѕС‚РєРё РєРѕРјР°РЅРґ
+  // Глобальные переменные для обработки команд
   LastCommand: string = '';
   CommandBuffer: string = '';
   PointerAddress: Cardinal = $900421C;
   WindowOpenAddress: Cardinal = $00400000 + $4F8D915;
   _dlgPressureAltPtr: Cardinal = $00400000 + $8D10D78;
 
-  // РњР°СЃСЃРёРІС‹ РґР»СЏ РѕС‚СЃР»РµР¶РёРІР°РЅРёСЏ СЃРѕСЃС‚РѕСЏРЅРёР№ РєР»Р°РІРёС€
+  // Массивы для отслеживания состояний клавиш
   PreviousKeyStates: array[0..11] of Byte;
   KeyStatesInitialized: Boolean = False;
 
@@ -616,31 +524,31 @@ var
   MaxDistanceInitialized: Boolean = False;
   OriginalMaxDistancePatched: Boolean = False;
   
-  // Р”Р»СЏ StepForward  
+  // Для StepForward  
   
-  OriginalMaxDistanceValue: Integer = 800; // РЎРѕС…СЂР°РЅСЏРµРј РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРµ Р·РЅР°С‡РµРЅРёРµ
+  OriginalMaxDistanceValue: Integer = 800; // Сохраняем оригинальное значение
 
   blokhookklub: Boolean = False;
 
-  // Р¤Р»Р°РіРё РґР»СЏ РѕР±СЂР°Р±РѕС‚РєРё РєРѕРјР°РЅРґ  
-  statek10: Boolean = False;  // <- Р”РћР‘РђР’РРўР¬ Р­РўРЈ РЎРўР РћРљРЈ
+  // Флаги для обработки команд  
+  statek10: Boolean = False;  // <- ДОБАВИТЬ ЭТУ СТРОКУ
   SavedCommand: string = '';
   CommandCompleted: Boolean = False;
   EnterPressed: Boolean = False;
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РјРѕРґРµР»РµР№
+  // Переменные для моделей
   MyModelID: integer = 0;
   UsavppDisplayModelID: integer = 0;
-  KlubBilIndPModelID: Integer = 0;  // РґР»СЏ klub-bil-ind_p.dmd (||)
-  KlubBilIndBModelID: Integer = 0;  // РґР»СЏ klub-bil-ind_b.dmd (|, l, -)
+  KlubBilIndPModelID: Integer = 0;  // для klub-bil-ind_p.dmd (||)
+  KlubBilIndBModelID: Integer = 0;  // для klub-bil-ind_b.dmd (|, l, -)
   MyTextureID: cardinal = 0;
   UsavppDisplayTextureID: cardinal = 0;
   strelka: integer = 0;
 
   LastKeyboardCheck: Cardinal = 0;
-  KeyboardCheckInterval: Cardinal = 1; // ~60 FPS = РєР°Р¶РґС‹Рµ 16РјСЃ
+  KeyboardCheckInterval: Cardinal = 1; // ~60 FPS = каждые 16мс
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РїРµСЂРµРјРµРЅРЅС‹С…
+  // Переменные переменных
   en_chastota: string = 'x';
   MemoryWritten: Boolean = False;
 
@@ -653,11 +561,11 @@ var
   YellowBlockPosZ: Single = 0.223;
   YellowBlockScale: Single = 0.88999999;
   YellowBlockParamsLoaded: Boolean = False;
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ С„СЂРёРєР°РјС‹. FreecamEnabled С‚РµРїРµСЂСЊ РѕР±СЉСЏРІР»РµРЅ РІ interface
-  // (РЅСѓР¶РµРЅ РёР· RA3Patches), Р·РґРµСЃСЊ РѕСЃС‚Р°РІР»СЏРµРј С‚РѕР»СЊРєРѕ РѕСЃС‚Р°Р»СЊРЅС‹Рµ.
+  // Переменные для фрикамы. FreecamEnabled теперь объявлен в interface
+  // (нужен из RA3Patches), здесь оставляем только остальные.
   FreecamInitialized: Boolean = False;
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РїР°СЂР°РјРµС‚СЂРѕРІ СЃС‚СЂРµР»РєРё
+  // Переменные для параметров стрелки
   ArrowAngle: Single = 150.0;
   ArrowRotation: Single = 90.0;
   ArrowScale: Single = 1.61;
@@ -671,13 +579,13 @@ var
   ArrowKoef: Single = 1.63;
   ArrowParamsLoaded: Boolean = False;
 
-  // ===== РџР•Р Р•РњР•РќРќР«Р• Р”Р›РЇ Р Р•РђР›-РўРђР™Рњ РћР‘РќРћР’Р›Р•РќРРЇ =====
+  // ===== ПЕРЕМЕННЫЕ ДЛЯ РЕАЛ-ТАЙМ ОБНОВЛЕНИЯ =====
   LastArrowParamsCheck: Cardinal = 0;
   ArrowParamsCheckInterval: Cardinal = 500;
   LastBoosterConfigCheck: Cardinal = 0;
-  BoosterConfigCheckInterval: Cardinal = 500; // Р РµР¶Рµ РѕР±РЅРѕРІР»СЏРµРј РЅР°СЃС‚СЂРѕР№РєРё РѕС‚РѕР±СЂР°Р¶РµРЅРёСЏ
+  BoosterConfigCheckInterval: Cardinal = 500; // Реже обновляем настройки отображения
   
-  // РђРґСЂРµСЃР° РєР°РјРµСЂС‹
+  // Адреса камеры
   ADDR_LOOKYAW: Cardinal = $9004398;
   ADDR_LOOKPITCH: Cardinal = $900439C;
   ADDR_X: Cardinal = $9008028;
@@ -685,33 +593,34 @@ var
   ADDR_Z: Cardinal = $9008030;
   FREEMODE_SWITCH_ADDR: Cardinal = $7499E8;
   
-  // РџР°СЂР°РјРµС‚СЂС‹ РґРІРёР¶РµРЅРёСЏ
+  // Параметры движения
   BASE_SPEED: Single = 0.5;
   FAST_SPEED: Single = 2.2;
   TURN_SPEED: Single = 1.5;
   
-  // РЎРѕС…СЂР°РЅРµРЅРЅС‹Рµ РЅР°С‡Р°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ
+  // Сохраненные начальные значения
   InitialYaw, InitialPitch: Single;
   InitialX, InitialY, InitialZ: Single;
   
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РѕР±СЂР°Р±РѕС‚РєРё РєР»Р°РІРёС€
+  // Переменные для обработки клавиш
   LastFreecamToggle: Cardinal = 0;
   LastFreecamDisable: Cardinal = 0;
-  FreecamKeyDelay: Cardinal = 200; // 200РјСЃ Р·Р°РґРµСЂР¶РєР° РјРµР¶РґСѓ РЅР°Р¶Р°С‚РёСЏРјРё
-  MaxDistanceWritten: Boolean = False;  // в†ђ Р”РћР‘РђР’РРўР¬ Р­РўРЈ РЎРўР РћРљРЈ
+  CameraChordHeld:Boolean=False;
+  FreecamKeyDelay: Cardinal = 200; // 200мс задержка между нажатиями
+  MaxDistanceWritten: Boolean = False;  // < ДОБАВИТЬ ЭТУ СТРОКУ
   
-  // РљРѕР»Р»РёР·РёСЏ DMD Рё Free Walk (FreecamCollision/FreecamWalkMode РІ interface)
-  WalkGravityVel: Single = 0.0;       // РІРµСЂС‚РёРєР°Р»СЊРЅР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ РґР»СЏ РіСЂР°РІРёС‚Р°С†РёРё
-  WALK_GRAVITY: Single = 0.03;        // СѓСЃРєРѕСЂРµРЅРёРµ РіСЂР°РІРёС‚Р°С†РёРё Р·Р° РєР°РґСЂ
-  WALK_EYE_HEIGHT: Single = 1.7;      // РІС‹СЃРѕС‚Р° РіР»Р°Р· РЅР°Рґ Р·РµРјР»С‘Р№
-  WALK_PLAYER_RADIUS: Single = 0.3;   // СЂР°РґРёСѓСЃ "С‚РµР»Р°" РґР»СЏ РєРѕР»Р»РёР·РёРё
-  WALK_PLAYER_HEIGHT: Single = 1.8;   // РІС‹СЃРѕС‚Р° "С‚РµР»Р°" РґР»СЏ РєРѕР»Р»РёР·РёРё
+  // Коллизия DMD и Free Walk (FreecamCollision/FreecamWalkMode в interface)
+  WalkGravityVel: Single = 0.0;       // вертикальная скорость для гравитации
+  WALK_GRAVITY: Single = 0.03;        // ускорение гравитации за кадр
+  WALK_EYE_HEIGHT: Single = 1.7;      // высота глаз над землёй
+  WALK_PLAYER_RADIUS: Single = 0.3;   // радиус "тела" для коллизии
+  WALK_PLAYER_HEIGHT: Single = 1.8;   // высота "тела" для коллизии
 
-  // NOP РїР°С‚С‡
+  // NOP патч
   OriginalBytes: array[0..4] of Byte;
   NopBytes: array[0..4] of Byte = ($90, $90, $90, $90, $90);
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ СЃРёСЃС‚РµРјС‹ РґРµРЅСЊ/РЅРѕС‡Рё
+  // Переменные для системы день/ночи
   pisec1TextureID: Cardinal;
   pisec2TextureID: Cardinal;
   skorPrivod1TextureID: Cardinal;
@@ -728,7 +637,7 @@ var
 procedure SyncConfigFromMenu(Freecam, MainCamera, MaxDistance, NewSky: Boolean); stdcall;
 begin
   
-  // РРЎРџР РђР’Р›РЇР•Рњ: РёСЃРїРѕР»СЊР·СѓРµРј РїСЂР°РІРёР»СЊРЅС‹Рµ РїРµСЂРµРјРµРЅРЅС‹Рµ
+  // ИСПРАВЛЯЕМ: используем правильные переменные
   Config_Freecam := Freecam;
   Config_MainCamera := MainCamera;
   Config_MaxDistance := MaxDistance;
@@ -758,129 +667,41 @@ end;
 procedure SyncMegaRealismConfig(MegaRealism: Boolean; CityIndex: Integer); stdcall;
 begin
   Config_MegaRealism := MegaRealism;
-  if (CityIndex >= 0) and (CityIndex < MEGA_REALISM_CITY_COUNT) then
-    Config_MegaRealismCityIndex := CityIndex
-  else
-    Config_MegaRealismCityIndex := 2; // РњРѕСЃРєРІР°
+  Config_MegaRealismCityIndex := MegaRealismValidCity(CityIndex);
 end;
 
-// Р’СЃРїРѕРјРѕРіР°С‚РµР»СЊРЅР°СЏ: РєРѕР»-РІРѕ РґРЅРµР№ РІ РјРµСЃСЏС†Рµ
-function MRDaysInMonth(mo, yr: Integer): Integer;
+// Восход / закат для «Мега реализма» — расчёт и таблицы городов живут в
+// ZDS-Booster\World\BoosterMegaRealism.pas; здесь только привязка к конфигу.
+function IsBoosterRenderNight: Boolean;
 begin
-  case mo of
-    1, 3, 5, 7, 8, 10, 12: Result := 31;
-    4, 6, 9, 11: Result := 30;
-    2: if (yr mod 4 = 0) and ((yr mod 100 <> 0) or (yr mod 400 = 0))
-         then Result := 29 else Result := 28;
-  else
-    Result := 30;
-  end;
+  if Config_MegaRealism then Result := CurrentSolarState.Elevation <= -6
+  else Result := (GetCurrentHour>=21) or (GetCurrentHour<5);
 end;
 
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ РІСЂРµРјСЏ РІРѕСЃС…РѕРґР° РІ РјРёРЅСѓС‚Р°С… РѕС‚ РїРѕР»СѓРЅРѕС‡Рё СЃ РёРЅС‚РµСЂРїРѕР»СЏС†РёРµР№ РїРѕ РґРЅСЋ.
-// Р”Р°РЅРЅС‹Рµ С…СЂР°РЅСЏС‚СЃСЏ РґР»СЏ 15-РіРѕ С‡РёСЃР»Р° РєР°Р¶РґРѕРіРѕ РјРµСЃСЏС†Р°.
-// Р›РёРЅРµР№РЅРѕ РёРЅС‚РµСЂРїРѕР»РёСЂСѓРµРј РјРµР¶РґСѓ Р±Р»РёР¶Р°Р№С€РёРјРё 15-РјРё С‡РёСЃР»Р°РјРё.
+function CurrentSolarState: TSunState;
+begin
+  Result := TodaySun(Config_MegaRealismCityIndex, KlubData.SimulatorSecondsOfDay);
+end;
+
 function GetMegaRealismSunrise: Integer;
-var
-  st: TSystemTime;
-  ci, mo, day, yr: Integer;
-  moA, moB: Integer;
-  valA, valB: Integer;
-  span, offset, dimA: Integer;
 begin
-  GetLocalTime(st);
-  ci := Config_MegaRealismCityIndex;
-  mo := st.wMonth; day := st.wDay; yr := st.wYear;
-  if (ci < 0) or (ci >= MEGA_REALISM_CITY_COUNT) then ci := 2;
-  if (mo < 1) or (mo > 12) then mo := 1;
-  if (day < 1) or (day > 31) then day := 15;
-
-  // РўРѕС‡РЅРѕРµ РїРѕРїР°РґР°РЅРёРµ РЅР° 15-Рµ вЂ” Р±РµР· РёРЅС‚РµСЂРїРѕР»СЏС†РёРё
-  if day = 15 then
-  begin
-    Result := Integer(MRSunriseH[ci, mo]) * 60 + Integer(MRSunriseM[ci, mo]);
-    Exit;
-  end;
-
-  if day < 15 then
-  begin
-    moA := mo - 1; if moA < 1 then moA := 12;
-    moB := mo;
-    dimA := MRDaysInMonth(moA, yr);
-    span := (dimA - 15) + 15;
-    offset := (dimA - 15) + day;
-  end
-  else
-  begin
-    moA := mo;
-    moB := mo + 1; if moB > 12 then moB := 1;
-    dimA := MRDaysInMonth(moA, yr);
-    span := (dimA - 15) + 15;
-    offset := day - 15;
-  end;
-
-  valA := Integer(MRSunriseH[ci, moA]) * 60 + Integer(MRSunriseM[ci, moA]);
-  valB := Integer(MRSunriseH[ci, moB]) * 60 + Integer(MRSunriseM[ci, moB]);
-
-  if span <= 0 then span := 30;
-  Result := valA + Round((valB - valA) * offset / span);
+  Result := MegaRealismSunriseMinutes(Config_MegaRealismCityIndex);
 end;
 
-// Р’РѕР·РІСЂР°С‰Р°РµС‚ РІСЂРµРјСЏ Р·Р°РєР°С‚Р° РІ РјРёРЅСѓС‚Р°С… РѕС‚ РїРѕР»СѓРЅРѕС‡Рё СЃ РёРЅС‚РµСЂРїРѕР»СЏС†РёРµР№ РїРѕ РґРЅСЋ.
 function GetMegaRealismSunset: Integer;
-var
-  st: TSystemTime;
-  ci, mo, day, yr: Integer;
-  moA, moB: Integer;
-  valA, valB: Integer;
-  span, offset, dimA: Integer;
 begin
-  GetLocalTime(st);
-  ci := Config_MegaRealismCityIndex;
-  mo := st.wMonth; day := st.wDay; yr := st.wYear;
-  if (ci < 0) or (ci >= MEGA_REALISM_CITY_COUNT) then ci := 2;
-  if (mo < 1) or (mo > 12) then mo := 1;
-  if (day < 1) or (day > 31) then day := 15;
-
-  if day = 15 then
-  begin
-    Result := Integer(MRSunsetH[ci, mo]) * 60 + Integer(MRSunsetM[ci, mo]);
-    Exit;
-  end;
-
-  if day < 15 then
-  begin
-    moA := mo - 1; if moA < 1 then moA := 12;
-    moB := mo;
-    dimA := MRDaysInMonth(moA, yr);
-    span := (dimA - 15) + 15;
-    offset := (dimA - 15) + day;
-  end
-  else
-  begin
-    moA := mo;
-    moB := mo + 1; if moB > 12 then moB := 1;
-    dimA := MRDaysInMonth(moA, yr);
-    span := (dimA - 15) + 15;
-    offset := day - 15;
-  end;
-
-  valA := Integer(MRSunsetH[ci, moA]) * 60 + Integer(MRSunsetM[ci, moA]);
-  valB := Integer(MRSunsetH[ci, moB]) * 60 + Integer(MRSunsetM[ci, moB]);
-
-  if span <= 0 then span := 30;
-  Result := valA + Round((valB - valA) * offset / span);
+  Result := MegaRealismSunsetMinutes(Config_MegaRealismCityIndex);
 end;
 
 function GetCurrentHour: Integer;
 begin
   try
     Result := PInteger(Pointer($00400000 + $8C08034))^;
-    // РћРіСЂР°РЅРёС‡РёРІР°РµРј Р·РЅР°С‡РµРЅРёРµ РѕС‚ 0 РґРѕ 23
+    // Ограничиваем значение от 0 до 23
     if Result < 0 then Result := 0;
     if Result > 23 then Result := Result mod 24;
   except
-    Result := 12; // РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РґРµРЅСЊ
+    Result := 12; // По умолчанию день
   end;
 end;
 
@@ -897,42 +718,42 @@ begin
   Result := '';
   
   try
-    // РџРѕР»СѓС‡Р°РµРј С…РµРЅРґР» С‚РµРєСѓС‰РµРіРѕ РїСЂРѕС†РµСЃСЃР°
+    // Получаем хендл текущего процесса
     processHandle := GetCurrentProcess();
     
-    // РђРґСЂРµСЃ СЃС‚СЂРѕРєРё РјР°СЂС€СЂСѓС‚Р°
+    // Адрес строки маршрута
     addr := $400000 + $8DD46D7;
     
-    // Р§РёС‚Р°РµРј СЃС‚СЂРѕРєСѓ РёР· РїР°РјСЏС‚Рё
+    // Читаем строку из памяти
     FillChar(buffer, SizeOf(buffer), 0);
     if ReadProcessMemory(processHandle, Pointer(addr), @buffer, 256, bytesRead) then
     begin
-      // РќР°С…РѕРґРёРј РєРѕРЅРµС† СЃС‚СЂРѕРєРё (РїРµСЂРІС‹Р№ РЅСѓР»РµРІРѕР№ СЃРёРјРІРѕР»)
+      // Находим конец строки (первый нулевой символ)
       i := 0;
       while (i < 256) and (buffer[i] <> #0) do
         Inc(i);
       
-      // РџСЂРµРѕР±СЂР°Р·СѓРµРј РІ СЃС‚СЂРѕРєСѓ
+      // Преобразуем в строку
       SetString(fullString, buffer, i);
       
-      // РР·РІР»РµРєР°РµРј РЅР°Р·РІР°РЅРёРµ РґРѕ РїРµСЂРІРѕРіРѕ РѕР±СЂР°С‚РЅРѕРіРѕ СЃР»РµС€Р°
+      // Извлекаем название до первого обратного слеша
       slashPos := Pos('\', fullString);
       if slashPos > 0 then
         Result := Copy(fullString, 1, slashPos - 1)
       else
         Result := fullString;
         
-      //AddToLogFile(EngineLog, 'РќР°Р·РІР°РЅРёРµ РјР°СЂС€СЂСѓС‚Р°: "' + Result + '"');
+      //AddToLogFile(EngineLog, 'Название маршрута: "' + Result + '"');
     end
     else
     begin
-      //AddToLogFile(EngineLog, 'РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ РЅР°Р·РІР°РЅРёРµ РјР°СЂС€СЂСѓС‚Р° РёР· РїР°РјСЏС‚Рё');
+      //AddToLogFile(EngineLog, 'Не удалось прочитать название маршрута из памяти');
     end;
 
   except
     on E: Exception do
     begin
-      //AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїСЂРё РїРѕР»СѓС‡РµРЅРёРё РЅР°Р·РІР°РЅРёСЏ РјР°СЂС€СЂСѓС‚Р°: ' + E.Message);
+      //AddToLogFile(EngineLog, 'Ошибка при получении названия маршрута: ' + E.Message);
       Result := '';
     end;
   end;
@@ -941,7 +762,7 @@ end;
 
 
 
-// ===== РР—РњР•РќРРўР¬ LoadBoosterSkyTextures =====
+// ===== ИЗМЕНИТЬ LoadBoosterSkyTextures =====
 
 procedure DrawSkyLayer(textureID: Cardinal; alpha: Byte; modelID: Word);
 begin
@@ -966,6 +787,8 @@ begin
 end;
 
 
+function RouteRangeMeters:Integer;
+begin Result:=Trunc(maxvisibledistance) end;
 procedure ApplyMaxVisibleDistance; stdcall;
 var
   PatchValue: Single;
@@ -976,64 +799,64 @@ var
   OriginalValue: Integer;
 begin
 
-  // Р’РђР–РќРћ: РєСѓРїРѕР» СЃРЅРёРјР°РµРј Р’РЎР•Р“Р”Рђ, РґРѕ РїСЂРѕРІРµСЂРєРё Config_MaxDistance.
-  // Р‘РµР· СЌС‚РѕРіРѕ РїР°С‚С‡Р° РґР°Р¶Рµ РїСЂРё РІС‹РєР»СЋС‡РµРЅРЅРѕРј MaxVisibleDistance СЋР·РµСЂ РІРёРґРёС‚
-  // РєСѓРїРѕР» 1500Рј, Р° РЅР°С€ ApplyMaxVisibleDistance РїСЂРѕСЃС‚Рѕ С‚РѕРіРґР° РЅРµ Р·Р°РїСѓСЃРєР°Р»СЃСЏ.
+  // ВАЖНО: купол снимаем ВСЕГДА, до проверки Config_MaxDistance.
+  // Без этого патча даже при выключенном MaxVisibleDistance юзер видит
+  // купол 1500м, а наш ApplyMaxVisibleDistance просто тогда не запускался.
   ApplyWorldDomePatch;
 
-  // ===== Р’РЎР•Р“Р”Рђ РЈРЎРўРђРќРђР’Р›РР’РђР•Рњ 800 РџРћ РЈРњРћР›Р§РђРќРР® =====
+  // ===== ВСЕГДА УСТАНАВЛИВАЕМ 800 ПО УМОЛЧАНИЮ =====
   try
     PInteger(Pointer($91D4DD0))^ := 800;
     PSingle(Pointer($00791DD8))^ := 800.0;
   except
   end;
   
-  // РџР РћР’Р•Р РЇР•Рњ Р¤Р›РђР“ Р’РљР›Р®Р§Р•РќРРЇ РЎРРЎРўР•РњР«
+  // ПРОВЕРЯЕМ ФЛАГ ВКЛЮЧЕНИЯ СИСТЕМЫ
   if not Config_MaxDistance then
   begin
-    AddToLogFile(EngineLog, 'MaxVisibleDistance РѕС‚РєР»СЋС‡РµРЅР°, РѕСЃС‚Р°РµС‚СЃСЏ 800');
+    AddToLogFile(EngineLog, 'MaxVisibleDistance отключена, остается 800');
     Exit;
   end;
 
-  // РџСЂРѕРІРµСЂСЏРµРј РёР·РјРµРЅРёР»РѕСЃСЊ Р»Рё СЃРѕСЃС‚РѕСЏРЅРёРµ РјРѕРґСѓР»СЏ
+  // Проверяем изменилось ли состояние модуля
   StateChanged := not MaxDistanceInitialized or (Config_MaxDistance <> LastMaxDistanceState);
   
   if StateChanged then
   begin
-    AddToLogFile(EngineLog, Format('РР·РјРµРЅРµРЅРёРµ СЃРѕСЃС‚РѕСЏРЅРёСЏ MaxVisibleDistance: %s -> %s',
+    AddToLogFile(EngineLog, Format('Изменение состояния MaxVisibleDistance: %s -> %s',
       [BoolToStr(LastMaxDistanceState, True), BoolToStr(Config_MaxDistance, True)]));
   end;
 
   if Config_MaxDistance then
   begin
-    // ===== РњРћР”РЈР›Р¬ Р’РљР›Р®Р§Р•Рќ - РџР РРњР•РќРЇР•Рњ РџРђРўР§ =====
+    // ===== МОДУЛЬ ВКЛЮЧЕН - ПРИМЕНЯЕМ ПАТЧ =====
     if StateChanged then
-      AddToLogFile(EngineLog, 'РџСЂРёРјРµРЅСЏРµРј РїР°С‚С‡ MaxVisibleDistance');
+      AddToLogFile(EngineLog, 'Применяем патч MaxVisibleDistance');
 
     try
-      // РЎРѕС…СЂР°РЅСЏРµРј РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРµ Р·РЅР°С‡РµРЅРёРµ РїСЂРё РїРµСЂРІРѕРј РІРєР»СЋС‡РµРЅРёРё
+      // Сохраняем оригинальное значение при первом включении
       if not OriginalMaxDistancePatched then
       begin
         try
           OriginalValue := PInteger(Pointer($91D4DD0))^;
-          AddToLogFile(EngineLog, 'РЎРѕС…СЂР°РЅРµРЅРѕ РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРµ Р·РЅР°С‡РµРЅРёРµ MaxDistance: ' + IntToStr(OriginalValue));
+          AddToLogFile(EngineLog, 'Сохранено оригинальное значение MaxDistance: ' + IntToStr(OriginalValue));
           OriginalMaxDistancePatched := True;
         except
-          AddToLogFile(EngineLog, 'РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРµ Р·РЅР°С‡РµРЅРёРµ, РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ 800');
+          AddToLogFile(EngineLog, 'Не удалось прочитать оригинальное значение, используется 800');
         end;
       end;
 
-      // РџСЂРёРјРµРЅСЏРµРј РЅР°С€Рµ Р·РЅР°С‡РµРЅРёРµ
+      // Применяем наше значение
       PInteger(Pointer($91D4DD0))^ := Trunc(maxvisibledistance);
 
-      // РџСЂРµРѕР±СЂР°Р·РѕРІР°РЅРёРµ Рё Р·Р°РїРёСЃСЊ float РїРѕ Р°РґСЂРµСЃСѓ 00791DD8
+      // Преобразование и запись float по адресу 00791DD8
       PatchValue := Trunc(maxvisibledistance);
       PatchAddress := Pointer($00791DD8);
       PatchAddress^ := PatchValue;
 
-      // РџР°С‚С‡РёРј РџР•Р Р’РЈР® РёРЅСЃС‚СЂСѓРєС†РёСЋ РєСѓР»СЊС‚РёРЅРіР° вЂ” fcomp [0x4942CC] РїРѕ $492258.
-      // РџРµСЂРµРЅР°РїСЂР°РІР»СЏРµРј С‡С‚РµРЅРёРµ float'Р° СЃ РѕСЂРёРіРёРЅР°Р»СЊРЅРѕР№ РєРѕРЅСЃС‚Р°РЅС‚С‹ 700.0 РЅР° РЅР°С€
-      // Р±СѓС„РµСЂ $00791DD8 РєСѓРґР° Р·Р°РїРёСЃР°РЅ maxvisibledistance.
+      // Патчим ПЕРВУЮ инструкцию культинга — fcomp [0x4942CC] по $492258.
+      // Перенаправляем чтение float'а с оригинальной константы 700.0 на наш
+      // буфер $00791DD8 куда записан maxvisibledistance.
       InstructionAddress := Pointer($492258);
 
       if VirtualProtect(InstructionAddress, 6, PAGE_EXECUTE_READWRITE, @OldProtect) then
@@ -1047,11 +870,11 @@ begin
         VirtualProtect(Pointer($492258), 6, OldProtect, @OldProtect);
       end;
 
-      // РџР°С‚С‡РёРј Р’РўРћР РЈР® РёРЅСЃС‚СЂСѓРєС†РёСЋ РєСѓР»СЊС‚РёРЅРіР° вЂ” fcomp [0x4942CC] РїРѕ $492076.
-      // Р‘РµР· СЌС‚РѕРіРѕ РїР°С‚С‡Р° РѕСЃС‚Р°РІР°Р»СЃСЏ В«РєСѓРїРѕР»В» 700Рј: РѕРґРёРЅ РёР· РґРІСѓС… fcomp РІСЃС‘ СЂР°РІРЅРѕ
-      // СЃСЂР°РІРЅРёРІР°Р» РґРёСЃС‚Р°РЅС†РёСЋ СЃ РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рј 700.0 Рё СЂРµР·Р°Р» СЂРµРЅРґРµСЂ.
-      // Р”РёР·Р°СЃРј РёРіСЂС‹:  fld [ebp-0x18]; fcomp [0x4942cc]; ja skip
-      // Р”СѓР±Р»РёСЂСѓРµРј С‚РѕС‚ Р¶Рµ D8 1D D8 1D 79 00, С‡С‚Рѕ Рё РґР»СЏ $492258.
+      // Патчим ВТОРУЮ инструкцию культинга — fcomp [0x4942CC] по $492076.
+      // Без этого патча оставался «купол» 700м: один из двух fcomp всё равно
+      // сравнивал дистанцию с оригинальным 700.0 и резал рендер.
+      // Дизасм игры:  fld [ebp-0x18]; fcomp [0x4942cc]; ja skip
+      // Дублируем тот же D8 1D D8 1D 79 00, что и для $492258.
       InstructionAddress := Pointer($492076);
 
       if VirtualProtect(InstructionAddress, 6, PAGE_EXECUTE_READWRITE, @OldProtect) then
@@ -1065,35 +888,35 @@ begin
         VirtualProtect(Pointer($492076), 6, OldProtect, @OldProtect);
       end;
 
-      // РљСѓРїРѕР» СѓР¶Рµ СЃРЅСЏР»Рё РІ ApplyDomePatch РІС‹С€Рµ вЂ” Р·РґРµСЃСЊ РїРѕРІС‚РѕСЂСЏС‚СЊ РЅРµ РЅР°РґРѕ.
+      // Купол уже сняли в ApplyDomePatch выше — здесь повторять не надо.
       if StateChanged then
-        AddToLogFile(EngineLog, 'MaxVisibleDistance СѓСЃС‚Р°РЅРѕРІР»РµРЅР°: ' + IntToStr(Config_MaxVisibleDistance));
+        AddToLogFile(EngineLog, 'MaxVisibleDistance установлена: ' + IntToStr(Trunc(maxvisibledistance)));
         
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° СѓСЃС‚Р°РЅРѕРІРєРё MaxVisibleDistance: ' + E.Message);
+        AddToLogFile(EngineLog, 'Ошибка установки MaxVisibleDistance: ' + E.Message);
     end;
   end
   else
   begin
-    // ===== РњРћР”РЈР›Р¬ Р’Р«РљР›Р®Р§Р•Рќ - Р’РћРЎРЎРўРђРќРђР’Р›РР’РђР•Рњ РћР РР“РРќРђР› =====
+    // ===== МОДУЛЬ ВЫКЛЮЧЕН - ВОССТАНАВЛИВАЕМ ОРИГИНАЛ =====
     if StateChanged then
     begin
-      AddToLogFile(EngineLog, 'Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ MaxVisibleDistance: 800');
+      AddToLogFile(EngineLog, 'Восстанавливаем оригинальные значения MaxVisibleDistance: 800');
       
       try
-        // Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј СЃС‚Р°РЅРґР°СЂС‚РЅРѕРµ Р·РЅР°С‡РµРЅРёРµ 800
+        // Восстанавливаем стандартное значение 800
         PInteger(Pointer($91D4DD0))^ := 800;
 
-        // Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј float
+        // Восстанавливаем float
         PatchValue := 800.0;
         PatchAddress := Pointer($00791DD8);
         PatchAddress^ := PatchValue;
 
-        // Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Р№ Р°РґСЂРµСЃ РІ РёРЅСЃС‚СЂСѓРєС†РёСЏС….
-        // РћСЂРёРіРёРЅР°Р»: fcomp dword ptr [0x4942CC] = 700.0f.
-        // (Р’ РїСЂРµРґС‹РґСѓС‰РµР№ РІРµСЂСЃРёРё С‚СѓС‚ Р±С‹Р»Р° РѕРїРµС‡Р°С‚РєР° $00942CC Р±РµР· РІРµРґСѓС‰РµРіРѕ 4 вЂ”
-        //  РѕРЅР° РїРёСЃР°Р»Р° Р±РёС‚С‹Р№ Р°РґСЂРµСЃ Рё РёРіСЂР° Р±С‹ РєСЂР°С€РёР»Р°СЃСЊ РїСЂРё РІС‹РєР»СЋС‡РµРЅРёРё.)
+        // Восстанавливаем оригинальный адрес в инструкциях.
+        // Оригинал: fcomp dword ptr [0x4942CC] = 700.0f.
+        // (В предыдущей версии тут была опечатка $00942CC без ведущего 4 —
+        //  она писала битый адрес и игра бы крашилась при выключении.)
         InstructionAddress := Pointer($492258);
 
         if VirtualProtect(InstructionAddress, 6, PAGE_EXECUTE_READWRITE, @OldProtect) then
@@ -1102,13 +925,13 @@ begin
           Inc(InstructionAddress);
           InstructionAddress^ := $1D;
           Inc(InstructionAddress);
-          PDWORD(InstructionAddress)^ := $004942CC; // РѕСЂРёРіРёРЅР°Р»СЊРЅР°СЏ РєРѕРЅСЃС‚Р°РЅС‚Р° 700.0f
+          PDWORD(InstructionAddress)^ := $004942CC; // оригинальная константа 700.0f
 
           VirtualProtect(Pointer($492258), 6, OldProtect, @OldProtect);
         end;
 
-        // Р РІС‚РѕСЂР°СЏ fcomp-РёРЅСЃС‚СЂСѓРєС†РёСЏ вЂ” РµС‘ РјС‹ С‚РѕР¶Рµ С‚РµРїРµСЂСЊ РїР°С‚С‡РёРј, С‚Р°Рє С‡С‚Рѕ
-        // РїСЂРё РІС‹РєР»СЋС‡РµРЅРёРё РґРѕР»Р¶РЅР° РІРµСЂРЅСѓС‚СЊСЃСЏ Рє РѕСЂРёРіРёРЅР°Р»СЊРЅРѕРјСѓ [0x4942CC].
+        // И вторая fcomp-инструкция — её мы тоже теперь патчим, так что
+        // при выключении должна вернуться к оригинальному [0x4942CC].
         InstructionAddress := Pointer($492076);
 
         if VirtualProtect(InstructionAddress, 6, PAGE_EXECUTE_READWRITE, @OldProtect) then
@@ -1122,16 +945,16 @@ begin
           VirtualProtect(Pointer($492076), 6, OldProtect, @OldProtect);
         end;
 
-        AddToLogFile(EngineLog, 'MaxVisibleDistance РѕС‚РєР»СЋС‡РµРЅР°, РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРѕ: 800');
+        AddToLogFile(EngineLog, 'MaxVisibleDistance отключена, восстановлено: 800');
         
       except
         on E: Exception do
-          AddToLogFile(EngineLog, 'РћС€РёР±РєР° РІРѕСЃСЃС‚Р°РЅРѕРІР»РµРЅРёСЏ MaxVisibleDistance: ' + E.Message);
+          AddToLogFile(EngineLog, 'Ошибка восстановления MaxVisibleDistance: ' + E.Message);
       end;
     end;
   end;
   
-  // РћР±РЅРѕРІР»СЏРµРј СЃРѕСЃС‚РѕСЏРЅРёРµ
+  // Обновляем состояние
   LastMaxDistanceState := Config_MaxDistance;
   MaxDistanceInitialized := True;
 end;
@@ -1143,7 +966,7 @@ var
   ColonPos: Integer;
   OldDecimalSep: Char;
 begin
-  // РЈСЃС‚Р°РЅР°РІР»РёРІР°РµРј Р·РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+  // Устанавливаем значения по умолчанию
   Config_Freecam := False;
   Config_MainCamera := True;
   Config_MaxDistance := True;
@@ -1157,16 +980,16 @@ begin
 
   if not FileExists('zdbooster.cfg') then
   begin
-    AddToLogFile(EngineLog, 'zdbooster.cfg РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј Р·РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ');
+    AddToLogFile(EngineLog, 'zdbooster.cfg не найден, используем значения по умолчанию');
     Exit;
   end;
 
-  // РџСЂРёРЅСѓРґРёС‚РµР»СЊРЅРѕ РїР°СЂСЃРёРј СЃ С‚РѕС‡РєРѕР№ вЂ” РЅР° СЂСѓСЃСЃРєРѕР№ Р»РѕРєР°Р»Рё StrToFloat('0.5') РїР°РґР°РµС‚,
-  // РІСЃРµ СЃР»Р°Р№РґРµСЂС‹ С‚РёС…Рѕ СЃР±СЂР°СЃС‹РІР°Р»РёСЃСЊ РІ РґРµС„РѕР»С‚ РїСЂРё РєР°Р¶РґРѕРј СЃС‚Р°СЂС‚Рµ.
+  // Принудительно парсим с точкой — на русской локали StrToFloat('0.5') падает,
+  // все слайдеры тихо сбрасывались в дефолт при каждом старте.
   OldDecimalSep := DecimalSeparator;
   DecimalSeparator := '.';
   try
-    AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР—РљРђ РљРћРќР¤РР“Рђ РџР Р РЎРўРђР РўР• ===');
+    AddToLogFile(EngineLog, '=== ЗАГРУЗКА КОНФИГА ПРИ СТАРТЕ ===');
     AssignFile(F, 'zdbooster.cfg');
     Reset(F);
     
@@ -1180,11 +1003,11 @@ begin
         Key := Trim(Copy(Line, 1, ColonPos - 1));
         Value := Trim(Copy(Line, ColonPos + 1, Length(Line)));
         
-        // РЎРѕСЃС‚РѕСЏРЅРёСЏ РјРѕРґСѓР»РµР№
+        // Состояния модулей
         if Key = 'freecam' then
         begin
           Config_Freecam := (Value = '1');
-          AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶РµРЅ freecam: ' + BoolToStr(Config_Freecam, True));
+          AddToLogFile(EngineLog, 'Загружен freecam: ' + BoolToStr(Config_Freecam, True));
         end
         else if Key = 'main_camera' then
           Config_MainCamera := (Value = '1')
@@ -1196,12 +1019,12 @@ begin
           newsky := Config_NewSky;
         end
         
-        // Р—РЅР°С‡РµРЅРёСЏ СЃР»Р°Р№РґРµСЂРѕРІ
+        // Значения слайдеров
         else if Key = 'basespeed' then
         begin
           try
             MenuFreecamBaseSpeed := StrToFloat(StringReplace(Value, ',', '.', [rfReplaceAll]));
-            AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶РµРЅ basespeed: ' + FloatToStr(MenuFreecamBaseSpeed));
+            AddToLogFile(EngineLog, 'Загружен basespeed: ' + FloatToStr(MenuFreecamBaseSpeed));
           except
             MenuFreecamBaseSpeed := 0.5;
           end;
@@ -1210,7 +1033,7 @@ begin
         begin
           try
             MenuFreecamFastSpeed := StrToFloat(StringReplace(Value, ',', '.', [rfReplaceAll]));
-            AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶РµРЅ fastspeed: ' + FloatToStr(MenuFreecamFastSpeed));
+            AddToLogFile(EngineLog, 'Загружен fastspeed: ' + FloatToStr(MenuFreecamFastSpeed));
           except
             MenuFreecamFastSpeed := 2.0;
           end;
@@ -1243,13 +1066,13 @@ begin
     end;
     CloseFile(F);
     
-    AddToLogFile(EngineLog, Format('РљРѕРЅС„РёРі Р·Р°РіСЂСѓР¶РµРЅ: freecam=%s, basespeed=%.2f, fastspeed=%.2f',
+    AddToLogFile(EngineLog, Format('Конфиг загружен: freecam=%s, basespeed=%.2f, fastspeed=%.2f',
       [BoolToStr(Config_Freecam, True), MenuFreecamBaseSpeed, MenuFreecamFastSpeed]));
 
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё РєРѕРЅС„РёРіР°: ' + E.Message);
+      AddToLogFile(EngineLog, 'Ошибка загрузки конфига: ' + E.Message);
       try CloseFile(F); except end;
     end;
   end;
@@ -1259,7 +1082,7 @@ end;
 var
   LastProcessTime: Cardinal = 0;
   ModuleIndex: Integer = 0;
-  ConfigLoadedAtStartup: Boolean = False;  // Р”РћР‘РђР’РРўР¬ Р­РўРЈ РџР•Р Р•РњР•РќРќРЈР®
+  ConfigLoadedAtStartup: Boolean = False;  // ДОБАВИТЬ ЭТУ ПЕРЕМЕННУЮ
 
 procedure ProcessAllModules;
 var
@@ -1269,18 +1092,18 @@ const
 begin
   currentTime := timeGetTime;
   
-  // === Р—РђР“Р РЈР–РђР•Рњ РљРћРќР¤РР“ РўРћР›Р¬РљРћ РћР”РРќ Р РђР— РџР Р РџР•Р Р’РћРњ Р’Р«Р—РћР’Р• ===
+  // === ЗАГРУЖАЕМ КОНФИГ ТОЛЬКО ОДИН РАЗ ПРИ ПЕРВОМ ВЫЗОВЕ ===
   if not ConfigLoadedAtStartup then
   begin
     LoadConfigAtStartup;
     ConfigLoadedAtStartup := True;
-    AddToLogFile(EngineLog, 'РљРѕРЅС„РёРі Р·Р°РіСЂСѓР¶РµРЅ РїСЂРё СЃС‚Р°СЂС‚Рµ СЃРёСЃС‚РµРјС‹');
+    AddToLogFile(EngineLog, 'Конфиг загружен при старте системы');
   end;
   
   LastProcessTime := currentTime;
 
-  // РћР±СЂР°Р±Р°С‚С‹РІР°РµРј РјРѕРґСѓР»Рё РїРѕ РѕС‡РµСЂРµРґРё (round-robin)
-  // ProcessFreecam СѓР±СЂР°РЅ вЂ” РІС‹Р·С‹РІР°РµС‚СЃСЏ РєР°Р¶РґС‹Р№ РєР°РґСЂ РёР· EngineMainDraw
+  // Обрабатываем модули по очереди (round-robin)
+  // ProcessFreecam убран — вызывается каждый кадр из EngineMainDraw
   case ModuleIndex of
     0: ProcessStepForwardConfig;
     1: ApplyMaxVisibleDistance;
@@ -1327,14 +1150,14 @@ var
   klubFlag: Byte;
   currentLocType: Integer;
   
-  // РџСѓС‚Рё Рє С„Р°Р№Р»Р°Рј
+  // Пути к файлам
   kolparaModelPath, kolparaTexturePath: string;
   klubModelPath, klubTexturePath, klubTexture2Path: string;
-  klubBilVPssPath: string;  // РќРѕРІС‹Р№ СЌР»РµРјРµРЅС‚
+  klubBilVPssPath: string;  // Новый элемент
   pantoPodstavkaPath, pantoSkiPath, pantoLever2BotPath, pantoLever2TopPath: string;
   pantoLever1BotPath, pantoLever1TopPath, pantoTexturePath: string;
   
-  // РџСѓС‚Рё Рє РЅРѕРІС‹Рј РјРѕРґРµР»СЏРј
+  // Пути к новым моделям
   skorPrivod1Path, skorPrivod2Path: string;
   pisec1Path, pisec2Path: string;
   strelkaSkorPath, strelkaSkorTimePath: string;
@@ -1344,55 +1167,55 @@ var
   SkorTextureID: Cardinal;
   skorModelOffset, skorTextureOffset: Cardinal;
 
-  // РџСѓС‚Рё Рє LS РјРѕРґРµР»СЏРј
+  // Пути к LS моделям
   lsPath, lsBPath, lsKPath, lsKzhPath, lsZPath, lsZhPath: string;
   lsTexturePath: string;
   
-  // РџСѓС‚Рё Рє KLUB_LS РјРѕРґРµР»СЏРј
+  // Пути к KLUB_LS моделям
   klubLsPath, klubLsBPath, klubLsKPath, klubLsKzhPath, klubLsZPath, klubLsZhPath: string;
   
-  // ID Р·Р°РіСЂСѓР¶РµРЅРЅС‹С… СЂРµСЃСѓСЂСЃРѕРІ
+  // ID загруженных ресурсов
   KolparaModelID, KolparaTextureID: Integer;
   KlubModelID, KlubTextureID, KlubTexture2ID: Cardinal;
-  KlubBilVPssID: Integer;  // ID РґР»СЏ РЅРѕРІРѕРіРѕ СЌР»РµРјРµРЅС‚Р°
+  KlubBilVPssID: Integer;  // ID для нового элемента
   PantoPodstavkaID, PantoSkiID, PantoLever2BotID, PantoLever2TopID: Integer;
   PantoLever1BotID, PantoLever1TopID, PantoTextureID: Integer;
   
-  // ID РЅРѕРІС‹С… РјРѕРґРµР»РµР№
+  // ID новых моделей
   SkorPrivod1ID, SkorPrivod2ID: Integer;
   Pisec1ID, Pisec2ID: Integer;
   StrelkaSkorID, StrelkaSkorTimeID: Integer;
   
-  // ID РґР»СЏ LS РјРѕРґРµР»РµР№
+  // ID для LS моделей
   LsID, LsBID, LsKID, LsKzhID, LsZID, LsZhID: Integer;
   LsTextureID: Integer;
   
-  // ID РґР»СЏ KLUB_LS РјРѕРґРµР»РµР№
+  // ID для KLUB_LS моделей
   KlubLsID, KlubLsBID, KlubLsKID, KlubLsKzhID, KlubLsZID, KlubLsZhID: Integer;
   
-  // РђРґСЂРµСЃР° РїР°РјСЏС‚Рё
+  // Адреса памяти
   baseStructAddr: Cardinal;
   modelAddr, textureAddr: Pointer;
   OldProtect: DWORD;
   
-  // РћС„С„СЃРµС‚С‹ РґР»СЏ СЂР°Р·РЅС‹С… Р»РѕРєРѕРјРѕС‚РёРІРѕРІ
+  // Оффсеты для разных локомотивов
   klubBilOffset: Cardinal;
-  klubBilVPssOffset: Cardinal;  // РћС„С„СЃРµС‚ РґР»СЏ РЅРѕРІРѕРіРѕ СЌР»РµРјРµРЅС‚Р°
+  klubBilVPssOffset: Cardinal;  // Оффсет для нового элемента
   pantoPodstavkaOffset, pantoSkiOffset, pantoLever2BotOffset: Cardinal;
   pantoLever2TopOffset, pantoLever1BotOffset, pantoLever1TopOffset: Cardinal;
   
-  // РћС„С„СЃРµС‚С‹ РґР»СЏ РЅРѕРІС‹С… РјРѕРґРµР»РµР№
+  // Оффсеты для новых моделей
   skorPrivod1Offset, skorPrivod2Offset: Cardinal;
   pisec1Offset, pisec2Offset: Cardinal;
   strelkaSkorOffset, strelkaSkorTimeOffset: Cardinal;
   
-  // РћС„С„СЃРµС‚С‹ РґР»СЏ LS РјРѕРґРµР»РµР№
+  // Оффсеты для LS моделей
   lsOffset, lsBOffset, lsKOffset, lsKzhOffset, lsZOffset, lsZhOffset: Cardinal;
   
-  // KLUB_LS РѕС„С„СЃРµС‚С‹
+  // KLUB_LS оффсеты
   klubLsOffset, klubLsBOffset, klubLsKOffset, klubLsKzhOffset, klubLsZOffset, klubLsZhOffset: Cardinal;
   
-  // РћС„С„СЃРµС‚С‹ РґР»СЏ С‚РµРєСЃС‚СѓСЂ
+  // Оффсеты для текстур
   kolparaTextureOffset, klubBilTextureOffset, klubBil2TextureOffset: Cardinal;
   pantoTextureOffset, lsTextureOffset: Cardinal;
   
@@ -1405,14 +1228,14 @@ begin
     Exit;
   end;
 
-  // Р§РёС‚Р°РµРј РЅР°СЃС‚СЂРѕР№РєРё
+  // Читаем настройки
   LocNum := '068';
   LocomotiveType := 822;
-  AddToLogFile(EngineLog, 'РЈСЃС‚Р°РЅРѕРІР»РµРЅС‹ Р·РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ: LocNum=' + LocNum + ', LocomotiveType=' + IntToStr(LocomotiveType));
+  AddToLogFile(EngineLog, 'Установлены значения по умолчанию: LocNum=' + LocNum + ', LocomotiveType=' + IntToStr(LocomotiveType));
 
   if FileExists('settings.ini') then
   begin
-    AddToLogFile(EngineLog, 'РќР°Р№РґРµРЅ С„Р°Р№Р» settings.ini, С‡РёС‚Р°РµРј РЅР°СЃС‚СЂРѕР№РєРё...');
+    AddToLogFile(EngineLog, 'Найден файл settings.ini, читаем настройки...');
     try
       AssignFile(f, 'settings.ini');
       Reset(f);
@@ -1431,89 +1254,91 @@ begin
           if paramName = 'locnum' then
           begin
             LocNum := paramValue;
-            AddToLogFile(EngineLog, 'РџСЂРѕС‡РёС‚Р°РЅ LocNum: ' + LocNum);
+            AddToLogFile(EngineLog, 'Прочитан LocNum: ' + LocNum);
           end
           else if paramName = 'locomotivetype' then
           begin
             LocomotiveType := StrToInt(paramValue);
-            AddToLogFile(EngineLog, 'РџСЂРѕС‡РёС‚Р°РЅ LocomotiveType: ' + IntToStr(LocomotiveType));
+            AddToLogFile(EngineLog, 'Прочитан LocomotiveType: ' + IntToStr(LocomotiveType));
           end;
         end;
       end;
+      RA3NumberSelected := IsRA3Session and SelectedRA3(LocomotiveType,LocNum);
+      if RA3NumberSelected then AddToLogFile(EngineLog,'RA3 selector: native 01801');
       CloseFile(f);
-      AddToLogFile(EngineLog, 'settings.ini СѓСЃРїРµС€РЅРѕ РїСЂРѕС‡РёС‚Р°РЅ');
+      AddToLogFile(EngineLog, 'settings.ini успешно прочитан');
     except
       on E: Exception do
       begin
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ settings.ini: ' + E.Message);
+        AddToLogFile(EngineLog, 'Ошибка чтения settings.ini: ' + E.Message);
         try CloseFile(f); except end;
       end;
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, 'Р¤Р°Р№Р» settings.ini РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј Р·РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ');
+    AddToLogFile(EngineLog, 'Файл settings.ini не найден, используем значения по умолчанию');
   end;
 
-  // Р—Р°РіСЂСѓР¶Р°РµРј РёРЅРґРёРєР°С‚РѕСЂС‹
-  AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј РёРЅРґРёРєР°С‚РѕСЂРЅС‹Рµ РјРѕРґРµР»Рё...');
+  // Загружаем индикаторы
+  AddToLogFile(EngineLog, 'Загружаем индикаторные модели...');
   if KlubBilIndPModelID = 0 then
   begin
     KlubBilIndPModelID := LoadModel('booster\klub-bil-ind_p.dmd', 0, False);
     if KlubBilIndPModelID > 0 then
-      AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶РµРЅ klub-bil-ind_p.dmd, ID: ' + IntToStr(KlubBilIndPModelID))
+      AddToLogFile(EngineLog, 'Загружен klub-bil-ind_p.dmd, ID: ' + IntToStr(KlubBilIndPModelID))
     else
-      AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ klub-bil-ind_p.dmd');
+      AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить klub-bil-ind_p.dmd');
   end;
   if KlubBilIndBModelID = 0 then
   begin
     KlubBilIndBModelID := LoadModel('booster\klub-bil-ind_b.dmd', 0, False);
     if KlubBilIndBModelID > 0 then
-      AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶РµРЅ klub-bil-ind_b.dmd, ID: ' + IntToStr(KlubBilIndBModelID))
+      AddToLogFile(EngineLog, 'Загружен klub-bil-ind_b.dmd, ID: ' + IntToStr(KlubBilIndBModelID))
     else
-      AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ klub-bil-ind_b.dmd');
+      AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить klub-bil-ind_b.dmd');
   end;
   
-  // РћРїСЂРµРґРµР»СЏРµРј С‚РёРї Р»РѕРєРѕРјРѕС‚РёРІР° Рё РѕС„С„СЃРµС‚С‹
+  // Определяем тип локомотива и оффсеты
   currentLocType := GetLocomotiveTypeFromMemory;
-  AddToLogFile(EngineLog, 'РўРёРї Р»РѕРєРѕРјРѕС‚РёРІР° РёР· РїР°РјСЏС‚Рё: ' + IntToStr(currentLocType));
+  AddToLogFile(EngineLog, 'Тип локомотива из памяти: ' + IntToStr(currentLocType));
   
-  locFolder := GetLocomotiveFolder(LocomotiveType);
-  AddToLogFile(EngineLog, 'РџР°РїРєР° Р»РѕРєРѕРјРѕС‚РёРІР°: ' + locFolder);
+  if RA3NumberSelected then locFolder:='ra3' else locFolder := GetLocomotiveFolder(LocomotiveType);
+  AddToLogFile(EngineLog, 'Папка локомотива: ' + locFolder);
   
   directoryPath := 'data\' + locFolder + '\' + LocNum + '\';
-  AddToLogFile(EngineLog, 'РџСѓС‚СЊ Рє РґРёСЂРµРєС‚РѕСЂРёРё: ' + directoryPath);
+  AddToLogFile(EngineLog, 'Путь к директории: ' + directoryPath);
 
-  // РџСЂРѕРІРµСЂСЏРµРј СЃСѓС‰РµСЃС‚РІРѕРІР°РЅРёРµ РєР°СЃС‚РѕРјРЅРѕР№ РїР°РїРєРё
+  // Проверяем существование кастомной папки
   hasCustomLoc := DirectoryExists(directoryPath + 'loc');
-  AddToLogFile(EngineLog, 'РџСЂРѕРІРµСЂРєР° РїР°РїРєРё loc: ' + directoryPath + 'loc');
-  AddToLogFile(EngineLog, 'РџР°РїРєР° loc СЃСѓС‰РµСЃС‚РІСѓРµС‚: ' + BoolToStr(hasCustomLoc, True));
+  AddToLogFile(EngineLog, 'Проверка папки loc: ' + directoryPath + 'loc');
+  AddToLogFile(EngineLog, 'Папка loc существует: ' + BoolToStr(hasCustomLoc, True));
   
   if not hasCustomLoc then
   begin
-    AddToLogFile(EngineLog, 'РљР°СЃС‚РѕРјРЅР°СЏ РїР°РїРєР° loc РЅРµ РЅР°Р№РґРµРЅР°, Р·Р°РІРµСЂС€Р°РµРј Р·Р°РіСЂСѓР·РєСѓ');
+    AddToLogFile(EngineLog, 'Кастомная папка loc не найдена, завершаем загрузку');
     SettingsLoaded := True;
     Exit;
   end;
   
-  // Р’С‹С‡РёСЃР»СЏРµРј РѕС„С„СЃРµС‚С‹ РІ Р·Р°РІРёСЃРёРјРѕСЃС‚Рё РѕС‚ С‚РёРїР° Р»РѕРєРѕРјРѕС‚РёРІР°
-  AddToLogFile(EngineLog, 'Р’С‹С‡РёСЃР»СЏРµРј РѕС„С„СЃРµС‚С‹ РґР»СЏ С‚РёРїР° Р»РѕРєРѕРјРѕС‚РёРІР°: ' + IntToStr(currentLocType));
+  // Вычисляем оффсеты в зависимости от типа локомотива
+  AddToLogFile(EngineLog, 'Вычисляем оффсеты для типа локомотива: ' + IntToStr(currentLocType));
 
-pisec1Offset := 10;         // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 6
-pisec2Offset := 12;         // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 7
-skorPrivod1Offset := 14;    // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 8
-skorPrivod2Offset := 16;    // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 9
-strelkaSkorOffset := 6;   // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 10
-strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
+pisec1Offset := 10;         // < Десятичное 6
+pisec2Offset := 12;         // < Десятичное 7
+skorPrivod1Offset := 14;    // < Десятичное 8
+skorPrivod2Offset := 16;    // < Десятичное 9
+strelkaSkorOffset := 6;   // < Десятичное 10
+strelkaSkorTimeOffset := 8; // < Десятичное 12
 
   case currentLocType of
-    23152: begin // 2Р­РЎ5Рљ
-      AddToLogFile(EngineLog, 'РќР°СЃС‚СЂРѕР№РєР° РѕС„С„СЃРµС‚РѕРІ РґР»СЏ 2Р­РЎ5Рљ');
-      // РћСЃРЅРѕРІРЅС‹Рµ РѕС„С„СЃРµС‚С‹
+    23152: begin // 2ЭС5К
+      AddToLogFile(EngineLog, 'Настройка оффсетов для 2ЭС5К');
+      // Основные оффсеты
       klubBilOffset := $5A;
-      klubBilVPssOffset := $00;  // TODO: СѓСЃС‚Р°РЅРѕРІРёС‚СЊ РїСЂР°РІРёР»СЊРЅС‹Р№ РѕС„С„СЃРµС‚
+      klubBilVPssOffset := $00;  // TODO: установить правильный оффсет
       
-      // РџР°РЅС‚РѕРіСЂР°С„С‹
+      // Пантографы
       pantoPodstavkaOffset := $38;
       pantoSkiOffset := $3A;
       pantoLever2BotOffset := $3C;
@@ -1521,25 +1346,25 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       pantoLever1BotOffset := $40;
       pantoLever1TopOffset := $42;
 
-      // РћС„С„СЃРµС‚С‹ С‚РµРєСЃС‚СѓСЂ
+      // Оффсеты текстур
       kolparaTextureOffset := $3E;
       klubBilTextureOffset := $6A;
       klubBil2TextureOffset := $6A;
       pantoTextureOffset := $3C;
       lsTextureOffset := $36;
       
-      AddToLogFile(EngineLog, Format('2Р­РЎ5Рљ РѕС„С„СЃРµС‚С‹: klubBil=$%X, klubBilVPss=$%X, kolparaTexture=$%X', 
+      AddToLogFile(EngineLog, Format('2ЭС5К оффсеты: klubBil=$%X, klubBilVPss=$%X, kolparaTexture=$%X', 
         [klubBilOffset, klubBilVPssOffset, kolparaTextureOffset]));
     end;
 
-    31714: begin // Р­Рџ1Рњ
-      AddToLogFile(EngineLog, '=== РќРђРЎРўР РћР™РљРђ РћР¤Р¤РЎР•РўРћР’ Р”Р›РЇ Р­Рџ1Рњ ===');
+    31714: begin // ЭП1М
+      AddToLogFile(EngineLog, '=== НАСТРОЙКА ОФФСЕТОВ ДЛЯ ЭП1М ===');
       
-      // РћСЃРЅРѕРІРЅС‹Рµ РѕС„С„СЃРµС‚С‹
+      // Основные оффсеты
       klubBilOffset := $5A;
-      klubBilVPssOffset := $00;  // TODO: СѓСЃС‚Р°РЅРѕРІРёС‚СЊ РїСЂР°РІРёР»СЊРЅС‹Р№ РѕС„С„СЃРµС‚
+      klubBilVPssOffset := $00;  // TODO: установить правильный оффсет
       
-      // РџР°РЅС‚РѕРіСЂР°С„С‹
+      // Пантографы
       pantoPodstavkaOffset := $38;
       pantoSkiOffset := $3A;
       pantoLever2BotOffset := $3C;
@@ -1547,24 +1372,24 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       pantoLever1BotOffset := $40;
       pantoLever1TopOffset := $42;
 
-      // РћС„С„СЃРµС‚С‹ С‚РµРєСЃС‚СѓСЂ
+      // Оффсеты текстур
       kolparaTextureOffset := $3E;
       klubBilTextureOffset := $6A;
       klubBil2TextureOffset := $6A;
       pantoTextureOffset := $3C;
       lsTextureOffset := $36;
       
-      AddToLogFile(EngineLog, Format('Р­Рџ1Рњ РѕС„С„СЃРµС‚С‹ СѓСЃС‚Р°РЅРѕРІР»РµРЅС‹: klubBil=$%X, klubBilVPss=$%X, pantoPodstavka=$%X', 
+      AddToLogFile(EngineLog, Format('ЭП1М оффсеты установлены: klubBil=$%X, klubBilVPss=$%X, pantoPodstavka=$%X', 
         [klubBilOffset, klubBilVPssOffset, pantoPodstavkaOffset]));
     end;
 
-    201318: begin // РўР­Рњ18Р”Рњ
-      AddToLogFile(EngineLog, 'РќР°СЃС‚СЂРѕР№РєР° РѕС„С„СЃРµС‚РѕРІ РґР»СЏ РўР­Рњ18Р”Рњ');
-      // РћСЃРЅРѕРІРЅС‹Рµ РѕС„С„СЃРµС‚С‹
+    201318: begin // ТЭМ18ДМ
+      AddToLogFile(EngineLog, 'Настройка оффсетов для ТЭМ18ДМ');
+      // Основные оффсеты
       klubBilOffset := $5A;
-      klubBilVPssOffset := $6;  // TODO: СѓСЃС‚Р°РЅРѕРІРёС‚СЊ РїСЂР°РІРёР»СЊРЅС‹Р№ РѕС„С„СЃРµС‚
+      klubBilVPssOffset := $6;  // TODO: установить правильный оффсет
 
-      // РџР°РЅС‚РѕРіСЂР°С„С‹
+      // Пантографы
       pantoPodstavkaOffset := $38;
       pantoSkiOffset := $3A;
       pantoLever2BotOffset := $3C;
@@ -1572,24 +1397,24 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       pantoLever1BotOffset := $40;
       pantoLever1TopOffset := $42;
 
-      // РћС„С„СЃРµС‚С‹ С‚РµРєСЃС‚СѓСЂ
+      // Оффсеты текстур
       kolparaTextureOffset := $3E;
       klubBilTextureOffset := $6A;
       klubBil2TextureOffset := $6A;
       pantoTextureOffset := $3C;
       lsTextureOffset := $36;
       
-      AddToLogFile(EngineLog, Format('РўР­Рњ18Р”Рњ РѕС„С„СЃРµС‚С‹: klubBil=$%X, klubBilVPss=$%X', 
+      AddToLogFile(EngineLog, Format('ТЭМ18ДМ оффсеты: klubBil=$%X, klubBilVPss=$%X', 
         [klubBilOffset, klubBilVPssOffset]));
     end;
 
-    811, 882: begin // Р’Р›11Рњ
-      AddToLogFile(EngineLog, 'РќР°СЃС‚СЂРѕР№РєР° РѕС„С„СЃРµС‚РѕРІ РґР»СЏ Р’Р›11Рњ (С‚РёРї: ' + IntToStr(currentLocType) + ')');
-      // РћСЃРЅРѕРІРЅС‹Рµ РѕС„С„СЃРµС‚С‹
+    811, 882: begin // ВЛ11М
+      AddToLogFile(EngineLog, 'Настройка оффсетов для ВЛ11М (тип: ' + IntToStr(currentLocType) + ')');
+      // Основные оффсеты
       klubBilOffset := $04;
-      klubBilVPssOffset := $6;  // TODO: СѓСЃС‚Р°РЅРѕРІРёС‚СЊ РїСЂР°РІРёР»СЊРЅС‹Р№ РѕС„С„СЃРµС‚
+      klubBilVPssOffset := $6;  // TODO: установить правильный оффсет
 
-      // РџР°РЅС‚РѕРіСЂР°С„С‹ РґР»СЏ Р’Р›11Рњ: 0BA046C0-0BA04698 = $28
+      // Пантографы для ВЛ11М: 0BA046C0-0BA04698 = $28
       pantoPodstavkaOffset := $28;
       pantoSkiOffset := $2A;
       pantoLever2BotOffset := $2C;
@@ -1597,7 +1422,7 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       pantoLever1BotOffset := $30;
       pantoLever1TopOffset := $32;
 
-      // LS РѕС„С„СЃРµС‚С‹
+      // LS оффсеты
       lsOffset := $12;
       lsBOffset := $14;
       lsKOffset := $16;
@@ -1605,7 +1430,7 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       lsZOffset := $1C;
       lsZhOffset := $1A;
 
-      // KLUB_LS РѕС„С„СЃРµС‚С‹
+      // KLUB_LS оффсеты
       klubLsOffset := $12;
       klubLsBOffset := $14;
       klubLsKOffset := $16;
@@ -1613,24 +1438,24 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       klubLsZOffset := $1C;
       klubLsZhOffset := $1A;
 
-      // РћС„С„СЃРµС‚С‹ С‚РµРєСЃС‚СѓСЂ
+      // Оффсеты текстур
       kolparaTextureOffset := $3E;
       klubBilTextureOffset := $34;
       klubBil2TextureOffset := $00;
       pantoTextureOffset := $3C;
       lsTextureOffset := $36;
       
-      AddToLogFile(EngineLog, Format('Р’Р›11Рњ РѕС„С„СЃРµС‚С‹: klubBil=$%X, pantoPodstavka=$%X, ls=$%X', 
+      AddToLogFile(EngineLog, Format('ВЛ11М оффсеты: klubBil=$%X, pantoPodstavka=$%X, ls=$%X', 
         [klubBilOffset, pantoPodstavkaOffset, lsOffset]));
     end;
 
-    880, 885: begin // РћСЃС‚Р°Р»СЊРЅС‹Рµ Р’Р› Р»РѕРєРѕРјРѕС‚РёРІС‹
-      AddToLogFile(EngineLog, 'РќР°СЃС‚СЂРѕР№РєР° РѕС„С„СЃРµС‚РѕРІ РґР»СЏ Р’Р› Р»РѕРєРѕРјРѕС‚РёРІР° (С‚РёРї: ' + IntToStr(currentLocType) + ')');
-      // РћСЃРЅРѕРІРЅС‹Рµ РѕС„С„СЃРµС‚С‹
+    880, 885: begin // Остальные ВЛ локомотивы
+      AddToLogFile(EngineLog, 'Настройка оффсетов для ВЛ локомотива (тип: ' + IntToStr(currentLocType) + ')');
+      // Основные оффсеты
       klubBilOffset := $04;
-      klubBilVPssOffset := $6;  // TODO: СѓСЃС‚Р°РЅРѕРІРёС‚СЊ РїСЂР°РІРёР»СЊРЅС‹Р№ РѕС„С„СЃРµС‚
+      klubBilVPssOffset := $6;  // TODO: установить правильный оффсет
       
-      // РџР°РЅС‚РѕРіСЂР°С„С‹
+      // Пантографы
       pantoPodstavkaOffset := $38;
       pantoSkiOffset := $3A;
       pantoLever2BotOffset := $3C;
@@ -1638,7 +1463,7 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       pantoLever1BotOffset := $40;
       pantoLever1TopOffset := $42;
 
-      // LS РѕС„С„СЃРµС‚С‹
+      // LS оффсеты
       lsOffset := $12;
       lsBOffset := $14;
       lsKOffset := $16;
@@ -1646,7 +1471,7 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       lsZOffset := $1C;
       lsZhOffset := $1A;
       
-      // KLUB_LS РѕС„С„СЃРµС‚С‹
+      // KLUB_LS оффсеты
       klubLsOffset := $12;
       klubLsBOffset := $14;
       klubLsKOffset := $16;
@@ -1654,37 +1479,37 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       klubLsZOffset := $1C;
       klubLsZhOffset := $1A;
 
-      // РћС„С„СЃРµС‚С‹ С‚РµРєСЃС‚СѓСЂ
+      // Оффсеты текстур
       kolparaTextureOffset := $3E;
       klubBilTextureOffset := $34;
       klubBil2TextureOffset := $00;
       pantoTextureOffset := $3C;
 
-      skorModelOffset := $04;      // РёР· (*off_74B56C + 4)
-      skorTextureOffset := $32;    // РёР· (*off_74B8AC + 50) = $32
+      skorModelOffset := $04;      // из (*off_74B56C + 4)
+      skorTextureOffset := $32;    // из (*off_74B8AC + 50) = $32
 
       if currentLocType = 880 then
       begin
         lsTextureOffset := $36;
-        AddToLogFile(EngineLog, 'Р’Р›80Рў: lsTextureOffset = $36');
+        AddToLogFile(EngineLog, 'ВЛ80Т: lsTextureOffset = $36');
       end
       else
       begin
         lsTextureOffset := $36;
-        AddToLogFile(EngineLog, 'Р’Р›85: lsTextureOffset = $38');
+        AddToLogFile(EngineLog, 'ВЛ85: lsTextureOffset = $38');
       end;
       
-      AddToLogFile(EngineLog, Format('Р’Р› РѕС„С„СЃРµС‚С‹: klubBil=$%X, ls=$%X, lsTexture=$%X', 
+      AddToLogFile(EngineLog, Format('ВЛ оффсеты: klubBil=$%X, ls=$%X, lsTexture=$%X', 
         [klubBilOffset, lsOffset, lsTextureOffset]));
     end;
 
-    else begin // РћСЃС‚Р°Р»СЊРЅС‹Рµ Р»РѕРєРѕРјРѕС‚РёРІС‹ (Р§РЎ2Рљ Рё РґСЂ)
-      AddToLogFile(EngineLog, 'РќР°СЃС‚СЂРѕР№РєР° РѕС„С„СЃРµС‚РѕРІ РґР»СЏ РїСЂРѕС‡РёС… Р»РѕРєРѕРјРѕС‚РёРІРѕРІ (С‚РёРї: ' + IntToStr(currentLocType) + ')');
-      // РћСЃРЅРѕРІРЅС‹Рµ РѕС„С„СЃРµС‚С‹
+    else begin // Остальные локомотивы (ЧС2К и др)
+      AddToLogFile(EngineLog, 'Настройка оффсетов для прочих локомотивов (тип: ' + IntToStr(currentLocType) + ')');
+      // Основные оффсеты
       klubBilOffset := $04;
-      klubBilVPssOffset := $6;  // TODO: СѓСЃС‚Р°РЅРѕРІРёС‚СЊ РїСЂР°РІРёР»СЊРЅС‹Р№ РѕС„С„СЃРµС‚
+      klubBilVPssOffset := $6;  // TODO: установить правильный оффсет
       
-      // РџР°РЅС‚РѕРіСЂР°С„С‹
+      // Пантографы
       pantoPodstavkaOffset := $28;
       pantoSkiOffset := $2A;
       pantoLever2BotOffset := $2C;
@@ -1692,7 +1517,7 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       pantoLever1BotOffset := $30;
       pantoLever1TopOffset := $32;
 
-      // LS РѕС„С„СЃРµС‚С‹
+      // LS оффсеты
       lsOffset := $12;
       lsBOffset := $14;
       lsKOffset := $16;
@@ -1700,7 +1525,7 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
       lsZOffset := $1C;
       lsZhOffset := $1A;
       
-      // KLUB_LS РѕС„С„СЃРµС‚С‹
+      // KLUB_LS оффсеты
       klubLsOffset := $12;
       klubLsBOffset := $14;
       klubLsKOffset := $16;
@@ -1714,348 +1539,348 @@ strelkaSkorTimeOffset := 8; // в†ђ Р”РµСЃСЏС‚РёС‡РЅРѕРµ 12
 //      end;
 //
 
-      // РћС„С„СЃРµС‚С‹ С‚РµРєСЃС‚СѓСЂ
+      // Оффсеты текстур
       kolparaTextureOffset := $3E;
       klubBilTextureOffset := $34;
       klubBil2TextureOffset := $00;
       pantoTextureOffset := $3C;
       lsTextureOffset := $36;
       
-      AddToLogFile(EngineLog, Format('РћР±С‰РёРµ РѕС„С„СЃРµС‚С‹: klubBil=$%X, pantoPodstavka=$%X, ls=$%X', 
+      AddToLogFile(EngineLog, Format('Общие оффсеты: klubBil=$%X, pantoPodstavka=$%X, ls=$%X', 
         [klubBilOffset, pantoPodstavkaOffset, lsOffset]));
     end;
   end;
   
-  // Р§РёС‚Р°РµРј klubFlag
+  // Читаем klubFlag
   try
     klubFlag := PByte(Pointer($7498A8))^;
-    AddToLogFile(EngineLog, 'РџСЂРѕС‡РёС‚Р°РЅ klubFlag: ' + IntToStr(klubFlag));
+    AddToLogFile(EngineLog, 'Прочитан klubFlag: ' + IntToStr(klubFlag));
   except
     on E: Exception do
     begin
       klubFlag := 1;
-      AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ klubFlag: ' + E.Message + ', СѓСЃС‚Р°РЅРѕРІР»РµРЅ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ: 1');
+      AddToLogFile(EngineLog, 'Ошибка чтения klubFlag: ' + E.Message + ', установлен по умолчанию: 1');
     end;
   end;
   
-  // Р§РёС‚Р°РµРј Р±Р°Р·РѕРІС‹Р№ Р°РґСЂРµСЃ СЃС‚СЂСѓРєС‚СѓСЂС‹
+  // Читаем базовый адрес структуры
   try
     baseStructAddr := PCardinal(Pointer($00400000 + $8D10D70))^;
-    AddToLogFile(EngineLog, 'Р‘Р°Р·РѕРІС‹Р№ Р°РґСЂРµСЃ СЃС‚СЂСѓРєС‚СѓСЂС‹: $' + IntToHex(baseStructAddr, 8));
+    AddToLogFile(EngineLog, 'Базовый адрес структуры: $' + IntToHex(baseStructAddr, 8));
   except
     on E: Exception do
     begin
-      AddToLogFile(EngineLog, 'РљР РРўРР§Р•РЎРљРђРЇ РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ Р±Р°Р·РѕРІС‹Р№ Р°РґСЂРµСЃ СЃС‚СЂСѓРєС‚СѓСЂС‹: ' + E.Message);
+      AddToLogFile(EngineLog, 'КРИТИЧЕСКАЯ ОШИБКА: Не удалось прочитать базовый адрес структуры: ' + E.Message);
       Exit;
     end;
   end;
   
-  // ===== Р—РђР“Р РЈР–РђР•Рњ РљРћР›РџРђР Рђ =====
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР–РђР•Рњ РљРћР›РџРђР Рђ ===');
+  // ===== ЗАГРУЖАЕМ КОЛПАРА =====
+  AddToLogFile(EngineLog, '=== ЗАГРУЖАЕМ КОЛПАРА ===');
   kolparaModelPath := directoryPath + 'loc\kolpara.dmd';
   kolparaTexturePath := directoryPath + 'loc\kolpara.bmp';
   
-  AddToLogFile(EngineLog, 'РџСЂРѕРІРµСЂСЏРµРј СЌР»РµРєС‚СЂРёС‡РµСЃРєРёР№ РєРѕР»РїР°СЂР°...');
+  AddToLogFile(EngineLog, 'Проверяем электрический колпара...');
   AddToLogFile(EngineLog, 'Model: ' + kolparaModelPath);
   AddToLogFile(EngineLog, 'Texture: ' + kolparaTexturePath);
 
   if FileExists(kolparaModelPath) and FileExists(kolparaTexturePath) then
   begin
-    AddToLogFile(EngineLog, 'РќР°Р№РґРµРЅС‹ С„Р°Р№Р»С‹ РєРѕР»РїР°СЂР°, Р·Р°РіСЂСѓР¶Р°РµРј...');
+    AddToLogFile(EngineLog, 'Найдены файлы колпара, загружаем...');
     try
       KolparaModelID := LoadModel(kolparaModelPath, 0, False);
       if KolparaModelID > 0 then
-        AddToLogFile(EngineLog, 'РљРѕР»РїР°СЂР° РјРѕРґРµР»СЊ Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(KolparaModelID))
+        AddToLogFile(EngineLog, 'Колпара модель загружена, ID: ' + IntToStr(KolparaModelID))
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ РјРѕРґРµР»СЊ РєРѕР»РїР°СЂР°');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить модель колпара');
         
       KolparaTextureID := LoadTextureFromFile(kolparaTexturePath, 0, -1);
       if KolparaTextureID > 0 then
-        AddToLogFile(EngineLog, 'РљРѕР»РїР°СЂР° С‚РµРєСЃС‚СѓСЂР° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(KolparaTextureID))
+        AddToLogFile(EngineLog, 'Колпара текстура загружена, ID: ' + IntToStr(KolparaTextureID))
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ С‚РµРєСЃС‚СѓСЂСѓ РєРѕР»РїР°СЂР°');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить текстуру колпара');
       
       if (KolparaModelID > 0) and (KolparaTextureID > 0) then
       begin
-//        // РљРѕР»РїР°СЂР° РјРѕРґРµР»СЊ
+//        // Колпара модель
 //        if (currentLocType = 23152) or (currentLocType = 31714) then
 //        begin
-//          modelAddr := Pointer(baseStructAddr + $68); // $34 * 2 РґР»СЏ 2Р­РЎ5Рљ/Р­Рџ1Рњ
-//          AddToLogFile(EngineLog, 'РСЃРїРѕР»СЊР·СѓРµРј Р°РґСЂРµСЃ РјРѕРґРµР»Рё РґР»СЏ 2Р­РЎ5Рљ/Р­Рџ1Рњ: $' + IntToHex(Cardinal(modelAddr), 8));
+//          modelAddr := Pointer(baseStructAddr + $68); // $34 * 2 для 2ЭС5К/ЭП1М
+//          AddToLogFile(EngineLog, 'Используем адрес модели для 2ЭС5К/ЭП1М: $' + IntToHex(Cardinal(modelAddr), 8));
 //        end
 //        else
         begin
-          modelAddr := Pointer(baseStructAddr + $34); // РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Р№
-          AddToLogFile(EngineLog, 'РСЃРїРѕР»СЊР·СѓРµРј СЃС‚Р°РЅРґР°СЂС‚РЅС‹Р№ Р°РґСЂРµСЃ РјРѕРґРµР»Рё: $' + IntToHex(Cardinal(modelAddr), 8));
+          modelAddr := Pointer(baseStructAddr + $34); // оригинальный
+          AddToLogFile(EngineLog, 'Используем стандартный адрес модели: $' + IntToHex(Cardinal(modelAddr), 8));
         end;
           
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(KolparaModelID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'РљРѕР»РїР°СЂР° РјРѕРґРµР»СЊ Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ РїРѕ Р°РґСЂРµСЃСѓ: $' + IntToHex(Cardinal(modelAddr), 8));
+          AddToLogFile(EngineLog, 'Колпара модель записана в память по адресу: $' + IntToHex(Cardinal(modelAddr), 8));
         end
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё РјРѕРґРµР»Рё РєРѕР»РїР°СЂР°');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи модели колпара');
         
-        // РљРѕР»РїР°СЂР° С‚РµРєСЃС‚СѓСЂР°
+        // Колпара текстура
         textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + kolparaTextureOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ С‚РµРєСЃС‚СѓСЂС‹ РєРѕР»РїР°СЂР°: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(kolparaTextureOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес текстуры колпара: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(kolparaTextureOffset, 2) + ')');
         if VirtualProtect(textureAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(textureAddr)^ := Word(KolparaTextureID);
           VirtualProtect(textureAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'РљРѕР»РїР°СЂР° С‚РµРєСЃС‚СѓСЂР° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'Колпара текстура записана в память');
         end
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё С‚РµРєСЃС‚СѓСЂС‹ РєРѕР»РїР°СЂР°');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи текстуры колпара');
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ РєРѕР»РїР°СЂР°: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке колпара: ' + E.Message);
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, 'Р¤Р°Р№Р»С‹ РєРѕР»РїР°СЂР° РЅРµ РЅР°Р№РґРµРЅС‹, РїСЂРѕРїСѓСЃРєР°РµРј');
+    AddToLogFile(EngineLog, 'Файлы колпара не найдены, пропускаем');
   end;
 
-// ===== Р—РђР“Р РЈР–РђР•Рњ _SKOR РњРћР”Р•Р›Р Р”Р›РЇ Р’Р›80Рў/Р’Р›85 =====
+// ===== ЗАГРУЖАЕМ _SKOR МОДЕЛИ ДЛЯ ВЛ80Т/ВЛ85 =====
 if (currentLocType = 880) or (currentLocType = 885) then
 begin
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР—РљРђ _SKOR Р”Р›РЇ Р’Р›80Рў/Р’Р›85 ===');
+  AddToLogFile(EngineLog, '=== ЗАГРУЗКА _SKOR ДЛЯ ВЛ80Т/ВЛ85 ===');
   
-  // РџСѓС‚Рё Рє _skor С„Р°Р№Р»Р°Рј
+  // Пути к _skor файлам
   skorModelPath := directoryPath + 'loc\_skor.dmd';
   skorTexturePath := directoryPath + 'loc\_skor.bmp';
   
   AddToLogFile(EngineLog, 'SkorModel: ' + skorModelPath);
   AddToLogFile(EngineLog, 'SkorTexture: ' + skorTexturePath);
   
-  // Р—Р°РіСЂСѓР¶Р°РµРј _skor РјРѕРґРµР»СЊ
+  // Загружаем _skor модель
   if FileExists(skorModelPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј _skor.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем _skor.dmd...');
     try
       SkorModelID := LoadModel(skorModelPath, 0, False);
       if SkorModelID > 0 then
       begin
-        AddToLogFile(EngineLog, '_skor.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(SkorModelID));
+        AddToLogFile(EngineLog, '_skor.dmd загружен, ID: ' + IntToStr(SkorModelID));
         
-        // Р—Р°РїРёСЃС‹РІР°РµРј РјРѕРґРµР»СЊ РІ РїР°РјСЏС‚СЊ РїРѕ РѕС„С„СЃРµС‚Сѓ $04
+        // Записываем модель в память по оффсету $04
         modelAddr := Pointer(baseStructAddr + skorModelOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ _skor РјРѕРґРµР»Рё: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(skorModelOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес _skor модели: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(skorModelOffset, 2) + ')');
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(SkorModelID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, '_skor РјРѕРґРµР»СЊ Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, '_skor модель записана в память');
         end;
       end
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ _skor.dmd');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить _skor.dmd');
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ _skor РјРѕРґРµР»Рё: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке _skor модели: ' + E.Message);
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, '_skor.dmd РЅРµ РЅР°Р№РґРµРЅ');
+    AddToLogFile(EngineLog, '_skor.dmd не найден');
   end;
   
-  // Р—Р°РіСЂСѓР¶Р°РµРј _skor С‚РµРєСЃС‚СѓСЂСѓ
+  // Загружаем _skor текстуру
   if FileExists(skorTexturePath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј _skor.bmp...');
+    AddToLogFile(EngineLog, 'Загружаем _skor.bmp...');
     try
       SkorTextureID := LoadTextureFromFile(skorTexturePath, 0, -1);
       if SkorTextureID > 0 then
       begin
-        AddToLogFile(EngineLog, '_skor.bmp Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(SkorTextureID));
+        AddToLogFile(EngineLog, '_skor.bmp загружена, ID: ' + IntToStr(SkorTextureID));
         
-        // Р—Р°РїРёСЃС‹РІР°РµРј С‚РµРєСЃС‚СѓСЂСѓ РІ РїР°РјСЏС‚СЊ РїРѕ РѕС„С„СЃРµС‚Сѓ $32 (50)
+        // Записываем текстуру в память по оффсету $32 (50)
         textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + skorTextureOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ _skor С‚РµРєСЃС‚СѓСЂС‹: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(skorTextureOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес _skor текстуры: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(skorTextureOffset, 2) + ')');
         if VirtualProtect(textureAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(textureAddr)^ := Word(SkorTextureID);
           VirtualProtect(textureAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, '_skor С‚РµРєСЃС‚СѓСЂР° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, '_skor текстура записана в память');
         end;
       end
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ _skor.bmp');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить _skor.bmp');
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ _skor С‚РµРєСЃС‚СѓСЂС‹: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке _skor текстуры: ' + E.Message);
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, '_skor.bmp РЅРµ РЅР°Р№РґРµРЅР°');
+    AddToLogFile(EngineLog, '_skor.bmp не найдена');
   end;
 end;
 
-  // ===== Р—РђР“Р РЈР–РђР•Рњ РљР›РЈР‘ =====
+  // ===== ЗАГРУЖАЕМ КЛУБ =====
   if klubFlag = 1 then
   begin
-    AddToLogFile(EngineLog, Format('=== Р—РђР“Р РЈР—РљРђ РљР›РЈР‘Рђ Р”Р›РЇ Р›РћРљРћРњРћРўРР’Рђ %d ===', [currentLocType]));
+    AddToLogFile(EngineLog, Format('=== ЗАГРУЗКА КЛУБА ДЛЯ ЛОКОМОТИВА %d ===', [currentLocType]));
     
-    // РћСЃРЅРѕРІРЅРѕР№ РєР»СѓР±
+    // Основной клуб
     klubModelPath := directoryPath + 'loc\klub_bil_v.dmd';
     klubTexturePath := directoryPath + 'loc\klub_bil.bmp';
     klubTexture2Path := directoryPath + 'loc\klub_bil2.bmp';
     
-    // РќРѕРІС‹Р№ СЌР»РµРјРµРЅС‚ klub_bil_v_pss.dmd
+    // Новый элемент klub_bil_v_pss.dmd
     klubBilVPssPath := directoryPath + 'loc\klub_bil_v_pss.dmd';
     
-    AddToLogFile(EngineLog, 'РџСЂРѕРІРµСЂСЏРµРј РѕСЃРЅРѕРІРЅС‹Рµ С„Р°Р№Р»С‹ РєР»СѓР±Р°...');
+    AddToLogFile(EngineLog, 'Проверяем основные файлы клуба...');
     AddToLogFile(EngineLog, 'Model: ' + klubModelPath);
     AddToLogFile(EngineLog, 'Texture: ' + klubTexturePath);
     AddToLogFile(EngineLog, 'Texture2: ' + klubTexture2Path);
     AddToLogFile(EngineLog, 'PSS Model: ' + klubBilVPssPath);
     
-    // Р•СЃР»Рё СЃС‚Р°РЅРґР°СЂС‚РЅС‹С… С„Р°Р№Р»РѕРІ РЅРµС‚, РїСЂРѕР±СѓРµРј Р°Р»СЊС‚РµСЂРЅР°С‚РёРІРЅС‹Рµ
+    // Если стандартных файлов нет, пробуем альтернативные
     if not (FileExists(klubModelPath) and FileExists(klubTexturePath)) then
     begin
-      AddToLogFile(EngineLog, 'РЎС‚Р°РЅРґР°СЂС‚РЅС‹Рµ С„Р°Р№Р»С‹ РЅРµ РЅР°Р№РґРµРЅС‹, РїРµСЂРµРєР»СЋС‡Р°РµРјСЃСЏ РЅР° Р°Р»СЊС‚РµСЂРЅР°С‚РёРІРЅС‹Рµ');
+      AddToLogFile(EngineLog, 'Стандартные файлы не найдены, переключаемся на альтернативные');
       klubModelPath := directoryPath + 'loc\klub_bil_v2.dmd';
       klubTexturePath := directoryPath + 'loc\klub_bil2.bmp';
       AddToLogFile(EngineLog, 'Alt Model: ' + klubModelPath);
       AddToLogFile(EngineLog, 'Alt Texture: ' + klubTexturePath);
     end;
 
-    // Р—Р°РіСЂСѓР¶Р°РµРј РѕСЃРЅРѕРІРЅРѕР№ РєР»СѓР±
+    // Загружаем основной клуб
     if FileExists(klubModelPath) and FileExists(klubTexturePath) then
     begin
-      AddToLogFile(EngineLog, 'РќР°Р№РґРµРЅС‹ С„Р°Р№Р»С‹ РѕСЃРЅРѕРІРЅРѕРіРѕ РєР»СѓР±Р°, Р·Р°РіСЂСѓР¶Р°РµРј...');
+      AddToLogFile(EngineLog, 'Найдены файлы основного клуба, загружаем...');
       try
         KlubModelID := LoadModel(klubModelPath, 0, False);
         if KlubModelID > 0 then
-          AddToLogFile(EngineLog, 'РљР»СѓР± РјРѕРґРµР»СЊ Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(KlubModelID))
+          AddToLogFile(EngineLog, 'Клуб модель загружена, ID: ' + IntToStr(KlubModelID))
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ РјРѕРґРµР»СЊ РєР»СѓР±Р°');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить модель клуба');
           
         KlubTextureID := LoadTextureFromFile(klubTexturePath, 0, -1);
         if KlubTextureID > 0 then
-          AddToLogFile(EngineLog, 'РљР»СѓР± С‚РµРєСЃС‚СѓСЂР° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(KlubTextureID))
+          AddToLogFile(EngineLog, 'Клуб текстура загружена, ID: ' + IntToStr(KlubTextureID))
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ С‚РµРєСЃС‚СѓСЂСѓ РєР»СѓР±Р°');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить текстуру клуба');
         
         if (KlubModelID > 0) and (KlubTextureID > 0) then
         begin
-          AddToLogFile(EngineLog, Format('РћСЃРЅРѕРІРЅРѕР№ РєР»СѓР± Р·Р°РіСЂСѓР¶РµРЅ: Model=%d, Texture=%d', [KlubModelID, KlubTextureID]));
+          AddToLogFile(EngineLog, Format('Основной клуб загружен: Model=%d, Texture=%d', [KlubModelID, KlubTextureID]));
           
-          // РљР»СѓР± РјРѕРґРµР»СЊ
+          // Клуб модель
           modelAddr := Pointer(baseStructAddr + klubBilOffset);
-          AddToLogFile(EngineLog, 'РђРґСЂРµСЃ РјРѕРґРµР»Рё РєР»СѓР±Р°: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(klubBilOffset, 2) + ')');
+          AddToLogFile(EngineLog, 'Адрес модели клуба: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(klubBilOffset, 2) + ')');
           if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
           begin
             PWord(modelAddr)^ := Word(KlubModelID);
             VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-            AddToLogFile(EngineLog, 'РљР»СѓР± РјРѕРґРµР»СЊ Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+            AddToLogFile(EngineLog, 'Клуб модель записана в память');
           end
           else
-            AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё РјРѕРґРµР»Рё РєР»СѓР±Р°');
+            AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи модели клуба');
           
-          // РљР»СѓР± С‚РµРєСЃС‚СѓСЂР°
+          // Клуб текстура
           textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + klubBilTextureOffset);
-          AddToLogFile(EngineLog, 'РђРґСЂРµСЃ С‚РµРєСЃС‚СѓСЂС‹ РєР»СѓР±Р°: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(klubBilTextureOffset, 2) + ')');
+          AddToLogFile(EngineLog, 'Адрес текстуры клуба: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(klubBilTextureOffset, 2) + ')');
           if VirtualProtect(textureAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
           begin
             PWord(textureAddr)^ := Word(KlubTextureID);
             VirtualProtect(textureAddr, SizeOf(Word), OldProtect, OldProtect);
-            AddToLogFile(EngineLog, 'РљР»СѓР± С‚РµРєСЃС‚СѓСЂР° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+            AddToLogFile(EngineLog, 'Клуб текстура записана в память');
           end
           else
-            AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё С‚РµРєСЃС‚СѓСЂС‹ РєР»СѓР±Р°');
+            AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи текстуры клуба');
         end;
       except
         on E: Exception do
-          AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ РѕСЃРЅРѕРІРЅРѕРіРѕ РєР»СѓР±Р°: ' + E.Message);
+          AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке основного клуба: ' + E.Message);
       end;
     end
     else
     begin
-      AddToLogFile(EngineLog, 'Р¤Р°Р№Р»С‹ РѕСЃРЅРѕРІРЅРѕРіРѕ РєР»СѓР±Р° РЅРµ РЅР°Р№РґРµРЅС‹');
+      AddToLogFile(EngineLog, 'Файлы основного клуба не найдены');
     end;
     
-    // Р—Р°РіСЂСѓР¶Р°РµРј klub_bil_v_pss.dmd
+    // Загружаем klub_bil_v_pss.dmd
     if FileExists(klubBilVPssPath) and (klubBilVPssOffset <> $00) then
     begin
-      AddToLogFile(EngineLog, 'РќР°Р№РґРµРЅ klub_bil_v_pss.dmd, Р·Р°РіСЂСѓР¶Р°РµРј...');
+      AddToLogFile(EngineLog, 'Найден klub_bil_v_pss.dmd, загружаем...');
       try
         KlubBilVPssID := LoadModel(klubBilVPssPath, 0, False);
         if KlubBilVPssID > 0 then
         begin
-          AddToLogFile(EngineLog, Format('klub_bil_v_pss Р·Р°РіСЂСѓР¶РµРЅ: ID=%d', [KlubBilVPssID]));
+          AddToLogFile(EngineLog, Format('klub_bil_v_pss загружен: ID=%d', [KlubBilVPssID]));
           
           modelAddr := Pointer(baseStructAddr + klubBilVPssOffset);
-          AddToLogFile(EngineLog, 'РђРґСЂРµСЃ PSS РјРѕРґРµР»Рё: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(klubBilVPssOffset, 2) + ')');
+          AddToLogFile(EngineLog, 'Адрес PSS модели: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(klubBilVPssOffset, 2) + ')');
           if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
           begin
             PWord(modelAddr)^ := Word(KlubBilVPssID);
             VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-            AddToLogFile(EngineLog, Format('klub_bil_v_pss Р·Р°РїРёСЃР°РЅ РїРѕ Р°РґСЂРµСЃСѓ $%X', [Cardinal(modelAddr)]));
+            AddToLogFile(EngineLog, Format('klub_bil_v_pss записан по адресу $%X', [Cardinal(modelAddr)]));
           end
           else
-            AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё PSS РјРѕРґРµР»Рё');
+            AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи PSS модели');
         end
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ klub_bil_v_pss.dmd');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить klub_bil_v_pss.dmd');
       except
         on E: Exception do
-          AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ klub_bil_v_pss: ' + E.Message);
+          AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке klub_bil_v_pss: ' + E.Message);
       end;
     end
     else
     begin
       if not FileExists(klubBilVPssPath) then
-        AddToLogFile(EngineLog, 'klub_bil_v_pss.dmd РЅРµ РЅР°Р№РґРµРЅ')
+        AddToLogFile(EngineLog, 'klub_bil_v_pss.dmd не найден')
       else if klubBilVPssOffset = $00 then
-        AddToLogFile(EngineLog, 'РћС„С„СЃРµС‚ РґР»СЏ klub_bil_v_pss РЅРµ СѓСЃС‚Р°РЅРѕРІР»РµРЅ РґР»СЏ РґР°РЅРЅРѕРіРѕ С‚РёРїР° Р»РѕРєРѕРјРѕС‚РёРІР°');
+        AddToLogFile(EngineLog, 'Оффсет для klub_bil_v_pss не установлен для данного типа локомотива');
     end;
     
-    // Р’С‚РѕСЂР°СЏ С‚РµРєСЃС‚СѓСЂР° РєР»СѓР±Р°
+    // Вторая текстура клуба
     if FileExists(klubTexture2Path) then
     begin
-      AddToLogFile(EngineLog, 'РќР°Р№РґРµРЅР° РІС‚РѕСЂР°СЏ С‚РµРєСЃС‚СѓСЂР° РєР»СѓР±Р°, Р·Р°РіСЂСѓР¶Р°РµРј...');
+      AddToLogFile(EngineLog, 'Найдена вторая текстура клуба, загружаем...');
       try
         KlubTexture2ID := LoadTextureFromFile(klubTexture2Path, 0, -1);
         if KlubTexture2ID > 0 then
         begin
-          AddToLogFile(EngineLog, 'Р’С‚РѕСЂР°СЏ С‚РµРєСЃС‚СѓСЂР° РєР»СѓР±Р° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(KlubTexture2ID));
+          AddToLogFile(EngineLog, 'Вторая текстура клуба загружена, ID: ' + IntToStr(KlubTexture2ID));
           textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + klubBil2TextureOffset);
-          AddToLogFile(EngineLog, 'РђРґСЂРµСЃ РІС‚РѕСЂРѕР№ С‚РµРєСЃС‚СѓСЂС‹: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(klubBil2TextureOffset, 2) + ')');
+          AddToLogFile(EngineLog, 'Адрес второй текстуры: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(klubBil2TextureOffset, 2) + ')');
           if VirtualProtect(textureAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
           begin
             PWord(textureAddr)^ := Word(KlubTexture2ID);
             VirtualProtect(textureAddr, SizeOf(Word), OldProtect, OldProtect);
-            AddToLogFile(EngineLog, 'Р’С‚РѕСЂР°СЏ С‚РµРєСЃС‚СѓСЂР° РєР»СѓР±Р° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+            AddToLogFile(EngineLog, 'Вторая текстура клуба записана в память');
           end
           else
-            AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё РІС‚РѕСЂРѕР№ С‚РµРєСЃС‚СѓСЂС‹ РєР»СѓР±Р°');
+            AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи второй текстуры клуба');
         end
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ РІС‚РѕСЂСѓСЋ С‚РµРєСЃС‚СѓСЂСѓ РєР»СѓР±Р°');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить вторую текстуру клуба');
       except
         on E: Exception do
-          AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ РІС‚РѕСЂРѕР№ С‚РµРєСЃС‚СѓСЂС‹ РєР»СѓР±Р°: ' + E.Message);
+          AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке второй текстуры клуба: ' + E.Message);
       end;
     end
     else
     begin
-      AddToLogFile(EngineLog, 'Р’С‚РѕСЂР°СЏ С‚РµРєСЃС‚СѓСЂР° РєР»СѓР±Р° РЅРµ РЅР°Р№РґРµРЅР°');
+      AddToLogFile(EngineLog, 'Вторая текстура клуба не найдена');
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, Format('klubFlag = %d, Р·Р°РіСЂСѓР·РєР° РєР»СѓР±Р° РїСЂРѕРїСѓС‰РµРЅР°', [klubFlag]));
+    AddToLogFile(EngineLog, Format('klubFlag = %d, загрузка клуба пропущена', [klubFlag]));
   end;
   
-  // ===== Р—РђР“Р РЈР–РђР•Рњ РџРђРќРўРћР“Р РђР¤Р« =====
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР–РђР•Рњ РџРђРќРўРћР“Р РђР¤Р« ===');
+  // ===== ЗАГРУЖАЕМ ПАНТОГРАФЫ =====
+  AddToLogFile(EngineLog, '=== ЗАГРУЖАЕМ ПАНТОГРАФЫ ===');
   pantoPodstavkaPath := directoryPath + 'loc\tp_podstavka.dmd';
   pantoSkiPath := directoryPath + 'loc\tp_ski.dmd';
   pantoLever2BotPath := directoryPath + 'loc\l13u_lever1bot.dmd';
@@ -2064,7 +1889,7 @@ end;
   pantoLever1TopPath := directoryPath + 'loc\l13u_lever2top.dmd';
   pantoTexturePath := directoryPath + 'loc\2sls1.bmp';
 
-  AddToLogFile(EngineLog, 'РџСѓС‚Рё Рє С„Р°Р№Р»Р°Рј РїР°РЅС‚РѕРіСЂР°С„Р°:');
+  AddToLogFile(EngineLog, 'Пути к файлам пантографа:');
   AddToLogFile(EngineLog, 'Podstavka: ' + pantoPodstavkaPath);
   AddToLogFile(EngineLog, 'Ski: ' + pantoSkiPath);
   AddToLogFile(EngineLog, 'Lever2Bot: ' + pantoLever2BotPath);
@@ -2076,223 +1901,223 @@ end;
 if not FileExists(pantoSkiPath) then
 begin
   pantoSkiPath := directoryPath + 'loc\l13u_ski.dmd';
-  AddToLogFile(EngineLog, 'tp_ski РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј fallback: ' + pantoSkiPath);
+  AddToLogFile(EngineLog, 'tp_ski не найден, используем fallback: ' + pantoSkiPath);
 end
 else if not FileExists(directoryPath + 'loc\l13u_ski.dmd') then
 begin
-  // tp_ski.dmd СЃСѓС‰РµСЃС‚РІСѓРµС‚, СЌС‚Рѕ РЅРѕСЂРјР°Р»СЊРЅРѕ
-  AddToLogFile(EngineLog, 'РСЃРїРѕР»СЊР·СѓРµРј tp_ski.dmd');
+  // tp_ski.dmd существует, это нормально
+  AddToLogFile(EngineLog, 'Используем tp_ski.dmd');
 end;
-  // Fallback РЅР° tp_ С„Р°Р№Р»С‹ РµСЃР»Рё l13u_ РЅРµ РЅР°Р№РґРµРЅС‹
+  // Fallback на tp_ файлы если l13u_ не найдены
   if not FileExists(pantoLever2BotPath) then
   begin
     pantoLever2BotPath := directoryPath + 'loc\tp_lever1bot.dmd';
-    AddToLogFile(EngineLog, 'l13u_lever1bot РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј fallback: ' + pantoLever2BotPath);
+    AddToLogFile(EngineLog, 'l13u_lever1bot не найден, используем fallback: ' + pantoLever2BotPath);
   end;
   if not FileExists(pantoLever2TopPath) then
   begin
     pantoLever2TopPath := directoryPath + 'loc\tp_lever1top.dmd';
-    AddToLogFile(EngineLog, 'l13u_lever1top РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј fallback: ' + pantoLever2TopPath);
+    AddToLogFile(EngineLog, 'l13u_lever1top не найден, используем fallback: ' + pantoLever2TopPath);
   end;
   if not FileExists(pantoLever1BotPath) then
   begin
     pantoLever1BotPath := directoryPath + 'loc\tp_lever2bot.dmd';
-    AddToLogFile(EngineLog, 'l13u_lever2bot РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј fallback: ' + pantoLever1BotPath);
+    AddToLogFile(EngineLog, 'l13u_lever2bot не найден, используем fallback: ' + pantoLever1BotPath);
   end;
   if not FileExists(pantoLever1TopPath) then
   begin
     pantoLever1TopPath := directoryPath + 'loc\tp_lever2top.dmd';
-    AddToLogFile(EngineLog, 'l13u_lever2top РЅРµ РЅР°Р№РґРµРЅ, РёСЃРїРѕР»СЊР·СѓРµРј fallback: ' + pantoLever1TopPath);
+    AddToLogFile(EngineLog, 'l13u_lever2top не найден, используем fallback: ' + pantoLever1TopPath);
   end;
   
-  // Р—Р°РіСЂСѓР¶Р°РµРј С‚РµРєСЃС‚СѓСЂСѓ РїР°РЅС‚РѕРіСЂР°С„Р°
+  // Загружаем текстуру пантографа
   if FileExists(pantoTexturePath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј С‚РµРєСЃС‚СѓСЂСѓ РїР°РЅС‚РѕРіСЂР°С„Р°...');
+    AddToLogFile(EngineLog, 'Загружаем текстуру пантографа...');
     try
       PantoTextureID := LoadTextureFromFile(pantoTexturePath, 0, -1);
       if PantoTextureID > 0 then
       begin
-        AddToLogFile(EngineLog, 'РўРµРєСЃС‚СѓСЂР° РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(PantoTextureID));
+        AddToLogFile(EngineLog, 'Текстура пантографа загружена, ID: ' + IntToStr(PantoTextureID));
         textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + pantoTextureOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ С‚РµРєСЃС‚СѓСЂС‹ РїР°РЅС‚РѕРіСЂР°С„Р°: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(pantoTextureOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес текстуры пантографа: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(pantoTextureOffset, 2) + ')');
         if VirtualProtect(textureAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(textureAddr)^ := Word(PantoTextureID);
           VirtualProtect(textureAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'РўРµРєСЃС‚СѓСЂР° РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'Текстура пантографа записана в память');
         end
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё С‚РµРєСЃС‚СѓСЂС‹ РїР°РЅС‚РѕРіСЂР°С„Р°');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи текстуры пантографа');
       end
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ С‚РµРєСЃС‚СѓСЂСѓ РїР°РЅС‚РѕРіСЂР°С„Р°');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить текстуру пантографа');
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ С‚РµРєСЃС‚СѓСЂС‹ РїР°РЅС‚РѕРіСЂР°С„Р°: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке текстуры пантографа: ' + E.Message);
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, 'РўРµРєСЃС‚СѓСЂР° РїР°РЅС‚РѕРіСЂР°С„Р° РЅРµ РЅР°Р№РґРµРЅР°');
+    AddToLogFile(EngineLog, 'Текстура пантографа не найдена');
   end;
   
-  // Р—Р°РіСЂСѓР¶Р°РµРј РІСЃРµ С‡Р°СЃС‚Рё РїР°РЅС‚РѕРіСЂР°С„Р°
+  // Загружаем все части пантографа
 //  if FileExists(pantoPodstavkaPath) then
 //  begin
-//    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј РїРѕРґСЃС‚Р°РІРєСѓ РїР°РЅС‚РѕРіСЂР°С„Р°...');
+//    AddToLogFile(EngineLog, 'Загружаем подставку пантографа...');
 //    try
 //      PantoPodstavkaID := LoadModel(pantoPodstavkaPath, 0, False);
 //      if PantoPodstavkaID > 0 then
 //      begin
-//        AddToLogFile(EngineLog, 'РџРѕРґСЃС‚Р°РІРєР° РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(PantoPodstavkaID));
+//        AddToLogFile(EngineLog, 'Подставка пантографа загружена, ID: ' + IntToStr(PantoPodstavkaID));
 //        modelAddr := Pointer(baseStructAddr + pantoPodstavkaOffset);
-//        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ РїРѕРґСЃС‚Р°РІРєРё: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(pantoPodstavkaOffset, 2) + ')');
+//        AddToLogFile(EngineLog, 'Адрес подставки: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(pantoPodstavkaOffset, 2) + ')');
 //        if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
 //        begin
 //          PWord(modelAddr)^ := Word(PantoPodstavkaID);
 //          VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-//          AddToLogFile(EngineLog, 'РџРѕРґСЃС‚Р°РІРєР° РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+//          AddToLogFile(EngineLog, 'Подставка пантографа записана в память');
 //        end
 //        else
-//          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РїРёСЃР°С‚СЊ РїРѕРґСЃС‚Р°РІРєСѓ РїР°РЅС‚РѕРіСЂР°С„Р° РІ РїР°РјСЏС‚СЊ');
+//          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось записать подставку пантографа в память');
 //      end
 //      else
-//        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ РїРѕРґСЃС‚Р°РІРєСѓ РїР°РЅС‚РѕРіСЂР°С„Р°');
+//        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить подставку пантографа');
 //    except
 //      on E: Exception do
-//        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ РїРѕРґСЃС‚Р°РІРєРё РїР°РЅС‚РѕРіСЂР°С„Р°: ' + E.Message);
+//        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке подставки пантографа: ' + E.Message);
 //    end;
 //  end
 //  else
 //  begin
-//    AddToLogFile(EngineLog, 'РџРѕРґСЃС‚Р°РІРєР° РїР°РЅС‚РѕРіСЂР°С„Р° РЅРµ РЅР°Р№РґРµРЅР°');
+//    AddToLogFile(EngineLog, 'Подставка пантографа не найдена');
 //  end;
   
   if FileExists(pantoSkiPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј Р»С‹Р¶Сѓ РїР°РЅС‚РѕРіСЂР°С„Р°...');
+    AddToLogFile(EngineLog, 'Загружаем лыжу пантографа...');
     try
       PantoSkiID := LoadModel(pantoSkiPath, 0, False);
       if PantoSkiID > 0 then
       begin
-        AddToLogFile(EngineLog, 'Р›С‹Р¶Р° РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(PantoSkiID));
+        AddToLogFile(EngineLog, 'Лыжа пантографа загружена, ID: ' + IntToStr(PantoSkiID));
         modelAddr := Pointer(baseStructAddr + pantoSkiOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ Р»С‹Р¶Рё: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(pantoSkiOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес лыжи: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(pantoSkiOffset, 2) + ')');
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(PantoSkiID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'Р›С‹Р¶Р° РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'Лыжа пантографа записана в память');
         end
         else
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РїРёСЃР°С‚СЊ Р»С‹Р¶Сѓ РїР°РЅС‚РѕРіСЂР°С„Р° РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось записать лыжу пантографа в память');
       end
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ Р»С‹Р¶Сѓ РїР°РЅС‚РѕРіСЂР°С„Р°');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить лыжу пантографа');
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ Р»С‹Р¶Рё РїР°РЅС‚РѕРіСЂР°С„Р°: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке лыжи пантографа: ' + E.Message);
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, 'Р›С‹Р¶Р° РїР°РЅС‚РѕРіСЂР°С„Р° РЅРµ РЅР°Р№РґРµРЅР°');
+    AddToLogFile(EngineLog, 'Лыжа пантографа не найдена');
   end;
   
   if FileExists(pantoLever2BotPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј lever2bot РїР°РЅС‚РѕРіСЂР°С„Р°...');
+    AddToLogFile(EngineLog, 'Загружаем lever2bot пантографа...');
     try
       PantoLever2BotID := LoadModel(pantoLever2BotPath, 0, False);
       if PantoLever2BotID > 0 then
       begin
-        AddToLogFile(EngineLog, 'Lever2bot РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(PantoLever2BotID));
+        AddToLogFile(EngineLog, 'Lever2bot пантографа загружен, ID: ' + IntToStr(PantoLever2BotID));
         modelAddr := Pointer(baseStructAddr + pantoLever2BotOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(PantoLever2BotID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'Lever2bot РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'Lever2bot пантографа записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ lever2bot: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке lever2bot: ' + E.Message);
     end;
   end;
   
   if FileExists(pantoLever2TopPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј lever2top РїР°РЅС‚РѕРіСЂР°С„Р°...');
+    AddToLogFile(EngineLog, 'Загружаем lever2top пантографа...');
     try
       PantoLever2TopID := LoadModel(pantoLever2TopPath, 0, False);
       if PantoLever2TopID > 0 then
       begin
-        AddToLogFile(EngineLog, 'Lever2top РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(PantoLever2TopID));
+        AddToLogFile(EngineLog, 'Lever2top пантографа загружен, ID: ' + IntToStr(PantoLever2TopID));
         modelAddr := Pointer(baseStructAddr + pantoLever2TopOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(PantoLever2TopID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'Lever2top РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'Lever2top пантографа записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ lever2top: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке lever2top: ' + E.Message);
     end;
   end;
   
   if FileExists(pantoLever1BotPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј lever1bot РїР°РЅС‚РѕРіСЂР°С„Р°...');
+    AddToLogFile(EngineLog, 'Загружаем lever1bot пантографа...');
     try
       PantoLever1BotID := LoadModel(pantoLever1BotPath, 0, False);
       if PantoLever1BotID > 0 then
       begin
-        AddToLogFile(EngineLog, 'Lever1bot РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(PantoLever1BotID));
+        AddToLogFile(EngineLog, 'Lever1bot пантографа загружен, ID: ' + IntToStr(PantoLever1BotID));
         modelAddr := Pointer(baseStructAddr + pantoLever1BotOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(PantoLever1BotID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'Lever1bot РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'Lever1bot пантографа записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ lever1bot: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке lever1bot: ' + E.Message);
     end;
   end;
   
   if FileExists(pantoLever1TopPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј lever1top РїР°РЅС‚РѕРіСЂР°С„Р°...');
+    AddToLogFile(EngineLog, 'Загружаем lever1top пантографа...');
     try
       PantoLever1TopID := LoadModel(pantoLever1TopPath, 0, False);
       if PantoLever1TopID > 0 then
       begin
-        AddToLogFile(EngineLog, 'Lever1top РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(PantoLever1TopID));
+        AddToLogFile(EngineLog, 'Lever1top пантографа загружен, ID: ' + IntToStr(PantoLever1TopID));
         modelAddr := Pointer(baseStructAddr + pantoLever1TopOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(PantoLever1TopID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'Lever1top РїР°РЅС‚РѕРіСЂР°С„Р° Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'Lever1top пантографа записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ lever1top: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке lever1top: ' + E.Message);
     end;
   end;
   
-  // ===== Р—РђР“Р РЈР–РђР•Рњ РќРћР’Р«Р• РњРћР”Р•Р›Р =====
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР–РђР•Рњ РќРћР’Р«Р• РњРћР”Р•Р›Р ===');
-// ===== Р—РђР“Р РЈР—РљРђ Р РџР РРњР•РќР•РќРР• _skor.bmp Р”Р›РЇ Р’РЎР•РҐ РњРћР”Р•Р›Р•Р™ РћР”РќРћР’Р Р•РњР•РќРќРћ =====
+  // ===== ЗАГРУЖАЕМ НОВЫЕ МОДЕЛИ =====
+  AddToLogFile(EngineLog, '=== ЗАГРУЖАЕМ НОВЫЕ МОДЕЛИ ===');
+// ===== ЗАГРУЗКА И ПРИМЕНЕНИЕ _skor.bmp ДЛЯ ВСЕХ МОДЕЛЕЙ ОДНОВРЕМЕННО =====
 
-// ===== Р—РђР“Р РЈР–РђР•Рњ РњРћР”Р•Р›Р (РєР°Рє РѕР±С‹С‡РЅРѕ) =====
+// ===== ЗАГРУЖАЕМ МОДЕЛИ (как обычно) =====
 skorPrivod1Path := directoryPath + 'loc\skor_privod1.dmd';
 skorPrivod2Path := directoryPath + 'loc\skor_privod2.dmd';
 pisec1Path := directoryPath + 'loc\pisec1.dmd';
@@ -2300,170 +2125,170 @@ pisec2Path := directoryPath + 'loc\pisec2.dmd';
 strelkaSkorPath := directoryPath + 'loc\strelka_skor.dmd';
 strelkaSkorTimePath := directoryPath + 'loc\strelka_skor_time.dmd';
 
-// Р—Р°РіСЂСѓР¶Р°РµРј skor_privod1.dmd
+// Загружаем skor_privod1.dmd
 if FileExists(skorPrivod1Path) then
 begin
-  AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј skor_privod1.dmd...');
+  AddToLogFile(EngineLog, 'Загружаем skor_privod1.dmd...');
   try
     SkorPrivod1ID := LoadModel(skorPrivod1Path, 0, False);
     if SkorPrivod1ID > 0 then
     begin
-      AddToLogFile(EngineLog, 'skor_privod1.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(SkorPrivod1ID));
+      AddToLogFile(EngineLog, 'skor_privod1.dmd загружен, ID: ' + IntToStr(SkorPrivod1ID));
       modelAddr := Pointer(baseStructAddr + skorPrivod1Offset);
       if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
         PWord(modelAddr)^ := Word(SkorPrivod1ID);
         VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'skor_privod1 Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+        AddToLogFile(EngineLog, 'skor_privod1 записан в память');
       end;
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ skor_privod1: ' + E.Message);
+      AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке skor_privod1: ' + E.Message);
   end;
 end;
 
-// Р—Р°РіСЂСѓР¶Р°РµРј skor_privod2.dmd
+// Загружаем skor_privod2.dmd
 if FileExists(skorPrivod2Path) then
 begin
-  AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј skor_privod2.dmd...');
+  AddToLogFile(EngineLog, 'Загружаем skor_privod2.dmd...');
   try
     SkorPrivod2ID := LoadModel(skorPrivod2Path, 0, False);
     if SkorPrivod2ID > 0 then
     begin
-      AddToLogFile(EngineLog, 'skor_privod2.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(SkorPrivod2ID));
+      AddToLogFile(EngineLog, 'skor_privod2.dmd загружен, ID: ' + IntToStr(SkorPrivod2ID));
       modelAddr := Pointer(baseStructAddr + skorPrivod2Offset);
       if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
         PWord(modelAddr)^ := Word(SkorPrivod2ID);
         VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'skor_privod2 Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+        AddToLogFile(EngineLog, 'skor_privod2 записан в память');
       end;
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ skor_privod2: ' + E.Message);
+      AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке skor_privod2: ' + E.Message);
   end;
 end;
 
-// Р—Р°РіСЂСѓР¶Р°РµРј pisec1.dmd
+// Загружаем pisec1.dmd
 if FileExists(pisec1Path) then
 begin
-  AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј pisec1.dmd...');
+  AddToLogFile(EngineLog, 'Загружаем pisec1.dmd...');
   try
     Pisec1ID := LoadModel(pisec1Path, 0, False);
     if Pisec1ID > 0 then
     begin
-      AddToLogFile(EngineLog, 'pisec1.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(Pisec1ID));
+      AddToLogFile(EngineLog, 'pisec1.dmd загружен, ID: ' + IntToStr(Pisec1ID));
       modelAddr := Pointer(baseStructAddr + pisec1Offset);
       if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
         PWord(modelAddr)^ := Word(Pisec1ID);
         VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'pisec1 Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+        AddToLogFile(EngineLog, 'pisec1 записан в память');
       end;
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ pisec1: ' + E.Message);
+      AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке pisec1: ' + E.Message);
   end;
 end;
 
-// Р—Р°РіСЂСѓР¶Р°РµРј pisec2.dmd
+// Загружаем pisec2.dmd
 if FileExists(pisec2Path) then
 begin
-  AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј pisec2.dmd...');
+  AddToLogFile(EngineLog, 'Загружаем pisec2.dmd...');
   try
     Pisec2ID := LoadModel(pisec2Path, 0, False);
     if Pisec2ID > 0 then
     begin
-      AddToLogFile(EngineLog, 'pisec2.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(Pisec2ID));
+      AddToLogFile(EngineLog, 'pisec2.dmd загружен, ID: ' + IntToStr(Pisec2ID));
       modelAddr := Pointer(baseStructAddr + pisec2Offset);
       if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
         PWord(modelAddr)^ := Word(Pisec2ID);
         VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'pisec2 Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+        AddToLogFile(EngineLog, 'pisec2 записан в память');
       end;
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ pisec2: ' + E.Message);
+      AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке pisec2: ' + E.Message);
   end;
 end;
 
-// Р—Р°РіСЂСѓР¶Р°РµРј strelka_skor.dmd
+// Загружаем strelka_skor.dmd
 if FileExists(strelkaSkorPath) then
 begin
-  AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј strelka_skor.dmd...');
+  AddToLogFile(EngineLog, 'Загружаем strelka_skor.dmd...');
   try
     StrelkaSkorID := LoadModel(strelkaSkorPath, 0, False);
     if StrelkaSkorID > 0 then
     begin
-      AddToLogFile(EngineLog, 'strelka_skor.dmd Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(StrelkaSkorID));
+      AddToLogFile(EngineLog, 'strelka_skor.dmd загружена, ID: ' + IntToStr(StrelkaSkorID));
       modelAddr := Pointer(baseStructAddr + strelkaSkorOffset);
       if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
         PWord(modelAddr)^ := Word(StrelkaSkorID);
         VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'strelka_skor Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+        AddToLogFile(EngineLog, 'strelka_skor записана в память');
       end;
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ strelka_skor: ' + E.Message);
+      AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке strelka_skor: ' + E.Message);
   end;
 end;
 
-// Р—Р°РіСЂСѓР¶Р°РµРј strelka_skor_time.dmd
+// Загружаем strelka_skor_time.dmd
 if FileExists(strelkaSkorTimePath) then
 begin
-  AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј strelka_skor_time.dmd...');
+  AddToLogFile(EngineLog, 'Загружаем strelka_skor_time.dmd...');
   try
     StrelkaSkorTimeID := LoadModel(strelkaSkorTimePath, 0, False);
     if StrelkaSkorTimeID > 0 then
     begin
-      AddToLogFile(EngineLog, 'strelka_skor_time.dmd Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(StrelkaSkorTimeID));
+      AddToLogFile(EngineLog, 'strelka_skor_time.dmd загружена, ID: ' + IntToStr(StrelkaSkorTimeID));
       modelAddr := Pointer(baseStructAddr + strelkaSkorTimeOffset);
       if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
         PWord(modelAddr)^ := Word(StrelkaSkorTimeID);
         VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-        AddToLogFile(EngineLog, 'strelka_skor_time Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+        AddToLogFile(EngineLog, 'strelka_skor_time записана в память');
       end;
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ strelka_skor_time: ' + E.Message);
+      AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке strelka_skor_time: ' + E.Message);
   end;
 end;
 
-// ===== Р—РђР“Р РЈР–РђР•Рњ Р РџР РРњР•РќРЇР•Рњ _skor.bmp Р”Р›РЇ Р’РЎР•РҐ РњРћР”Р•Р›Р•Р™ РЎР РђР—РЈ =====
+// ===== ЗАГРУЖАЕМ И ПРИМЕНЯЕМ _skor.bmp ДЛЯ ВСЕХ МОДЕЛЕЙ СРАЗУ =====
 skorTexturePath := directoryPath + 'loc\_skor.bmp';
 
 if FileExists(skorTexturePath) then
 begin
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР–РђР•Рњ _skor.bmp Р”Р›РЇ Р’РЎР•РҐ РњРћР”Р•Р›Р•Р™ ===');
-  AddToLogFile(EngineLog, 'РџСѓС‚СЊ Рє С‚РµРєСЃС‚СѓСЂРµ: ' + skorTexturePath);
+  AddToLogFile(EngineLog, '=== ЗАГРУЖАЕМ _skor.bmp ДЛЯ ВСЕХ МОДЕЛЕЙ ===');
+  AddToLogFile(EngineLog, 'Путь к текстуре: ' + skorTexturePath);
   
   try
     SkorSharedTextureID := LoadTextureFromFile(skorTexturePath, 0, -1);
     if SkorSharedTextureID > 0 then
     begin
-      AddToLogFile(EngineLog, '_skor.bmp Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(SkorSharedTextureID));
+      AddToLogFile(EngineLog, '_skor.bmp загружена, ID: ' + IntToStr(SkorSharedTextureID));
       
-      // Р—РђРџРРЎР«Р’РђР•Рњ РџРћ РћР¤Р¤РЎР•РўРЈ $32 (50 РІ РґРµСЃСЏС‚РёС‡РЅРѕРј) - РљРђРљ Р’ Р”Р•РљРћРњРџРР›РЇР¦РР
+      // ЗАПИСЫВАЕМ ПО ОФФСЕТУ $32 (50 в десятичном) - КАК В ДЕКОМПИЛЯЦИИ
       textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + $32);
-      AddToLogFile(EngineLog, 'РђРґСЂРµСЃ РґР»СЏ Р·Р°РїРёСЃРё С‚РµРєСЃС‚СѓСЂС‹: $' + IntToHex(Cardinal(textureAddr), 8) + ' (РѕС„С„СЃРµС‚ $32)');
+      AddToLogFile(EngineLog, 'Адрес для записи текстуры: $' + IntToHex(Cardinal(textureAddr), 8) + ' (оффсет $32)');
       
       if VirtualProtect(textureAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
       begin
         PWord(textureAddr)^ := Word(SkorSharedTextureID);
         VirtualProtect(textureAddr, SizeOf(Word), OldProtect, OldProtect);
         
-        AddToLogFile(EngineLog, '*** _skor.bmp РџР РРњР•РќР•РќРђ РљРћ Р’РЎР•Рњ РњРћР”Р•Р›РЇРњ ***');
-        AddToLogFile(EngineLog, 'РўРµРєСЃС‚СѓСЂР° ID ' + IntToStr(SkorSharedTextureID) + ' Р·Р°РїРёСЃР°РЅР° РїРѕ Р°РґСЂРµСЃСѓ $' + IntToHex(Cardinal(textureAddr), 8));
-        AddToLogFile(EngineLog, 'РњРѕРґРµР»Рё РєРѕС‚РѕСЂС‹Рµ РїРѕР»СѓС‡РёР»Рё С‚РµРєСЃС‚СѓСЂСѓ:');
+        AddToLogFile(EngineLog, '*** _skor.bmp ПРИМЕНЕНА КО ВСЕМ МОДЕЛЯМ ***');
+        AddToLogFile(EngineLog, 'Текстура ID ' + IntToStr(SkorSharedTextureID) + ' записана по адресу $' + IntToHex(Cardinal(textureAddr), 8));
+        AddToLogFile(EngineLog, 'Модели которые получили текстуру:');
         if SkorPrivod1ID > 0 then AddToLogFile(EngineLog, '- skor_privod1.dmd (ID: ' + IntToStr(SkorPrivod1ID) + ')');
         if SkorPrivod2ID > 0 then AddToLogFile(EngineLog, '- skor_privod2.dmd (ID: ' + IntToStr(SkorPrivod2ID) + ')');
         if Pisec1ID > 0 then AddToLogFile(EngineLog, '- pisec1.dmd (ID: ' + IntToStr(Pisec1ID) + ')');
@@ -2474,44 +2299,44 @@ begin
       end
       else
       begin
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РґРѕСЃС‚СѓРї Рє РїР°РјСЏС‚Рё РґР»СЏ Р·Р°РїРёСЃРё С‚РµРєСЃС‚СѓСЂС‹');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось получить доступ к памяти для записи текстуры');
       end;
     end
     else
     begin
-      AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: LoadTextureFromFile РІРµСЂРЅСѓР» 0 РґР»СЏ _skor.bmp');
+      AddToLogFile(EngineLog, 'ОШИБКА: LoadTextureFromFile вернул 0 для _skor.bmp');
     end;
   except
     on E: Exception do
-      AddToLogFile(EngineLog, 'РљР РРўРР§Р•РЎРљРђРЇ РћРЁРР‘РљРђ Р·Р°РіСЂСѓР·РєРё _skor.bmp: ' + E.Message);
+      AddToLogFile(EngineLog, 'КРИТИЧЕСКАЯ ОШИБКА загрузки _skor.bmp: ' + E.Message);
   end;
 end
 else
 begin
-  AddToLogFile(EngineLog, 'Р¤РђР™Р› РќР• РќРђР™Р”Р•Рќ: ' + skorTexturePath);
+  AddToLogFile(EngineLog, 'ФАЙЛ НЕ НАЙДЕН: ' + skorTexturePath);
 end;
 
-AddToLogFile(EngineLog, '=== РћР‘Р РђР‘РћРўРљРђ _skor.bmp Р—РђР’Р•Р РЁР•РќРђ ===');
+AddToLogFile(EngineLog, '=== ОБРАБОТКА _skor.bmp ЗАВЕРШЕНА ===');
 
-// ===== Р”РћР‘РђР’РРўР¬ Р’ VAR РЎР•РљР¦РР® =====
+// ===== ДОБАВИТЬ В VAR СЕКЦИЮ =====
 {
 var
-  SkorSharedTextureID: Cardinal = 0;  // РћР±С‰Р°СЏ С‚РµРєСЃС‚СѓСЂР° РґР»СЏ РІСЃРµС… РјРѕРґРµР»РµР№
+  SkorSharedTextureID: Cardinal = 0;  // Общая текстура для всех моделей
 }
 
-// ===== РћР‘РЄРЇРЎРќР•РќРР• =====
+// ===== ОБЪЯСНЕНИЕ =====
 {
-РР· РґРµРєРѕРјРїРёР»РёСЂРѕРІР°РЅРЅРѕРіРѕ РєРѕРґР° РІРёРґРЅРѕ, С‡С‚Рѕ РІСЃРµ СЌР»РµРјРµРЅС‚С‹ СЃРїРёРґРѕРјРµС‚СЂР° РёСЃРїРѕР»СЊР·СѓСЋС‚
-РѕРґРёРЅ Рё С‚РѕС‚ Р¶Рµ СЃР»РѕС‚ С‚РµРєСЃС‚СѓСЂС‹: *off_74B8AC + 50 (С‡С‚Рѕ СЂР°РІРЅРѕ РѕС„С„СЃРµС‚Сѓ $32).
+Из декомпилированного кода видно, что все элементы спидометра используют
+один и тот же слот текстуры: *off_74B8AC + 50 (что равно оффсету $32).
 
-РџРѕСЌС‚РѕРјСѓ РґРѕСЃС‚Р°С‚РѕС‡РЅРѕ:
-1. Р—Р°РіСЂСѓР·РёС‚СЊ РІСЃРµ .dmd РјРѕРґРµР»Рё РІ СЃРІРѕРё СЃР»РѕС‚С‹
-2. Р—Р°РіСЂСѓР·РёС‚СЊ _skor.bmp РѕРґРёРЅ СЂР°Р·  
-3. Р—Р°РїРёСЃР°С‚СЊ ID С‚РµРєСЃС‚СѓСЂС‹ РїРѕ РѕС„С„СЃРµС‚Сѓ $32
-4. Р’СЃРµ РјРѕРґРµР»Рё Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё РїРѕР»СѓС‡Р°С‚ СЌС‚Сѓ С‚РµРєСЃС‚СѓСЂСѓ
+Поэтому достаточно:
+1. Загрузить все .dmd модели в свои слоты
+2. Загрузить _skor.bmp один раз  
+3. Записать ID текстуры по оффсету $32
+4. Все модели автоматически получат эту текстуру
 }
 
-  AddToLogFile(EngineLog, 'ID РЅРѕРІС‹С… РјРѕРґРµР»РµР№:');
+  AddToLogFile(EngineLog, 'ID новых моделей:');
   AddToLogFile(EngineLog, 'SkorPrivod1: ' + IntToStr(SkorPrivod1ID));
   AddToLogFile(EngineLog, 'SkorPrivod2: ' + IntToStr(SkorPrivod2ID));
   AddToLogFile(EngineLog, 'Pisec1: ' + IntToStr(Pisec1ID));
@@ -2519,7 +2344,7 @@ var
   AddToLogFile(EngineLog, 'StrelkaSkor: ' + IntToStr(StrelkaSkorID));
   AddToLogFile(EngineLog, 'StrelkaSkorTime: ' + IntToStr(StrelkaSkorTimeID));
 
-  // ===== Р—РђР“Р РЈР–РђР•Рњ LS РњРћР”Р•Р›Р =====
+  // ===== ЗАГРУЖАЕМ LS МОДЕЛИ =====
   lsPath := directoryPath + 'loc\ls.dmd';
   lsBPath := directoryPath + 'loc\ls_b.dmd';
   lsKPath := directoryPath + 'loc\ls_k.dmd';
@@ -2528,8 +2353,8 @@ var
   lsZhPath := directoryPath + 'loc\ls_zh.dmd';
   lsTexturePath := directoryPath + 'loc\ls.bmp';
 
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР—РљРђ LS РњРћР”Р•Р›Р•Р™ ===');
-  AddToLogFile(EngineLog, 'РџСѓС‚Рё Рє LS РјРѕРґРµР»СЏРј:');
+  AddToLogFile(EngineLog, '=== ЗАГРУЗКА LS МОДЕЛЕЙ ===');
+  AddToLogFile(EngineLog, 'Пути к LS моделям:');
   AddToLogFile(EngineLog, 'LS: ' + lsPath);
   AddToLogFile(EngineLog, 'LS_B: ' + lsBPath);
   AddToLogFile(EngineLog, 'LS_K: ' + lsKPath);
@@ -2538,179 +2363,179 @@ var
   AddToLogFile(EngineLog, 'LS_ZH: ' + lsZhPath);
   AddToLogFile(EngineLog, 'LS Texture: ' + lsTexturePath);
   
-  // Р—Р°РіСЂСѓР¶Р°РµРј С‚РµРєСЃС‚СѓСЂСѓ LS
+  // Загружаем текстуру LS
   if FileExists(lsTexturePath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј LS С‚РµРєСЃС‚СѓСЂСѓ...');
+    AddToLogFile(EngineLog, 'Загружаем LS текстуру...');
     try
       LsTextureID := LoadTextureFromFile(lsTexturePath, 0, -1);
       if LsTextureID > 0 then
       begin
-        AddToLogFile(EngineLog, 'LS С‚РµРєСЃС‚СѓСЂР° Р·Р°РіСЂСѓР¶РµРЅР°, ID: ' + IntToStr(LsTextureID));
+        AddToLogFile(EngineLog, 'LS текстура загружена, ID: ' + IntToStr(LsTextureID));
         textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + lsTextureOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ LS С‚РµРєСЃС‚СѓСЂС‹: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(lsTextureOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес LS текстуры: $' + IntToHex(Cardinal(textureAddr), 8) + ' (offset: $' + IntToHex(lsTextureOffset, 2) + ')');
         if VirtualProtect(textureAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(textureAddr)^ := Word(LsTextureID);
           VirtualProtect(textureAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'LS С‚РµРєСЃС‚СѓСЂР° Р·Р°РїРёСЃР°РЅР° РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'LS текстура записана в память');
         end;
       end
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ LS С‚РµРєСЃС‚СѓСЂСѓ');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить LS текстуру');
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ LS С‚РµРєСЃС‚СѓСЂС‹: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке LS текстуры: ' + E.Message);
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, 'LS С‚РµРєСЃС‚СѓСЂР° РЅРµ РЅР°Р№РґРµРЅР°');
+    AddToLogFile(EngineLog, 'LS текстура не найдена');
   end;
   
-  // Р—Р°РіСЂСѓР¶Р°РµРј ls.dmd
+  // Загружаем ls.dmd
   if FileExists(lsPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј ls.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем ls.dmd...');
     try
       LsID := LoadModel(lsPath, 0, False);
       if LsID > 0 then
       begin
-        AddToLogFile(EngineLog, 'ls.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(LsID));
+        AddToLogFile(EngineLog, 'ls.dmd загружен, ID: ' + IntToStr(LsID));
         modelAddr := Pointer(baseStructAddr + lsOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ LS: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(lsOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес LS: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(lsOffset, 2) + ')');
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(LsID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'ls.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'ls.dmd записан в память');
         end;
       end
       else
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ Р·Р°РіСЂСѓР·РёС‚СЊ ls.dmd');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить ls.dmd');
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ ls.dmd: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке ls.dmd: ' + E.Message);
     end;
   end
   else
   begin
-    AddToLogFile(EngineLog, 'ls.dmd РЅРµ РЅР°Р№РґРµРЅ');
+    AddToLogFile(EngineLog, 'ls.dmd не найден');
   end;
   
-  // РђРЅР°Р»РѕРіРёС‡РЅРѕ РґР»СЏ РѕСЃС‚Р°Р»СЊРЅС‹С… LS РјРѕРґРµР»РµР№...
+  // Аналогично для остальных LS моделей...
   if FileExists(lsBPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј ls_b.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем ls_b.dmd...');
     try
       LsBID := LoadModel(lsBPath, 0, False);
       if LsBID > 0 then
       begin
-        AddToLogFile(EngineLog, 'ls_b.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(LsBID));
+        AddToLogFile(EngineLog, 'ls_b.dmd загружен, ID: ' + IntToStr(LsBID));
         modelAddr := Pointer(baseStructAddr + lsBOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(LsBID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'ls_b.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'ls_b.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ ls_b: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке ls_b: ' + E.Message);
     end;
   end;
   
   if FileExists(lsKPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј ls_k.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем ls_k.dmd...');
     try
       LsKID := LoadModel(lsKPath, 0, False);
       if LsKID > 0 then
       begin
-        AddToLogFile(EngineLog, 'ls_k.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(LsKID));
+        AddToLogFile(EngineLog, 'ls_k.dmd загружен, ID: ' + IntToStr(LsKID));
         modelAddr := Pointer(baseStructAddr + lsKOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(LsKID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'ls_k.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'ls_k.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ ls_k: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке ls_k: ' + E.Message);
     end;
   end;
   
   if FileExists(lsKzhPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј ls_kzh.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем ls_kzh.dmd...');
     try
       LsKzhID := LoadModel(lsKzhPath, 0, False);
       if LsKzhID > 0 then
       begin
-        AddToLogFile(EngineLog, 'ls_kzh.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(LsKzhID));
+        AddToLogFile(EngineLog, 'ls_kzh.dmd загружен, ID: ' + IntToStr(LsKzhID));
         modelAddr := Pointer(baseStructAddr + lsKzhOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(LsKzhID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'ls_kzh.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'ls_kzh.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ ls_kzh: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке ls_kzh: ' + E.Message);
     end;
   end;
   
   if FileExists(lsZPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј ls_z.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем ls_z.dmd...');
     try
       LsZID := LoadModel(lsZPath, 0, False);
       if LsZID > 0 then
       begin
-        AddToLogFile(EngineLog, 'ls_z.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(LsZID));
+        AddToLogFile(EngineLog, 'ls_z.dmd загружен, ID: ' + IntToStr(LsZID));
         modelAddr := Pointer(baseStructAddr + lsZOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(LsZID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'ls_z.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'ls_z.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ ls_z: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке ls_z: ' + E.Message);
     end;
   end;
   
   if FileExists(lsZhPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј ls_zh.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем ls_zh.dmd...');
     try
       LsZhID := LoadModel(lsZhPath, 0, False);
       if LsZhID > 0 then
       begin
-        AddToLogFile(EngineLog, 'ls_zh.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(LsZhID));
+        AddToLogFile(EngineLog, 'ls_zh.dmd загружен, ID: ' + IntToStr(LsZhID));
         modelAddr := Pointer(baseStructAddr + lsZhOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(LsZhID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'ls_zh.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'ls_zh.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ ls_zh: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке ls_zh: ' + E.Message);
     end;
   end;
   
-  // ===== Р—РђР“Р РЈР–РђР•Рњ KLUB_LS РњРћР”Р•Р›Р =====
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР—РљРђ KLUB_LS РњРћР”Р•Р›Р•Р™ ===');
+  // ===== ЗАГРУЖАЕМ KLUB_LS МОДЕЛИ =====
+  AddToLogFile(EngineLog, '=== ЗАГРУЗКА KLUB_LS МОДЕЛЕЙ ===');
   klubLsPath := directoryPath + 'loc\klub_ls.dmd';
   klubLsBPath := directoryPath + 'loc\klub_ls_b.dmd';
   klubLsKPath := directoryPath + 'loc\klub_ls_k.dmd';
@@ -2718,7 +2543,7 @@ var
   klubLsZPath := directoryPath + 'loc\klub_ls_z.dmd';
   klubLsZhPath := directoryPath + 'loc\klub_ls_zh.dmd';
   
-  AddToLogFile(EngineLog, 'РџСѓС‚Рё Рє KLUB_LS РјРѕРґРµР»СЏРј:');
+  AddToLogFile(EngineLog, 'Пути к KLUB_LS моделям:');
   AddToLogFile(EngineLog, 'KLUB_LS: ' + klubLsPath);
   AddToLogFile(EngineLog, 'KLUB_LS_B: ' + klubLsBPath);
   AddToLogFile(EngineLog, 'KLUB_LS_K: ' + klubLsKPath);
@@ -2726,144 +2551,144 @@ var
   AddToLogFile(EngineLog, 'KLUB_LS_Z: ' + klubLsZPath);
   AddToLogFile(EngineLog, 'KLUB_LS_ZH: ' + klubLsZhPath);
   
-  // Р—Р°РіСЂСѓР¶Р°РµРј klub_ls.dmd
+  // Загружаем klub_ls.dmd
   if FileExists(klubLsPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј klub_ls.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем klub_ls.dmd...');
     try
       KlubLsID := LoadModel(klubLsPath, 0, False);
       if KlubLsID > 0 then
       begin
-        AddToLogFile(EngineLog, 'klub_ls.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(KlubLsID));
+        AddToLogFile(EngineLog, 'klub_ls.dmd загружен, ID: ' + IntToStr(KlubLsID));
         modelAddr := Pointer(baseStructAddr + klubLsOffset);
-        AddToLogFile(EngineLog, 'РђРґСЂРµСЃ KLUB_LS: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(klubLsOffset, 2) + ')');
+        AddToLogFile(EngineLog, 'Адрес KLUB_LS: $' + IntToHex(Cardinal(modelAddr), 8) + ' (offset: $' + IntToHex(klubLsOffset, 2) + ')');
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(KlubLsID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'klub_ls.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'klub_ls.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ klub_ls: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке klub_ls: ' + E.Message);
     end;
   end;
   
-  // РђРЅР°Р»РѕРіРёС‡РЅРѕ РґР»СЏ РѕСЃС‚Р°Р»СЊРЅС‹С… KLUB_LS РјРѕРґРµР»РµР№...
+  // Аналогично для остальных KLUB_LS моделей...
   if FileExists(klubLsBPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј klub_ls_b.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем klub_ls_b.dmd...');
     try
       KlubLsBID := LoadModel(klubLsBPath, 0, False);
       if KlubLsBID > 0 then
       begin
-        AddToLogFile(EngineLog, 'klub_ls_b.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(KlubLsBID));
+        AddToLogFile(EngineLog, 'klub_ls_b.dmd загружен, ID: ' + IntToStr(KlubLsBID));
         modelAddr := Pointer(baseStructAddr + klubLsBOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(KlubLsBID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'klub_ls_b.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'klub_ls_b.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ klub_ls_b: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке klub_ls_b: ' + E.Message);
     end;
   end;
   
   if FileExists(klubLsKPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј klub_ls_k.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем klub_ls_k.dmd...');
     try
       KlubLsKID := LoadModel(klubLsKPath, 0, False);
       if KlubLsKID > 0 then
       begin
-        AddToLogFile(EngineLog, 'klub_ls_k.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(KlubLsKID));
+        AddToLogFile(EngineLog, 'klub_ls_k.dmd загружен, ID: ' + IntToStr(KlubLsKID));
         modelAddr := Pointer(baseStructAddr + klubLsKOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(KlubLsKID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'klub_ls_k.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'klub_ls_k.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ klub_ls_k: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке klub_ls_k: ' + E.Message);
     end;
   end;
 
   if FileExists(klubLsKzhPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј klub_ls_kzh.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем klub_ls_kzh.dmd...');
     try
       KlubLsKzhID := LoadModel(klubLsKzhPath, 0, False);
       if KlubLsKzhID > 0 then
       begin
-        AddToLogFile(EngineLog, 'klub_ls_kzh.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(KlubLsKzhID));
+        AddToLogFile(EngineLog, 'klub_ls_kzh.dmd загружен, ID: ' + IntToStr(KlubLsKzhID));
         modelAddr := Pointer(baseStructAddr + klubLsKzhOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(KlubLsKzhID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'klub_ls_kzh.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'klub_ls_kzh.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ klub_ls_kzh: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке klub_ls_kzh: ' + E.Message);
     end;
   end;
   
   if FileExists(klubLsZPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј klub_ls_z.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем klub_ls_z.dmd...');
     try
       KlubLsZID := LoadModel(klubLsZPath, 0, False);
       if KlubLsZID > 0 then
       begin
-        AddToLogFile(EngineLog, 'klub_ls_z.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(KlubLsZID));
+        AddToLogFile(EngineLog, 'klub_ls_z.dmd загружен, ID: ' + IntToStr(KlubLsZID));
         modelAddr := Pointer(baseStructAddr + klubLsZOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(KlubLsZID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'klub_ls_z.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'klub_ls_z.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ klub_ls_z: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке klub_ls_z: ' + E.Message);
     end;
   end;
   
   if FileExists(klubLsZhPath) then
   begin
-    AddToLogFile(EngineLog, 'Р—Р°РіСЂСѓР¶Р°РµРј klub_ls_zh.dmd...');
+    AddToLogFile(EngineLog, 'Загружаем klub_ls_zh.dmd...');
     try
       KlubLsZhID := LoadModel(klubLsZhPath, 0, False);
       if KlubLsZhID > 0 then
       begin
-        AddToLogFile(EngineLog, 'klub_ls_zh.dmd Р·Р°РіСЂСѓР¶РµРЅ, ID: ' + IntToStr(KlubLsZhID));
+        AddToLogFile(EngineLog, 'klub_ls_zh.dmd загружен, ID: ' + IntToStr(KlubLsZhID));
         modelAddr := Pointer(baseStructAddr + klubLsZhOffset);
         if VirtualProtect(modelAddr, SizeOf(Word), PAGE_EXECUTE_READWRITE, OldProtect) then
         begin
           PWord(modelAddr)^ := Word(KlubLsZhID);
           VirtualProtect(modelAddr, SizeOf(Word), OldProtect, OldProtect);
-          AddToLogFile(EngineLog, 'klub_ls_zh.dmd Р·Р°РїРёСЃР°РЅ РІ РїР°РјСЏС‚СЊ');
+          AddToLogFile(EngineLog, 'klub_ls_zh.dmd записан в память');
         end;
       end;
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РРЎРљР›Р®Р§Р•РќРР• РїСЂРё Р·Р°РіСЂСѓР·РєРµ klub_ls_zh: ' + E.Message);
+        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при загрузке klub_ls_zh: ' + E.Message);
     end;
   end;
 
   SettingsLoaded := True;
-  AddToLogFile(EngineLog, '=== Р—РђР“Р РЈР—РљРђ РќРђРЎРўР РћР•Рљ Р РњРћР”Р•Р›Р•Р™ Р—РђР’Р•Р РЁР•РќРђ РЈРЎРџР•РЁРќРћ ===');
-  AddToLogFile(EngineLog, 'Р¤РёРЅР°Р»СЊРЅРѕРµ СЃРѕСЃС‚РѕСЏРЅРёРµ:');
+  AddToLogFile(EngineLog, '=== ЗАГРУЗКА НАСТРОЕК И МОДЕЛЕЙ ЗАВЕРШЕНА УСПЕШНО ===');
+  AddToLogFile(EngineLog, 'Финальное состояние:');
   AddToLogFile(EngineLog, '- LocNum: ' + LocNum);
   AddToLogFile(EngineLog, '- LocomotiveType: ' + IntToStr(LocomotiveType));
   AddToLogFile(EngineLog, '- currentLocType: ' + IntToStr(currentLocType));
@@ -2883,7 +2708,7 @@ begin
   Result := (GetAsyncKeyState(VKey) and $8000) <> 0;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РґР»СЏ РѕРіСЂР°РЅРёС‡РµРЅРёСЏ pitch
+// Функция для ограничения pitch
 function ClampPitch(pitch: Single): Single;
 begin
   if pitch > 90.0 then
@@ -2894,11 +2719,11 @@ begin
     Result := pitch;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РґР»СЏ С‡С‚РµРЅРёСЏ Single РёР· РїР°РјСЏС‚Рё
+// Функция для чтения Single из памяти
 
 
 
-// РР·РјРµРЅРёС‚СЊ С„СѓРЅРєС†РёСЋ ApplyNopPatch
+// Изменить функцию ApplyNopPatch
 function ApplyNopPatch: Boolean;
 var
   PatchAddress: Cardinal;
@@ -2909,19 +2734,25 @@ begin
   Result := False;
   
   try
-    // Р§РёС‚Р°РµРј С‚РёРї Р»РѕРєРѕРјРѕС‚РёРІР° РёР· РїР°РјСЏС‚Рё РІРјРµСЃС‚Рѕ РїРµСЂРµРјРµРЅРЅРѕР№
+    // Читаем тип локомотива из памяти вместо переменной
     CurrentLocType := GetLocomotiveTypeFromMemory;
+    // No stock camera reset routine exists for this type. The RA3
+    // anchor yields control to ProcessFreecam while FreecamEnabled.
+    if IsRA3Session then begin
+      Result:=FreecamInitialized;
+      Exit
+    end;
     PatchAddress := GetLocoPatchOffset(CurrentLocType);
 
     AddToLogFile(EngineLog, IntToStr(PatchAddress));
 
     if VirtualProtect(Pointer(PatchAddress), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
-      // РЎРѕС…СЂР°РЅСЏРµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р±Р°Р№С‚С‹
+      // Сохраняем оригинальные байты
       for i := 0 to 4 do
         OriginalBytes[i] := PByte(PatchAddress + i)^;
       
-      // РџСЂРёРјРµРЅСЏРµРј NOP РїР°С‚С‡
+      // Применяем NOP патч
       for i := 0 to 4 do
         PByte(PatchAddress + i)^ := NopBytes[i];
       
@@ -2940,7 +2771,7 @@ begin
   end;
 end;
 
-// РР·РјРµРЅРёС‚СЊ С„СѓРЅРєС†РёСЋ RestoreOriginalBytes
+// Изменить функцию RestoreOriginalBytes
 function RestoreOriginalBytes: Boolean;
 var
   PatchAddress: Cardinal;
@@ -2951,18 +2782,24 @@ begin
   Result := False;
   
   try
-    // Р§РёС‚Р°РµРј С‚РёРї Р»РѕРєРѕРјРѕС‚РёРІР° РёР· РїР°РјСЏС‚Рё РІРјРµСЃС‚Рѕ РїРµСЂРµРјРµРЅРЅРѕР№
+    // Читаем тип локомотива из памяти вместо переменной
     CurrentLocType := GetLocomotiveTypeFromMemory;
+    if IsRA3Session then begin
+      WriteMemorySingle(ADDR_LOOKYAW,InitialYaw);
+      WriteMemorySingle(ADDR_LOOKPITCH,InitialPitch);
+      Result:=True;
+      Exit
+    end;
     PatchAddress := GetLocoPatchOffset(CurrentLocType);
 
     if VirtualProtect(Pointer(PatchAddress), 5, PAGE_EXECUTE_READWRITE, OldProtect) then
     begin
-      // Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р±Р°Р№С‚С‹
+      // Восстанавливаем оригинальные байты
       for i := 0 to 4 do
         PByte(PatchAddress + i)^ := OriginalBytes[i];
       
       VirtualProtect(Pointer(PatchAddress), 5, OldProtect, OldProtect);
-      // РЎР±СЂРѕСЃ СѓРіР»РѕРІ РєР°РјРµСЂС‹
+      // Сброс углов камеры
       WriteMemorySingle(ADDR_LOOKYAW, 0.0);
       WriteMemorySingle(ADDR_LOOKPITCH, 0.0);
 
@@ -2980,7 +2817,7 @@ begin
   end;
 end;
 
-// РўР°РєР¶Рµ РјРѕР¶РЅРѕ РёР·РјРµРЅРёС‚СЊ С„СѓРЅРєС†РёСЋ InitializeFreecam РґР»СЏ РєРѕРЅСЃРёСЃС‚РµРЅС‚РЅРѕСЃС‚Рё
+// Также можно изменить функцию InitializeFreecam для консистентности
 procedure InitializeFreecam;
 var
   CurrentLocType: Integer;
@@ -2988,10 +2825,10 @@ begin
   if FreecamInitialized then Exit;
   
   try
-    // Р§РёС‚Р°РµРј С‚РёРї Р»РѕРєРѕРјРѕС‚РёРІР° РёР· РїР°РјСЏС‚Рё
+    // Читаем тип локомотива из памяти
     CurrentLocType := GetLocomotiveTypeFromMemory;
     
-    // Р§РёС‚Р°РµРј РЅР°С‡Р°Р»СЊРЅС‹Рµ Р·РЅР°С‡РµРЅРёСЏ
+    // Читаем начальные значения
     InitialYaw := ReadMemorySingle(ADDR_LOOKYAW);
     InitialPitch := ReadMemorySingle(ADDR_LOOKPITCH);
     InitialX := ReadMemorySingle(ADDR_X);
@@ -3008,7 +2845,7 @@ begin
   end;
 end;
 
-// РЈРґРѕР±РЅР°СЏ РѕР±С‘СЂС‚РєР° РґР»СЏ СЂР°Р±РѕС‚С‹ СЃ РѕР±С‹С‡РЅС‹РјРё СЃС‚СЂРѕРєР°РјРё
+// Удобная обёртка для работы с обычными строками
 procedure DrawText3D(FontID: Integer; Text: string);
 var
   TextPtr: PChar;
@@ -3028,7 +2865,7 @@ var
   i: Integer;
   ConditionValue: Byte;
 
-  // РђРґСЂРµСЃР° РґР»СЏ Р·Р°РјРµРЅС‹ PUSH РёРЅСЃС‚СЂСѓРєС†РёР№
+  // Адреса для замены PUSH инструкций
   SpeedXAddr: Cardinal;
   AllowedSpeedAddr: Cardinal;
   ShuntingSpeedAddr: Cardinal;
@@ -3039,7 +2876,7 @@ var
   AdditionalAddr: Cardinal;
   RadiusAddr: Cardinal;
 
-  // РќРѕРІС‹Рµ Р·РЅР°С‡РµРЅРёСЏ РґР»СЏ Р·Р°РјРµРЅС‹ (РІ С„РѕСЂРјР°С‚Рµ little-endian)
+  // Новые значения для замены (в формате little-endian)
   NewSpeedXValue: array[0..3] of Byte;
   NewAllowedSpeedValue: array[0..3] of Byte;
   NewShuntingSpeedValue: array[0..3] of Byte;
@@ -3078,14 +2915,14 @@ var
 begin
 
   try
-    // Р§РёС‚Р°РµРј СѓСЃР»РѕРІРёРµ РёР· Р°РґСЂРµСЃР° 007498A8
+    // Читаем условие из адреса 007498A8
     try
       ConditionValue := PByte(Pointer($007498A8))^;
     except
-      ConditionValue := 0; // РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РµСЃР»Рё РЅРµ РјРѕР¶РµРј РїСЂРѕС‡РёС‚Р°С‚СЊ
+      ConditionValue := 0; // По умолчанию если не можем прочитать
     end;
 
-    // Р’СЃРµРіРґР° РїР°С‚С‡РёРј HookKLUB
+    // Всегда патчим HookKLUB
     try
       HookAddr := Cardinal(@HookKLUB);
       CallAddress := $00400000 + $277938;
@@ -3097,14 +2934,14 @@ begin
           PInteger(CallAddress + 1)^ := NewOffset;
           SafeVirtualProtect(Pointer(CallAddress + 1), 4, OldProtect, OldProtect);
         except
-          // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё Р·Р°РїРёСЃРё
+          // Игнорируем ошибки записи
         end;
       end;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
+      // Игнорируем ошибки
     end;
     
-    // Р”РѕРїРѕР»РЅРёС‚РµР»СЊРЅРѕ РїР°С‚С‡РёРј HookSkorostemerCHS7 РµСЃР»Рё СѓСЃР»РѕРІРёРµ РЅРµ РІС‹РїРѕР»РЅРµРЅРѕ
+    // Дополнительно патчим HookSkorostemerCHS7 если условие не выполнено
     if ConditionValue <> 1 then
     begin
       try
@@ -3118,18 +2955,18 @@ begin
             PInteger(CallAddress2 + 1)^ := NewOffset2;
             SafeVirtualProtect(Pointer(CallAddress2 + 1), 4, OldProtect, OldProtect);
           except
-            // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё Р·Р°РїРёСЃРё
+            // Игнорируем ошибки записи
           end;
         end;
       except
-        // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
+        // Игнорируем ошибки
       end;
     end;
     
   except
     on E: Exception do
     begin
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
+      // Игнорируем ошибки
     end;
   end;
 end;
@@ -3367,14 +3204,14 @@ begin
   OperationTimeout := False;
 
   try
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚ РЅР° РєР°Р¶РґРѕРј СЌС‚Р°РїРµ
+    // Проверяем тайм-аут на каждом этапе
     if (GetTickCount - StartTime) > 5000 then
     begin
       OperationTimeout := True;
       Exit;
     end;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј QuadraticObject
+    // Освобождаем QuadraticObject
     try
       if QuadraticObject <> nil then
       begin
@@ -3382,10 +3219,10 @@ begin
         QuadraticObject := nil;
       end;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё OpenGL
+      // Игнорируем ошибки OpenGL
     end;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј SphereDL
+    // Освобождаем SphereDL
     try
       if SphereDL <> 0 then
       begin
@@ -3393,17 +3230,17 @@ begin
         SphereDL := 0;
       end;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё OpenGL
+      // Игнорируем ошибки OpenGL
     end;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if (GetTickCount - StartTime) > 5000 then
     begin
       OperationTimeout := True;
       Exit;
     end;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј FBO
+    // Освобождаем FBO
     try
       if GL_EXT_framebuffer_object then
       begin
@@ -3424,21 +3261,21 @@ begin
         end;
       end;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё OpenGL
+      // Игнорируем ошибки OpenGL
     end;
 
-    // РћС‡РёС‰Р°РµРј РјР°СЃСЃРёРІС‹
+    // Очищаем массивы
     Obj3DInfo := nil;
     Obj3DInfoCount := 0;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if (GetTickCount - StartTime) > 5000 then
     begin
       OperationTimeout := True;
       Exit;
     end;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј AVI С‚РµРєСЃС‚СѓСЂС‹
+    // Освобождаем AVI текстуры
     Count := 0;
     try
       if AvisCount <> 0 then
@@ -3451,11 +3288,11 @@ begin
               FreeAVITexture(i);
               Inc(Count);
             except
-              // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РїСЂРё РѕСЃРІРѕР±РѕР¶РґРµРЅРёРё AVI
+              // Игнорируем ошибки при освобождении AVI
             end;
           end;
           
-          // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚ РІРЅСѓС‚СЂРё С†РёРєР»Р°
+          // Проверяем тайм-аут внутри цикла
           if (GetTickCount - StartTime) > 5000 then
           begin
             OperationTimeout := True;
@@ -3467,14 +3304,14 @@ begin
       Avis := nil;
       AvisCount := 0;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РјР°СЃСЃРёРІР° AVI
+      // Игнорируем ошибки массива AVI
     end;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if OperationTimeout or ((GetTickCount - StartTime) > 5000) then
       Exit;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј 3D С€СЂРёС„С‚С‹
+    // Освобождаем 3D шрифты
     Count := 0;
     try
       if FontsCount > 0 then
@@ -3488,10 +3325,10 @@ begin
               Inc(Count);
             end;
           except
-            // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё OpenGL
+            // Игнорируем ошибки OpenGL
           end;
           
-          // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+          // Проверяем тайм-аут
           if (GetTickCount - StartTime) > 5000 then
           begin
             OperationTimeout := True;
@@ -3503,14 +3340,14 @@ begin
       Fonts3D := nil;
       FontsCount := 0;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РјР°СЃСЃРёРІР° С€СЂРёС„С‚РѕРІ
+      // Игнорируем ошибки массива шрифтов
     end;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if OperationTimeout or ((GetTickCount - StartTime) > 5000) then
       Exit;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј СЃС†РµРЅС‹
+    // Освобождаем сцены
     Count := 0;
     try
       if ScenesCount > 0 then
@@ -3521,10 +3358,10 @@ begin
             FreeScene(Scenes[i].uid);
             Inc(Count);
           except
-            // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РїСЂРё РѕСЃРІРѕР±РѕР¶РґРµРЅРёРё СЃС†РµРЅ
+            // Игнорируем ошибки при освобождении сцен
           end;
           
-          // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+          // Проверяем тайм-аут
           if (GetTickCount - StartTime) > 5000 then
           begin
             OperationTimeout := True;
@@ -3536,14 +3373,14 @@ begin
       Scenes := nil;
       ScenesCount := 0;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РјР°СЃСЃРёРІР° СЃС†РµРЅ
+      // Игнорируем ошибки массива сцен
     end;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if OperationTimeout or ((GetTickCount - StartTime) > 5000) then
       Exit;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј С€РµР№РґРµСЂС‹
+    // Освобождаем шейдеры
     Count := 0;
     try
       if ShadersCount > 0 then
@@ -3557,10 +3394,10 @@ begin
               Inc(Count);
             end;
           except
-            // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё OpenGL
+            // Игнорируем ошибки OpenGL
           end;
           
-          // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+          // Проверяем тайм-аут
           if (GetTickCount - StartTime) > 5000 then
           begin
             OperationTimeout := True;
@@ -3572,14 +3409,14 @@ begin
       Shaders := nil;
       ShadersCount := 0;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РјР°СЃСЃРёРІР° С€РµР№РґРµСЂРѕРІ
+      // Игнорируем ошибки массива шейдеров
     end;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if OperationTimeout or ((GetTickCount - StartTime) > 5000) then
       Exit;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј РјРµС€Рё
+    // Освобождаем меши
     Count := 0;
     try
       if MeshsCount > 0 then
@@ -3594,10 +3431,10 @@ begin
               Inc(Count);
             end;
           except
-            // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РїСЂРё РѕСЃРІРѕР±РѕР¶РґРµРЅРёРё РјРµС€РµР№
+            // Игнорируем ошибки при освобождении мешей
           end;
           
-          // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+          // Проверяем тайм-аут
           if (GetTickCount - StartTime) > 5000 then
           begin
             OperationTimeout := True;
@@ -3609,14 +3446,14 @@ begin
       Meshs := nil;
       MeshsCount := 0;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РјР°СЃСЃРёРІР° РјРµС€РµР№
+      // Игнорируем ошибки массива мешей
     end;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if OperationTimeout or ((GetTickCount - StartTime) > 5000) then
       Exit;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј Р»РѕРіРѕ
+    // Освобождаем лого
     try
       if ShowLogo and (Logo <> 0) then
       begin
@@ -3624,10 +3461,10 @@ begin
         Logo := 0;
       end;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё СЃ Р»РѕРіРѕ
+      // Игнорируем ошибки с лого
     end;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј С‚РµРєСЃС‚СѓСЂС‹
+    // Освобождаем текстуры
     Count := 0;
     try
       if length(TexturesInfo) > 0 then
@@ -3641,10 +3478,10 @@ begin
               Inc(Count);
             end;
           except
-            // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё OpenGL
+            // Игнорируем ошибки OpenGL
           end;
           
-          // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+          // Проверяем тайм-аут
           if (GetTickCount - StartTime) > 5000 then
           begin
             OperationTimeout := True;
@@ -3655,14 +3492,14 @@ begin
       end;
       TexturesInfo := nil;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РјР°СЃСЃРёРІР° С‚РµРєСЃС‚СѓСЂ
+      // Игнорируем ошибки массива текстур
     end;
 
-    // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+    // Проверяем тайм-аут
     if OperationTimeout or ((GetTickCount - StartTime) > 5000) then
       Exit;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј DGL С€СЂРёС„С‚С‹
+    // Освобождаем DGL шрифты
     Count := 0;
     try
       if length(DGLFonts) > 0 then
@@ -3678,11 +3515,11 @@ begin
                 Inc(Count);
               end;
             except
-              // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё OpenGL
+              // Игнорируем ошибки OpenGL
             end;
           end;
           
-          // РџСЂРѕРІРµСЂСЏРµРј С‚Р°Р№Рј-Р°СѓС‚
+          // Проверяем тайм-аут
           if (GetTickCount - StartTime) > 5000 then
           begin
             OperationTimeout := True;
@@ -3693,10 +3530,10 @@ begin
       end;
       DGLFonts := nil;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё РјР°СЃСЃРёРІР° DGL С€СЂРёС„С‚РѕРІ
+      // Игнорируем ошибки массива DGL шрифтов
     end;
 
-    // РћСЃРІРѕР±РѕР¶РґР°РµРј StringList'С‹ РёР· С‚СЂР°С„РёРє СЃРёСЃС‚РµРјС‹
+    // Освобождаем StringList'ы из трафик системы
     BoosterTrafficRuntime.FreeTrafficRuntime;
     BoosterStationRuntime.FreeStationRuntime;
     try
@@ -3706,7 +3543,7 @@ begin
         s1 := nil;
       end;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
+      // Игнорируем ошибки
     end;
 
     try
@@ -3716,10 +3553,10 @@ begin
         s2 := nil;
       end;
     except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
+      // Игнорируем ошибки
     end;
 
-    // РћР”РќРђ Р·Р°РїРёСЃСЊ РІ Р»РѕРі РІРјРµСЃС‚Рѕ РјРЅРѕР¶РµСЃС‚РІРµРЅРЅС‹С…
+    // ОДНА запись в лог вместо множественных
     try
       if TotalFreed > 0 then
         //AddToLogFile(EngineLog, Format('Engine cleanup completed: %d resources freed in %d ms',
@@ -3730,17 +3567,17 @@ begin
       if OperationTimeout then
         //AddToLogFile(EngineLog, 'Engine cleanup timeout exceeded, forced shutdown.');
     except
-      // Р•СЃР»Рё РґР°Р¶Рµ Р·Р°РїРёСЃСЊ РІ Р»РѕРі РЅРµ СЂР°Р±РѕС‚Р°РµС‚, РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµРј
+      // Если даже запись в лог не работает, ничего не делаем
     end;
 
   except
     on E: Exception do
     begin
-      // РџРѕСЃР»РµРґРЅСЏСЏ РїРѕРїС‹С‚РєР° Р·Р°РїРёСЃР°С‚СЊ РѕР± РѕС€РёР±РєРµ
+      // Последняя попытка записать об ошибке
       try
         //AddToLogFile(EngineLog, 'Critical error during engine cleanup: ' + E.Message);
       except
-        // Р•СЃР»Рё Рё СЌС‚Рѕ РЅРµ СЂР°Р±РѕС‚Р°РµС‚, РїСЂРѕСЃС‚Рѕ РІС‹С…РѕРґРёРј
+        // Если и это не работает, просто выходим
       end;
     end;
   end;
@@ -4305,13 +4142,29 @@ for i:=0 to MeshsCount-1 do
  end;
 end;
 {------------------------------------------------------------------}
+// FreeModel uses swap-removal, so verify cached slots before each use.
+function FindMeshSlot(id:Integer):Integer;
+begin
+  Result:=-1;
+  if (id<=0) or (MeshsCount=0) then Exit;
+  Result:=MeshIndex[id and $FFFF];
+  if (Cardinal(Result)<MeshsCount) and (Meshs[Result].Ident=id) then Exit;
+  Result:=0;
+  while Cardinal(Result)<MeshsCount do begin
+    if Meshs[Result].Ident=id then begin
+      MeshIndex[id and $FFFF]:=Result; Exit;
+    end;
+    Inc(Result);
+  end;
+  Result:=-1;
+end;
+
 function ModelTrianglesCount(Modelident,Frame : integer) : Cardinal; stdcall;
 var i : integer;
 begin
 result:=0;
-if MeshsCount<>0 then
-for i:=0 to MeshsCount-1 do
- if Meshs[i].Ident=ModelIdent then
+i:=FindMeshSlot(ModelIdent);
+if i>=0 then
  begin
   result:=TGLMesh(Meshs[i].Mesh.Meshes.Items[Frame]).FacesCount;
   Exit;
@@ -4321,9 +4174,8 @@ end;
 function ModelBoundingBox(Modelident,Frame : integer):TVertex; stdcall;
 var i : integer;
 begin
-if MeshsCount<>0 then
-for i:=0 to MeshsCount-1 do
- if Meshs[i].Ident=ModelIdent then
+i:=FindMeshSlot(ModelIdent);
+if i>=0 then
  begin
 
     if Frame>Meshs[i].Mesh.Meshes.Count-1 then Frame:=0;
@@ -4360,17 +4212,55 @@ function ModelFramesCount(Modelident : integer):Integer; stdcall;
 var i : integer;
 begin
 result:=0;
-if MeshsCount<>0 then
-for i:=0 to MeshsCount-1 do
- if Meshs[i].Ident=ModelIdent then
+i:=FindMeshSlot(ModelIdent);
+if i>=0 then
  begin
  result:=Meshs[i].Mesh.Meshes.Count;
  Exit;
  end;
 end;
 {------------------------------------------------------------------}
+function RA3Asset(const path:string):string;
+var name,target:string;
+begin
+ Result:=path;
+ if not IsRA3Session then Exit;
+ name:=LowerCase(StringReplace(path,'/','\',[rfReplaceAll]));
+ // Native 55.008 still requests legacy cab shells and gauges. All
+ // visible RA3 controls are drawn by the DMU renderer. Keep custom
+ // assets and subdirectories (BLOK, RailDriver, etc.) untouched.
+ if (ExtractFilePath(name)='data\ra3\01801\') and not FileExists(path) then begin
+   target:=ExtractFileExt(name);
+   if (target='.dmd') or (target='.bmp') or (target='.tga') then begin
+     target:='data\ra3\empty'+target;
+     if FileExists(target) then Result:=target
+   end;
+   
+   Exit
+ end;
+ if Pos('data\pass_wags\',name)>0 then begin
+  target:='data\pass_wags\RA3_018\'+ExtractFileName(name);
+  if FileExists(target) then Result:=target;
+  Exit
+ end;
+end;
+
+function IsWeatherBoundary(const path:string):Boolean;
+var n,folder:string;
+begin
+ n:=LowerCase(ExtractFileName(path));
+ Result:=(n='cab.dmd') or (n='cab1.dmd') or (n='cab2.dmd') or (n='cab_b.dmd') or
+   (n='cab_pult.dmd') or (n='pult.dmd') or (n='pult1.dmd') or (n='okna.dmd') or
+   (n='okna_a.dmd') or (n='okna_b.dmd') or (n='kuzov_from_cab.dmd');
+ if not Result then Exit;
+ folder:=LowerCase(StringReplace(ExtractFilePath(path),'/','\',[rfReplaceAll]));
+ Result:=(Pos('data\',folder)>0) and (Pos('routes\',folder)=0) and
+         (Pos('data\traffic\',folder)=0) and (Pos('data\pass_wags\',folder)=0)
+end;
+
 function LoadModel(Filename : string; ScaleType : byte; NormalInv : boolean) : integer; stdcall;
 begin
+ Filename:=RA3Asset(Filename);
  if fileexists(Filename) then
  begin
  inc(OverAllMeshUsed);
@@ -4379,12 +4269,26 @@ begin
  result:=OverAllMeshUsed;
 
  try
+ MeshIndex[OverAllMeshUsed and $FFFF]:=MeshsCount;
  Meshs[MeshsCount].Ident:=OverAllMeshUsed;
  Meshs[MeshsCount].Mesh:=TGLMultyMesh.Create;
  Meshs[MeshsCount].Mesh.LoadFromFile(Filename,NormalInv);
  Meshs[MeshsCount].Mesh.ScaleType := ScaleType;
  Meshs[MeshsCount].Mesh.fSmooth:= false;
  inc(MeshsCount);
+ // Glass can write near depth even where its colour is transparent.
+ // Composite the exterior once before drawing any cab geometry.
+ if Pos('\chs4t\544\usavpp.dmd',LowerCase(StringReplace(Filename,'/','\',[rfReplaceAll])))>0 then
+   CHS544Display:=Result;
+ Meshs[MeshsCount-1].WeatherBoundary:=IsWeatherBoundary(Filename);
+ Meshs[MeshsCount-1].NativeWheel:=SameText(StringReplace(Filename,'/','\',[rfReplaceAll]),'data\loc\kolpara_tepl.dmd') or
+   SameText(StringReplace(Filename,'/','\',[rfReplaceAll]),'data\loc\kolodka.dmd');
+ Meshs[MeshsCount-1].NativeCabPart:=(Pos('data\loc\ls',LowerCase(Filename))=1) or
+     (Pos('data\loc\mirror',LowerCase(Filename))=1) or
+     (Pos('data\loc\raz_kran',LowerCase(Filename))=1) or
+     (Pos('data\loc\rb.',LowerCase(Filename))=1) or
+     (Pos('data\global\dvornik.',LowerCase(Filename))=1) or
+     (Pos('data\loc\klub',LowerCase(Filename))=1);
  except
  //AddToLogFile(EngineLog,'Model "'+ Filename +'" not loaded. May be file corrupted or wrong file.');
  result:=0;
@@ -4400,21 +4304,37 @@ begin
 end;
 {------------------------------------------------------------------}
 procedure DrawModel(ModelIdent, Frame : integer; Smooth : boolean); stdcall;
-var i : cardinal;
+var i:Integer; mesh:TGLMultyMesh;
 begin
-if MeshsCount<>0 then
-for i:=0 to MeshsCount-1 do
- if Meshs[i].Ident=ModelIdent then
- begin
- Meshs[i].Mesh.fSmooth:=Smooth;
- if (Meshs[i].Mesh.Meshes.Count>1) and (Frame<Meshs[i].Mesh.Meshes.Count) and
- (Frame>0) then
- Meshs[i].Mesh.CurrentFrame:=Frame else Meshs[i].Mesh.CurrentFrame:=0;
- Meshs[i].Mesh.Draw;
- Exit;
- end;
+  i:=FindMeshSlot(ModelIdent);
+  if i<0 then Exit;
+  if Meshs[i].WeatherBoundary and not RA3NumberSelected then WeatherWorld;
+  if RA3NumberSelected and Meshs[i].NativeCabPart then Exit;
+  if RA3NumberSelected and Meshs[i].NativeWheel then begin
+    if not RA3WheelLogged then begin
+      RA3WheelLogged:=True;
+      AddToLogFile(EngineLog,'RA3: suppressed host wheel draw '+IntToStr(ModelIdent))
+    end;
+    Exit
+  end;
+  mesh:=Meshs[i].Mesh;
+  mesh.fSmooth:=Smooth;
+  if (Frame>0) and (Frame<mesh.Meshes.Count) then mesh.CurrentFrame:=Frame
+  else mesh.CurrentFrame:=0;
+  mesh.Draw;
+  // The CHS4T-544 cab does not enter the standard BLOK/KLUB drawing pass.
+  if (ModelIdent=CHS544Display) and (CHS544Display<>0) then begin
+    glPushAttrib(GL_ALL_ATTRIB_BITS);
+    try
+      RenderCustomTextsAndGizmoForFrame;
+    finally
+      glPopAttrib;
+    end;
+  end;
+
+
 end;
-{------------------------------------------------------------------}
+
 procedure FreeModel(ModelIdent : integer); stdcall;
 var i : cardinal;
 T : TAMesh;
@@ -4440,13 +4360,15 @@ end;
 {Other 3D routines-------------------------------------------------------------}
 procedure BeginObj3D; stdcall;
 begin
+   if (Obj3DInfoCount=1) and WorldAnchorEnabled then LockRenderedView;
    InBlock:=true;
-   // Grow array only when needed вЂ” avoids per-frame heap churn
+   // Grow array only when needed — avoids per-frame heap churn
    if Obj3DInfoCount >= Length(Obj3DInfo) then
      SetLength(Obj3DInfo, Obj3DInfoCount + 8);
    Obj3DInfo[Obj3DInfoCount].Texture:=curTexture;
    Obj3DInfo[Obj3DInfoCount].Projecting:=Projecting;
    glGetFloatv(GL_CURRENT_COLOR, @Obj3DInfo[Obj3DInfoCount].Color);
+   if RA3NumberSelected and (Obj3DInfoCount>=0) and (Obj3DInfoCount<High(RA3PitchStack)) then RA3PitchStack[Obj3DInfoCount+1]:=RA3PitchStack[Obj3DInfoCount];
    Inc(Obj3DInfoCount);
 
   if Projecting then
@@ -4455,8 +4377,31 @@ begin
   glPushMatrix();
 end;
 {------------------------------------------------------------------}
+// The outer 3-D pass retains the route view until EndObj3D pops it.
+// Render once in that frame using ZDS track coordinates and slope.
+
+procedure DrawNativeRA3;
+var pitch:Single;
+begin
+ RA3FrameDrawn:=True;
+ BeginObj3D;
+ try
+   glPushAttrib(GL_ALL_ATTRIB_BITS);
+   try
+     glDisable(GL_ALPHA_TEST);
+     Position3D(PDouble($09110680)^,PDouble($09110688)^,PDouble($091106A0)^);
+     RotateZ(PDouble($09007C5C)^);
+     pitch:=-PDouble($09007C64)^*180/Pi;
+     RotateX(pitch); RA3ParentPitch:=pitch;
+     // The RA3 model includes the rail datum. Do not lift it a second time.
+     DrawRA3;
+   finally glPopAttrib end;
+ finally EndObj3D end
+end;
 procedure EndObj3D; stdcall;
 begin
+  if RA3NumberSelected and RouteReady and not RA3FrameDrawn and
+     (Obj3DInfoCount=1) and not In2DWeAre then DrawNativeRA3;
   glPopMatrix();
   Dec(Obj3DInfoCount);
   glcolor4f(Obj3DInfo[Obj3DInfoCount].Color[1],Obj3DInfo[Obj3DInfoCount].Color[2],Obj3DInfo[Obj3DInfoCount].Color[3],Obj3DInfo[Obj3DInfoCount].Color[4]);
@@ -4555,10 +4500,10 @@ begin
  scaledStart := Fog_Start;
  scaledEnd := Fog_End;
 
- // РџСЂРё СѓРІРµР»РёС‡РµРЅРЅРѕР№ РґР°Р»СЊРЅРѕСЃС‚Рё С€С‚Р°С‚РЅС‹Р№ clear-weather fog (РѕР±С‹С‡РЅРѕ РѕРєРѕР»Рѕ
- // 5000 Рј) СѓСЃРїРµРІР°РµС‚ СЃС‚Р°С‚СЊ РїРѕР»РЅРѕСЃС‚СЊСЋ Р±РµР»С‹Рј РІРЅСѓС‚СЂРё РІРёРґРёРјРѕР№ СЃС†РµРЅС‹. РћС‚СЃСЋРґР°
- // Р±РµР»Р°СЏ РїР»РёС‚Р° РЅР° РіРѕСЂРёР·РѕРЅС‚Рµ. Р Р°СЃС‚СЏРіРёРІР°РµРј С‚РѕР»СЊРєРѕ РґР°Р»СЊРЅРёР№ fog; РєРѕСЂРѕС‚РєРёР№
- // РїРѕРіРѕРґРЅС‹Р№ С‚СѓРјР°РЅ 50/100/500/1000 Рј РѕСЃС‚Р°РІР»СЏРµРј РєР°Рє Р·Р°РґР°РЅРѕ СЃС†РµРЅР°СЂРёРµРј.
+ // При увеличенной дальности штатный clear-weather fog (обычно около
+ // 5000 м) успевает стать полностью белым внутри видимой сцены. Отсюда
+ // белая плита на горизонте. Растягиваем только дальний fog; короткий
+ // погодный туман 50/100/500/1000 м оставляем как задано сценарием.
  if (maxvisibledistance > 1500.0) and (Fog_End > 1500.0) then
  begin
    scale := maxvisibledistance / 1500.0;
@@ -4945,13 +4890,13 @@ end;
 {------------------------------------------------------------------}
 procedure Position3D(X,Y,Z : single); stdcall;
 begin
-if not In2DWeAre then
+if not In2DWeAre and ((x<>0) or (y<>0) or (z<>0)) then
 glTranslatef(x,y,z);
 end;
 {------------------------------------------------------------------}
 procedure Scale3D(Scale : single); stdcall;
 begin
-glScalef(Scale,Scale,Scale);
+if Scale<>1 then glScalef(Scale,Scale,Scale);
 end;
 {------------------------------------------------------------------}
 procedure SetTexture(Texture : gluint); stdcall;
@@ -5036,17 +4981,22 @@ end;
 {------------------------------------------------------------------}
 procedure RotateX(Angle : single); stdcall;
 begin
-glRotatef(Angle,-1,0,0);
+if RA3NumberSelected and (Obj3DInfoCount>0) and (Obj3DInfoCount<=High(RA3PitchStack)) and (Abs(Angle)<5) then
+  RA3PitchStack[Obj3DInfoCount]:=RA3PitchStack[Obj3DInfoCount]+Angle;
+if Angle<>0 then glRotatef(Angle,-1,0,0);
 end;
 {------------------------------------------------------------------}
 procedure RotateY(Angle : single); stdcall;
 begin
-glRotatef(Angle,0,-1,0);
+if Angle<>0 then glRotatef(Angle,0,-1,0);
 end;
 {------------------------------------------------------------------}
 procedure RotateZ(Angle : single); stdcall;
 begin
-glRotatef(Angle,0,0,-1);
+// Camera rotations precede the vehicle yaw. Only inherit the local pitch.
+if RA3NumberSelected and (Obj3DInfoCount>0) and (Obj3DInfoCount<=High(RA3PitchStack)) and (Abs(Angle)>0.001) then
+  RA3PitchStack[Obj3DInfoCount]:=0;
+if Angle<>0 then glRotatef(Angle,0,0,-1);
 end;
 {------------------------------------------------------------------}
 procedure DrawLine(X,Y,Z,X1,Y1,Z1 : single; LineWidth : real = 1.0; Smooth : boolean = true); stdcall;
@@ -5222,7 +5172,7 @@ glEnd;
  glcolor4f(Color[1],Color[2],Color[3],Color[4]);
 end;
 
-// РћР±СЉСЏРІР»РµРЅРёРµ РІРЅРµС€РЅРµР№ С„СѓРЅРєС†РёРё Write3D РёР· DGLEngine.dll
+// Объявление внешней функции Write3D из DGLEngine.dll
 procedure Write3D(FontID: Integer; Text: PChar); stdcall; external 'DGLEngine.dll';
 
 
@@ -5238,7 +5188,7 @@ begin
   Result := BoosterWorld.IsWorldNightTime;
 end;
 
-// Р—Р°РјРµРЅРёС‚Рµ Р±Р»РѕРє Р·Р°РіСЂСѓР·РєРё РЅРѕС‡РЅРѕР№ klub С‚РµРєСЃС‚СѓСЂС‹ РІ InitializeDayNightSystem:
+// Замените блок загрузки ночной klub текстуры в InitializeDayNightSystem:
 
 
 
@@ -5248,7 +5198,7 @@ begin
   InitializeWorldDayNight;
 end;
 
-// Р’СЃРїРѕРјРѕРіР°С‚РµР»СЊРЅР°СЏ С„СѓРЅРєС†РёСЏ РґР»СЏ РїРѕР»СѓС‡РµРЅРёСЏ СЂР°Р·РјРµСЂР° С„Р°Р№Р»Р°:
+// Вспомогательная функция для получения размера файла:
 
 
 
@@ -5257,7 +5207,7 @@ begin
   ApplyWorldDayNightTextures;
 end;
 
-// Р—Р°РјРµРЅРёС‚Рµ ProcessDayNightSystem РЅР° СЌС‚Сѓ РІРµСЂСЃРёСЋ СЃ РґРёР°РіРЅРѕСЃС‚РёРєРѕР№:
+// Замените ProcessDayNightSystem на эту версию с диагностикой:
 
 
 procedure ProcessDayNightSystem; stdcall;
@@ -5267,9 +5217,9 @@ end;
 
 
 
-// ===== Р¤РЈРќРљР¦РРЇ РљРћРќР’Р•Р РўРђР¦РР SINGLE Р’ 80-BIT EXTENDED =====
+// ===== ФУНКЦИЯ КОНВЕРТАЦИИ SINGLE В 80-BIT EXTENDED =====
 
-// ===== Р¤РЈРќРљР¦РРЇ Р—РђРџРРЎР Р—РќРђР§Р•РќРРЇ РџРћ РђР”Р Р•РЎРЈ =====
+// ===== ФУНКЦИЯ ЗАПИСИ ЗНАЧЕНИЯ ПО АДРЕСУ =====
 procedure ProcessStepForwardConfig; stdcall;
 begin
   ProcessWorldStepForward;
@@ -5299,8 +5249,8 @@ var
   end;
 
 begin
-  // Read-modify-write: СЃРѕС…СЂР°РЅСЏРµРј Р’РЎР• СЃСѓС‰РµСЃС‚РІСѓСЋС‰РёРµ РєР»СЋС‡Рё РёР· С„Р°Р№Р»Р°, РѕР±РЅРѕРІР»СЏРµРј С‚РѕР»СЊРєРѕ СЃРІРѕРё.
-  // Р Р°РЅСЊС€Рµ Rewrite СЃС‚РёСЂР°Р» language/view_angle/sensitivity/brightness РїСЂРё РєР°Р¶РґРѕРј Alt+X.
+  // Read-modify-write: сохраняем ВСЕ существующие ключи из файла, обновляем только свои.
+  // Раньше Rewrite стирал language/view_angle/sensitivity/brightness при каждом Alt+X.
   Lines := TStringList.Create;
   try
     if FileExists('zdbooster.cfg') then
@@ -5309,11 +5259,12 @@ begin
         Lines.LoadFromFile('zdbooster.cfg');
       except
         on E: Exception do
-          AddToLogFile(EngineLog, 'РџСЂРµРґСѓРїСЂРµР¶РґРµРЅРёРµ: РЅРµ СѓРґР°Р»РѕСЃСЊ РїСЂРѕС‡РёС‚Р°С‚СЊ РєРѕРЅС„РёРі РґР»СЏ merge: ' + E.Message);
+          AddToLogFile(EngineLog, 'Предупреждение: не удалось прочитать конфиг для merge: ' + E.Message);
       end;
     end;
 
-    // РћР±РЅРѕРІР»СЏРµРј С‚РѕР»СЊРєРѕ С‚Рµ РїРѕР»СЏ, РєРѕС‚РѕСЂС‹РјРё РІР»Р°РґРµРµС‚ DrawFunc3D
+    // Обновляем только те поля, которыми владеет DrawFunc3D
+    UpsertLine('freecam_stationary',IntToStr(Ord(WorldAnchorEnabled)));
     if Config_Freecam    then UpsertLine('freecam', '1')      else UpsertLine('freecam', '0');
     if Config_MainCamera then UpsertLine('main_camera', '1')  else UpsertLine('main_camera', '0');
     if Config_MaxDistance then UpsertLine('max_distance', '1') else UpsertLine('max_distance', '0');
@@ -5327,10 +5278,10 @@ begin
 
     try
       Lines.SaveToFile('zdbooster.cfg');
-      AddToLogFile(EngineLog, 'РљРѕРЅС„РёРі СЃРѕС…СЂР°РЅРµРЅ РёР· DrawFunc3D (merge)');
+      AddToLogFile(EngineLog, 'Конфиг сохранен из DrawFunc3D (merge)');
     except
       on E: Exception do
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° СЃРѕС…СЂР°РЅРµРЅРёСЏ РєРѕРЅС„РёРіР° (DrawFunc3D): ' + E.Message);
+        AddToLogFile(EngineLog, 'Ошибка сохранения конфига (DrawFunc3D): ' + E.Message);
     end;
   finally
     Lines.Free;
@@ -5356,27 +5307,27 @@ var
 begin
   CurrentTime := GetTickCount;
   
-  // ===== РџР РРќРЈР”РРўР•Р›Р¬РќРђРЇ РџР РћР’Р•Р РљРђ РЎРћРЎРўРћРЇРќРРЇ РџР Р РџР•Р Р’РћРњ Р—РђРџРЈРЎРљР• =====
+  // ===== ПРИНУДИТЕЛЬНАЯ ПРОВЕРКА СОСТОЯНИЯ ПРИ ПЕРВОМ ЗАПУСКЕ =====
   if not FreecamConfigStateInitialized then
   begin
     
-    // Р•СЃР»Рё РІ РєРѕРЅС„РёРіРµ freecam = 0, Р° С„СЂРёРєР°Рј РІРєР»СЋС‡РµРЅ - РІС‹РєР»СЋС‡Р°РµРј РµРіРѕ
+    // Если в конфиге freecam = 0, а фрикам включен - выключаем его
     if not Config_Freecam and FreecamEnabled then
     begin
-      AddToLogFile(EngineLog, 'РљРѕРЅС„РёРі С‚СЂРµР±СѓРµС‚ РІС‹РєР»СЋС‡РёС‚СЊ С„СЂРёРєР°Рј РїСЂРё СЃС‚Р°СЂС‚Рµ');
+      AddToLogFile(EngineLog, 'Конфиг требует выключить фрикам при старте');
       FreecamEnabled := False;
       FreecamInitialized := False;
       
-      // Р’РѕСЃСЃС‚Р°РЅР°РІР»РёРІР°РµРј РѕСЂРёРіРёРЅР°Р»СЊРЅС‹Рµ Р±Р°Р№С‚С‹
+      // Восстанавливаем оригинальные байты
       if RestoreOriginalBytes then
       begin
-        AddToLogFile(EngineLog, 'Р¤СЂРёРєР°Рј РїСЂРёРЅСѓРґРёС‚РµР»СЊРЅРѕ РІС‹РєР»СЋС‡РµРЅ РїСЂРё СЃС‚Р°СЂС‚Рµ');
+        AddToLogFile(EngineLog, 'Фрикам принудительно выключен при старте');
       end;
     end
-    // Р•СЃР»Рё РІ РєРѕРЅС„РёРіРµ freecam = 1, Р° С„СЂРёРєР°Рј РІС‹РєР»СЋС‡РµРЅ - РІРєР»СЋС‡Р°РµРј РµРіРѕ
+    // Если в конфиге freecam = 1, а фрикам выключен - включаем его
     else if Config_Freecam and not FreecamEnabled then
     begin
-      AddToLogFile(EngineLog, 'РљРѕРЅС„РёРі С‚СЂРµР±СѓРµС‚ РІРєР»СЋС‡РёС‚СЊ С„СЂРёРєР°Рј РїСЂРё СЃС‚Р°СЂС‚Рµ');
+      AddToLogFile(EngineLog, 'Конфиг требует включить фрикам при старте');
       
       if not FreecamInitialized then
         InitializeFreecam;
@@ -5384,12 +5335,12 @@ begin
       FreecamEnabled := True;
       if ApplyNopPatch then
       begin
-        AddToLogFile(EngineLog, 'Р¤СЂРёРєР°Рј РїСЂРёРЅСѓРґРёС‚РµР»СЊРЅРѕ РІРєР»СЋС‡РµРЅ РїСЂРё СЃС‚Р°СЂС‚Рµ');
+        AddToLogFile(EngineLog, 'Фрикам принудительно включен при старте');
       end
       else
       begin
         FreecamEnabled := False;
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РІРєР»СЋС‡РёС‚СЊ С„СЂРёРєР°Рј РїСЂРё СЃС‚Р°СЂС‚Рµ');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось включить фрикам при старте');
       end;
     end;
     
@@ -5397,16 +5348,27 @@ begin
     FreecamConfigStateInitialized := True;
   end;
   
-  // ===== Р РЈР§РќРћР• РЈРџР РђР’Р›Р•РќРР• (Alt + X) =====
-  // РџСЂРѕРІРµСЂСЏРµРј С„РѕРєСѓСЃ РѕРєРЅР° вЂ” РёРЅР°С‡Рµ Alt+X СЃСЂР°Р±РѕС‚Р°РµС‚ РґР°Р¶Рµ РєРѕРіРґР° РёРіСЂР° СЃРІС‘СЂРЅСѓС‚Р°
-  if (GetForegroundWindow = h_Wnd) and
-     IsKeyPressed(88) and // X
-     (GetAsyncKeyState(VK_MENU) < 0) and // Alt Р·Р°Р¶Р°С‚
+  // ===== РУЧНОЕ УПРАВЛЕНИЕ (Alt + X) =====
+  // Проверяем фокус окна — иначе Alt+X сработает даже когда игра свёрнута
+  if not IsKeyPressed(88) then CameraChordHeld:=False;
+  if (GetForegroundWindow=h_Wnd) and IsKeyPressed(88) and
+     (GetAsyncKeyState(VK_MENU)<0) and (GetAsyncKeyState(VK_SHIFT)<0) and
+     not CameraChordHeld then begin
+    CameraChordHeld:=True;
+    if FreecamEnabled and (ZDSVersion=55) then begin
+      SetStationaryCamera(not WorldAnchorEnabled);
+      SaveConfigLocal
+    end
+  end;
+  if (GetForegroundWindow = h_Wnd) and not CameraChordHeld and
+     (GetAsyncKeyState(VK_SHIFT)>=0) and IsKeyPressed(88) and // X
+     (GetAsyncKeyState(VK_MENU) < 0) and // Alt зажат
      (CurrentTime - LastFreecamToggle > FreecamKeyDelay) then
   begin
+    CameraChordHeld:=True;
     if not FreecamEnabled then
     begin
-      AddToLogFile(EngineLog, 'Р СѓС‡РЅРѕРµ РІРєР»СЋС‡РµРЅРёРµ С„СЂРёРєР°РјР° (Alt+X)');
+      AddToLogFile(EngineLog, 'Ручное включение фрикама (Alt+X)');
       
       if not FreecamInitialized then
         InitializeFreecam;
@@ -5416,18 +5378,18 @@ begin
       begin
         Config_Freecam := True;
         SaveConfigLocal;
-        AddToLogFile(EngineLog, 'РЈРЎРџР•РҐ: Р¤СЂРёРєР°Рј РІРєР»СЋС‡РµРЅ РІСЂСѓС‡РЅСѓСЋ');
+        AddToLogFile(EngineLog, 'УСПЕХ: Фрикам включен вручную');
         LastFreecamToggle := CurrentTime;
       end
       else
       begin
         FreecamEnabled := False;
-        AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРёРјРµРЅРёС‚СЊ NOP patch');
+        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось применить NOP patch');
       end;
     end
     else
     begin
-      AddToLogFile(EngineLog, 'Р СѓС‡РЅРѕРµ РІС‹РєР»СЋС‡РµРЅРёРµ С„СЂРёРєР°РјР° (Alt+X)');
+      AddToLogFile(EngineLog, 'Ручное выключение фрикама (Alt+X)');
       
       FreecamEnabled := False;
       FreecamInitialized := False;
@@ -5441,25 +5403,25 @@ begin
       begin
         Config_Freecam := False;
         SaveConfigLocal;
-        AddToLogFile(EngineLog, 'РЈРЎРџР•РҐ: Р¤СЂРёРєР°Рј РІС‹РєР»СЋС‡РµРЅ РІСЂСѓС‡РЅСѓСЋ');
+        AddToLogFile(EngineLog, 'УСПЕХ: Фрикам выключен вручную');
         LastFreecamToggle := CurrentTime;
       end;
     end;
   end;
 
-  // ===== РђР’РўРћРњРђРўРР§Р•РЎРљРћР• Р’РљР›Р®Р§Р•РќРР•/Р’Р«РљР›Р®Р§Р•РќРР• РџРћ РљРћРќР¤РР“РЈ (РР— РњР•РќР®) =====
+  // ===== АВТОМАТИЧЕСКОЕ ВКЛЮЧЕНИЕ/ВЫКЛЮЧЕНИЕ ПО КОНФИГУ (ИЗ МЕНЮ) =====
   ConfigStateChanged := (Config_Freecam <> LastFreecamConfigState);
   
   if ConfigStateChanged then
   begin
-    AddToLogFile(EngineLog, Format('РР·РјРµРЅРµРЅРёРµ СЃРѕСЃС‚РѕСЏРЅРёСЏ С„СЂРёРєР°РјР° РёР· РјРµРЅСЋ: %s -> %s', 
+    AddToLogFile(EngineLog, Format('Изменение состояния фрикама из меню: %s -> %s', 
       [BoolToStr(LastFreecamConfigState, True), BoolToStr(Config_Freecam, True)]));
     
     if Config_Freecam then
     begin
       if not FreecamEnabled then
       begin
-        AddToLogFile(EngineLog, 'РђРІС‚РѕРјР°С‚РёС‡РµСЃРєРё РІРєР»СЋС‡Р°РµРј С„СЂРёРєР°Рј (РёР· РјРµРЅСЋ)...');
+        AddToLogFile(EngineLog, 'Автоматически включаем фрикам (из меню)...');
         
         if not FreecamInitialized then
           InitializeFreecam;
@@ -5467,12 +5429,12 @@ begin
         FreecamEnabled := True;
         if ApplyNopPatch then
         begin
-          AddToLogFile(EngineLog, 'РЈРЎРџР•РҐ: Р¤СЂРёРєР°Рј Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё РІРєР»СЋС‡РµРЅ С‡РµСЂРµР· РјРµРЅСЋ');
+          AddToLogFile(EngineLog, 'УСПЕХ: Фрикам автоматически включен через меню');
         end
         else
         begin
           FreecamEnabled := False;
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ: РќРµ СѓРґР°Р»РѕСЃСЊ РїСЂРёРјРµРЅРёС‚СЊ NOP patch РїСЂРё Р°РІС‚РѕРІРєР»СЋС‡РµРЅРёРё');
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось применить NOP patch при автовключении');
         end;
       end;
     end
@@ -5480,7 +5442,7 @@ begin
     begin
       if FreecamEnabled then
       begin
-        AddToLogFile(EngineLog, 'РђРІС‚РѕРјР°С‚РёС‡РµСЃРєРё РІС‹РєР»СЋС‡Р°РµРј С„СЂРёРєР°Рј (РёР· РјРµРЅСЋ)...');
+        AddToLogFile(EngineLog, 'Автоматически выключаем фрикам (из меню)...');
         FreecamEnabled := False;
         FreecamInitialized := False;
         
@@ -5491,7 +5453,7 @@ begin
         
         if RestoreOriginalBytes then
         begin
-          AddToLogFile(EngineLog, 'РЈРЎРџР•РҐ: Р¤СЂРёРєР°Рј Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё РІС‹РєР»СЋС‡РµРЅ С‡РµСЂРµР· РјРµРЅСЋ');
+          AddToLogFile(EngineLog, 'УСПЕХ: Фрикам автоматически выключен через меню');
         end;
       end;
     end;
@@ -5499,19 +5461,20 @@ begin
     LastFreecamConfigState := Config_Freecam;
   end;
 
-  // ===== Р•РЎР›Р Р¤Р РРљРђРњ РќР• Р’РљР›Р®Р§Р•Рќ, Р’Р«РҐРћР”РРњ =====
+  // ===== ЕСЛИ ФРИКАМ НЕ ВКЛЮЧЕН, ВЫХОДИМ =====
   if not FreecamEnabled then Exit;
 
-  // РРіРЅРѕСЂРёСЂСѓРµРј РєР»Р°РІРёС€Рё РґРІРёР¶РµРЅРёСЏ, РµСЃР»Рё РѕРєРЅРѕ РёРіСЂС‹ РЅРµ РІ С„РѕРєСѓСЃРµ
-  // (РёРЅР°С‡Рµ, РїРµС‡Р°С‚Р°СЏ РІ РґСЂСѓРіРѕРј РѕРєРЅРµ, Space/WASD РїРѕРґРЅРёРјР°СЋС‚/РґРІРёРіР°СЋС‚ РєР°РјРµСЂСѓ)
+  // Игнорируем клавиши движения, если окно игры не в фокусе
+  // (иначе, печатая в другом окне, Space/WASD поднимают/двигают камеру)
   if GetForegroundWindow <> h_Wnd then Exit;
 
-  // ===== РћР‘Р РђР‘РћРўРљРђ Р”Р’РР–Р•РќРРЇ Р¤Р РРљРђРњРђ (РѕСЃС‚Р°РµС‚СЃСЏ Р±РµР· РёР·РјРµРЅРµРЅРёР№) =====
+  // ===== ОБРАБОТКА ДВИЖЕНИЯ ФРИКАМА (остается без изменений) =====
   CurrentYaw := ReadMemorySingle(ADDR_LOOKYAW);
   CurrentPitch := ReadMemorySingle(ADDR_LOOKPITCH);
   CurrentX := ReadMemorySingle(ADDR_X);
   CurrentY := ReadMemorySingle(ADDR_Y);
   CurrentZ := ReadMemorySingle(ADDR_Z);
+  BeginCameraInput(CurrentX,CurrentY,CurrentZ);
 
   while CurrentYaw >= 360.0 do CurrentYaw := CurrentYaw - 360.0;
   while CurrentYaw < 0.0 do CurrentYaw := CurrentYaw + 360.0;
@@ -5533,7 +5496,7 @@ begin
   
   if Speed <= 0.0 then Speed := 0.01;
 
-  // === РћРџР Р•Р”Р•Р›Р•РќРР• РљР›РђР’РРЁ Р”Р’РР–Р•РќРРЇ (WASD РёР»Рё РЎС‚СЂРµР»РѕС‡РєРё) ===
+  // === ОПРЕДЕЛЕНИЕ КЛАВИШ ДВИЖЕНИЯ (WASD или Стрелочки) ===
   if FreecamControlMode = 1 then
   begin
     KeyForward := VK_UP;    KeyBack := VK_DOWN;
@@ -5545,10 +5508,10 @@ begin
     KeyLeft    := Ord('A'); KeyRight := Ord('D');
   end;
 
-  // === Р”Р’РР–Р•РќРР• ===
+  // === ДВИЖЕНИЕ ===
   if FreecamWalkMode then
   begin
-    // Free Walk: РґРІРёР¶РµРЅРёРµ С‚РѕР»СЊРєРѕ РїРѕ РіРѕСЂРёР·РѕРЅС‚Р°Р»Рё (XY), Z СѓРїСЂР°РІР»СЏРµС‚СЃСЏ РіСЂР°РІРёС‚Р°С†РёРµР№
+    // Free Walk: движение только по горизонтали (XY), Z управляется гравитацией
     if IsKeyPressed(KeyForward) then
     begin
       CurrentX := CurrentX + sin(YawRad) * Speed;
@@ -5569,16 +5532,16 @@ begin
       CurrentX := CurrentX - RightX * Speed;
       CurrentY := CurrentY - RightY * Speed;
     end;
-    // РџСЂС‹Р¶РѕРє (С‚РѕР»СЊРєРѕ РµСЃР»Рё СЃС‚РѕРёРј РЅР° Р·РµРјР»Рµ вЂ” vel ~= 0)
+    // Прыжок (только если стоим на земле — vel ~= 0)
     if IsKeyPressed(VK_SPACE) and (Abs(WalkGravityVel) < 0.01) then
       WalkGravityVel := 0.15;
-    // Р“СЂР°РІРёС‚Р°С†РёСЏ
+    // Гравитация
     WalkGravityVel := WalkGravityVel - WALK_GRAVITY;
     CurrentZ := CurrentZ + WalkGravityVel;
   end
   else
   begin
-    // РћР±С‹С‡РЅС‹Р№ С„СЂРёРєР°Рј: РїРѕР»РЅС‹Р№ 3D РїРѕР»С‘С‚
+    // Обычный фрикам: полный 3D полёт
     if IsKeyPressed(KeyForward) then
     begin
       CurrentX := CurrentX + ForwardX * Speed;
@@ -5607,8 +5570,8 @@ begin
       CurrentZ := CurrentZ - Speed;
   end;
 
-  // === РљРћР›Р›РР—РРЇ (depth buffer) ===
-  // Р’СЂРµРјРµРЅРЅРѕРµ РѕС‚РєР»СЋС‡РµРЅРёРµ РєРѕР»Р»РёР·РёРё: РµСЃР»Рё РЅР°Р·РЅР°С‡РµРЅР° РєР»Р°РІРёС€Р° Рё РѕРЅР° РЅР°Р¶Р°С‚Р° вЂ” РїСЂРѕРїСѓСЃРєР°РµРј
+  // === КОЛЛИЗИЯ (depth buffer) ===
+  // Временное отключение коллизии: если назначена клавиша и она нажата — пропускаем
   CollisionActive := FreecamCollision;
   if CollisionActive and (FreecamCollisionDisableKey = 1) and IsKeyPressed(VK_SHIFT) then
     CollisionActive := False;
@@ -5617,15 +5580,15 @@ begin
 
   if CollisionActive then
   begin
-    // Р§РёС‚Р°РµРј РіР»СѓР±РёРЅСѓ РІ С†РµРЅС‚СЂРµ СЌРєСЂР°РЅР° вЂ” РїРѕРєР°Р·С‹РІР°РµС‚ СЂР°СЃСЃС‚РѕСЏРЅРёРµ РґРѕ Р±Р»РёР¶Р°Р№С€РµРіРѕ РѕР±СЉРµРєС‚Р° РІРїРµСЂРµРґРё
+    // Читаем глубину в центре экрана — показывает расстояние до ближайшего объекта впереди
     glGetIntegerv(GL_VIEWPORT, @Viewport[0]);
     glReadPixels(Viewport[2] div 2, Viewport[3] div 2, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, @DepthValue);
-    // РљРѕРЅРІРµСЂС‚РёСЂСѓРµРј depth [0..1] РІ Р»РёРЅРµР№РЅРѕРµ СЂР°СЃСЃС‚РѕСЏРЅРёРµ (near=0.1, far=10000)
+    // Конвертируем depth [0..1] в линейное расстояние (near=0.1, far=10000)
     if DepthValue < 1.0 then
       LinearDepth := (0.1 * 10000.0) / (10000.0 - DepthValue * (10000.0 - 0.1))
     else
       LinearDepth := 10000.0;
-    // Р•СЃР»Рё РѕР±СЉРµРєС‚ Р±Р»РёР¶Рµ С‡РµРј СЂР°РґРёСѓСЃ РёРіСЂРѕРєР° вЂ” Р±Р»РѕРєРёСЂСѓРµРј РґРІРёР¶РµРЅРёРµ
+    // Если объект ближе чем радиус игрока — блокируем движение
     if LinearDepth < WALK_PLAYER_RADIUS then
     begin
       CurrentX := ReadMemorySingle(ADDR_X);
@@ -5636,7 +5599,7 @@ begin
     end;
   end;
 
-  // Free Walk: РЅРµ РґР°С‚СЊ РїСЂРѕРІР°Р»РёС‚СЊСЃСЏ РЅРёР¶Рµ СЃС‚Р°СЂС‚РѕРІРѕР№ Z (РіСЂСѓР±С‹Р№ РїРѕР»)
+  // Free Walk: не дать провалиться ниже стартовой Z (грубый пол)
   if FreecamWalkMode then
   begin
     if CurrentZ < InitialZ then
@@ -5648,6 +5611,7 @@ begin
 
   NewYaw := CurrentYaw;
   NewPitch := ClampPitch(CurrentPitch);
+  EndCameraInput(CurrentX,CurrentY,CurrentZ);
 
   WriteMemoryDouble(FREEMODE_SWITCH_ADDR, 2.3);
   WriteMemorySingle(ADDR_X, CurrentX);
@@ -5657,7 +5621,7 @@ begin
   WriteMemorySingle(ADDR_LOOKPITCH, NewPitch);
 end;
 
-// Р•Р”РРќРЎРўР’Р•РќРќРђРЇ С„СѓРЅРєС†РёСЏ РѕР±СЂР°Р±РѕС‚РєРё РєР»Р°РІРёР°С‚СѓСЂС‹ - СѓР±РёСЂР°РµРј РІСЃРµ РґСѓР±Р»Рё!
+// ЕДИНСТВЕННАЯ функция обработки клавиатуры - убираем все дубли!
 function ProcessKeyboard: Boolean;
 var
   BaseAddr: Cardinal;
@@ -5674,7 +5638,7 @@ begin
   
   try
     
-    // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ РјР°СЃСЃРёРІРѕРІ РєР»Р°РІРёС€
+    // Инициализация массивов клавиш
     KeyOffsets[0] := $79;  KeyChars[0] := '0';
     KeyOffsets[1] := $85;  KeyChars[1] := '1';
     KeyOffsets[2] := $91;  KeyChars[2] := '2';
@@ -5696,7 +5660,7 @@ begin
   CommandBuffer := '';
 end;
 
-    // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ СЃРѕСЃС‚РѕСЏРЅРёР№ РєР»Р°РІРёС€
+    // Инициализация состояний клавиш
     if not KeyStatesInitialized then
     begin
       for i := 0 to 11 do
@@ -5706,46 +5670,46 @@ end;
     
     EnterJustPressed := False;
     
-    // РџСЂРѕРІРµСЂСЏРµРј РєР°Р¶РґСѓСЋ РєР»Р°РІРёС€Сѓ РЅР° РёР·РјРµРЅРµРЅРёРµ СЃРѕСЃС‚РѕСЏРЅРёСЏ
+    // Проверяем каждую клавишу на изменение состояния
     for i := 0 to 11 do
     begin
       CurrentVal := PByte(BaseAddr + KeyOffsets[i])^;
       PreviousVal := PreviousKeyStates[i];
 
-      // Edge detection: РєР»Р°РІРёС€Р° Р±С‹Р»Р° РЅР°Р¶Р°С‚Р° (РїРµСЂРµС…РѕРґ 0 -> 1)
+      // Edge detection: клавиша была нажата (переход 0 -> 1)
       if (PreviousVal = 0) and (CurrentVal = 1) then
       begin
         if KeyChars[i] = 'ENTER' then
         begin
           EnterJustPressed := True;
           EnterPressed := True;
-          //AddToLogFile(EngineLog, 'ENTER РЅР°Р¶Р°С‚, Р±СѓС„РµСЂ: "' + CommandBuffer + '"');
+          //AddToLogFile(EngineLog, 'ENTER нажат, буфер: "' + CommandBuffer + '"');
         end
         else
         begin
-          // Р”РѕР±Р°РІР»СЏРµРј С†РёС„СЂСѓ Рє Р±СѓС„РµСЂСѓ
+          // Добавляем цифру к буферу
           CommandBuffer := CommandBuffer + KeyChars[i];
-          //AddToLogFile(EngineLog, 'Р”РѕР±Р°РІР»РµРЅР° С†РёС„СЂР°: ' + KeyChars[i] + ', Р±СѓС„РµСЂ: "' + CommandBuffer + '"');
+          //AddToLogFile(EngineLog, 'Добавлена цифра: ' + KeyChars[i] + ', буфер: "' + CommandBuffer + '"');
         end;
       end;
       
-      // РћР±РЅРѕРІР»СЏРµРј РїСЂРµРґС‹РґСѓС‰РµРµ СЃРѕСЃС‚РѕСЏРЅРёРµ
+      // Обновляем предыдущее состояние
       PreviousKeyStates[i] := CurrentVal;
     end;
     
-    // РРЎРџР РђР’Р›Р•РќРќРђРЇ Р»РѕРіРёРєР°: РѕР±СЂР°Р±Р°С‚С‹РІР°РµРј Р·Р°РІРµСЂС€РµРЅРЅС‹Рµ РєРѕРјР°РЅРґС‹
+    // ИСПРАВЛЕННАЯ логика: обрабатываем завершенные команды
     if EnterJustPressed and (CommandBuffer <> '') then
     begin
       LastCommand := CommandBuffer;
-      //AddToLogFile(EngineLog, 'РљРѕРјР°РЅРґР° Р·Р°РІРµСЂС€РµРЅР°: "' + LastCommand + '"');
-      // РќР• РѕС‡РёС‰Р°РµРј CommandBuffer Р·РґРµСЃСЊ - РѕРЅ Р±СѓРґРµС‚ РѕС‡РёС‰РµРЅ РїРѕСЃР»Рµ РѕР±СЂР°Р±РѕС‚РєРё РєРѕРјР°РЅРґС‹
-      Result := True; // РЎРёРіРЅР°Р»РёР·РёСЂСѓРµРј Рѕ РЅРѕРІРѕР№ РєРѕРјР°РЅРґРµ
+      //AddToLogFile(EngineLog, 'Команда завершена: "' + LastCommand + '"');
+      // НЕ очищаем CommandBuffer здесь - он будет очищен после обработки команды
+      Result := True; // Сигнализируем о новой команде
     end;
     
   except
     on E: Exception do
     begin
-      //AddToLogFile(EngineLog, 'РћС€РёР±РєР° РІ ProcessKeyboard: ' + E.Message);
+      //AddToLogFile(EngineLog, 'Ошибка в ProcessKeyboard: ' + E.Message);
       KeyStatesInitialized := False;
     end;
   end;
@@ -5770,8 +5734,8 @@ begin
     floatStr := IntToStr(floatAsInt);
     
     case position of
-      1: Result := (Length(floatStr) >= 2) or (floatAsInt >= 10); // 1-СЏ РїРѕР·РёС†РёСЏ - РїРѕРєР°Р·С‹РІР°С‚СЊ РµСЃР»Рё >= 10
-      2: Result := True; // 2-СЏ РїРѕР·РёС†РёСЏ - РІСЃРµРіРґР° РїРѕРєР°Р·С‹РІР°С‚СЊ
+      1: Result := (Length(floatStr) >= 2) or (floatAsInt >= 10); // 1-я позиция - показывать если >= 10
+      2: Result := True; // 2-я позиция - всегда показывать
     end;
     
   except
@@ -5785,24 +5749,24 @@ var
   currentFloatValue: Single;
   floatStr: string;
 begin
-  Result := '0'; // РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+  Result := '0'; // По умолчанию
   
   try
-    // Р§РёС‚Р°РµРј float РёР· РїР°РјСЏС‚Рё
+    // Читаем float из памяти
     currentFloatValue := PSingle(Pointer(FloatValueAddr))^;
     
-    // РљРѕРЅРІРµСЂС‚РёСЂСѓРµРј РІ С†РµР»РѕРµ С‡РёСЃР»Рѕ
+    // Конвертируем в целое число
     FloatAsInt := Round(currentFloatValue);
-    if FloatAsInt < 0 then FloatAsInt := 0; // Р—Р°С‰РёС‚Р° РѕС‚ РѕС‚СЂРёС†Р°С‚РµР»СЊРЅС‹С…
+    if FloatAsInt < 0 then FloatAsInt := 0; // Защита от отрицательных
     
-    // РљРѕРЅРІРµСЂС‚РёСЂСѓРµРј РІ СЃС‚СЂРѕРєСѓ
+    // Конвертируем в строку
     floatStr := IntToStr(FloatAsInt);
     
-    // Р”РѕРїРѕР»РЅСЏРµРј РЅСѓР»СЏРјРё СЃР»РµРІР° РґРѕ 2 Р·РЅР°РєРѕРІ РґР»СЏ РїРѕР·РёС†РёР№ 1-2
+    // Дополняем нулями слева до 2 знаков для позиций 1-2
     while Length(floatStr) < 2 do
       floatStr := '0' + floatStr;
     
-    // Р’РѕР·РІСЂР°С‰Р°РµРј С†РёС„СЂСѓ РІ РЅСѓР¶РЅРѕР№ РїРѕР·РёС†РёРё
+    // Возвращаем цифру в нужной позиции
     if (position >= 1) and (position <= Length(floatStr)) then
       Result := floatStr[position]
     else
@@ -5811,7 +5775,7 @@ begin
   except
     on E: Exception do
     begin
-      //AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ float: ' + E.Message);
+      //AddToLogFile(EngineLog, 'Ошибка чтения float: ' + E.Message);
       Result := '0';
     end;
   end;
@@ -5819,56 +5783,56 @@ end;
 
 
 
-// Р¤СѓРЅРєС†РёСЏ РґР»СЏ РїСЂРѕРІРµСЂРєРё, РЅСѓР¶РЅРѕ Р»Рё РѕС‚РѕР±СЂР°Р¶Р°С‚СЊ С†РёС„СЂСѓ РІ РїРѕР·РёС†РёРё
+// Функция для проверки, нужно ли отображать цифру в позиции
 function ShouldShowDigit(funcType: Integer): Boolean;
 var
   speedValue, limitValue, distanceValue: Integer;
   speedStr, limitStr, distanceStr: string;
 begin
-  Result := True; // РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РїРѕРєР°Р·С‹РІР°РµРј
+  Result := True; // По умолчанию показываем
   
   try
     case funcType of
-      // РЎРєРѕСЂРѕСЃС‚СЊ (РїРѕР·РёС†РёРё 1, 2, 3)
+      // Скорость (позиции 1, 2, 3)
       20..22: begin
-        speedValue := GetSpeedValue; // РСЃРїРѕР»СЊР·СѓРµРј РЅРѕРІСѓСЋ С„СѓРЅРєС†РёСЋ
+        speedValue := GetSpeedValue; // Используем новую функцию
         speedStr := IntToStr(speedValue);
         
         case funcType of
-          20: Result := Length(speedStr) >= 3; // 1-СЏ РїРѕР·РёС†РёСЏ - С‚РѕР»СЊРєРѕ РµСЃР»Рё 3+ С†РёС„СЂ (100+)
-          21: Result := Length(speedStr) >= 2; // 2-СЏ РїРѕР·РёС†РёСЏ - С‚РѕР»СЊРєРѕ РµСЃР»Рё 2+ С†РёС„СЂ (10+)
-          22: Result := Length(speedStr) >= 1; // 3-СЏ РїРѕР·РёС†РёСЏ - РІСЃРµРіРґР°
+          20: Result := Length(speedStr) >= 3; // 1-я позиция - только если 3+ цифр (100+)
+          21: Result := Length(speedStr) >= 2; // 2-я позиция - только если 2+ цифр (10+)
+          22: Result := Length(speedStr) >= 1; // 3-я позиция - всегда
         end;
       end;
 
-      // Р”РѕРїСѓСЃС‚РёРјР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ (РїРѕР·РёС†РёРё 1, 2, 3)
+      // Допустимая скорость (позиции 1, 2, 3)
       23..25: begin
-        limitValue := GetLimitSpeedValue; // РСЃРїРѕР»СЊР·СѓРµРј С„СѓРЅРєС†РёСЋ РёР· KlubData
+        limitValue := GetLimitSpeedValue; // Используем функцию из KlubData
         limitStr := IntToStr(limitValue);
         
         case funcType of
-          23: Result := Length(limitStr) >= 3; // 1-СЏ РїРѕР·РёС†РёСЏ - С‚РѕР»СЊРєРѕ РµСЃР»Рё 3+ С†РёС„СЂ (100+)
-          24: Result := Length(limitStr) >= 2; // 2-СЏ РїРѕР·РёС†РёСЏ - С‚РѕР»СЊРєРѕ РµСЃР»Рё 2+ С†РёС„СЂ (10+)
-          25: Result := Length(limitStr) >= 1; // 3-СЏ РїРѕР·РёС†РёСЏ - РІСЃРµРіРґР°
+          23: Result := Length(limitStr) >= 3; // 1-я позиция - только если 3+ цифр (100+)
+          24: Result := Length(limitStr) >= 2; // 2-я позиция - только если 2+ цифр (10+)
+          25: Result := Length(limitStr) >= 1; // 3-я позиция - всегда
         end;
       end;
       
-      // Р Р°СЃСЃС‚РѕСЏРЅРёРµ РґРѕ С†РµР»Рё (РїРѕР·РёС†РёРё 1, 2, 3, 4)
+      // Расстояние до цели (позиции 1, 2, 3, 4)
       26..29: begin
-        distanceValue := GetDistanceValue; // РСЃРїРѕР»СЊР·СѓРµРј РЅРѕРІСѓСЋ С„СѓРЅРєС†РёСЋ
+        distanceValue := GetDistanceValue; // Используем новую функцию
         distanceStr := IntToStr(distanceValue);
         
         case funcType of
-          26: Result := Length(distanceStr) >= 4; // 1-СЏ РїРѕР·РёС†РёСЏ - С‚РѕР»СЊРєРѕ РµСЃР»Рё 4+ С†РёС„СЂ (1000+)
-          27: Result := Length(distanceStr) >= 3; // 2-СЏ РїРѕР·РёС†РёСЏ - С‚РѕР»СЊРєРѕ РµСЃР»Рё 3+ С†РёС„СЂ (100+)
-          28: Result := Length(distanceStr) >= 2; // 3-СЏ РїРѕР·РёС†РёСЏ - С‚РѕР»СЊРєРѕ РµСЃР»Рё 2+ С†РёС„СЂ (10+)
-          29: Result := Length(distanceStr) >= 1; // 4-СЏ РїРѕР·РёС†РёСЏ - РІСЃРµРіРґР°
+          26: Result := Length(distanceStr) >= 4; // 1-я позиция - только если 4+ цифр (1000+)
+          27: Result := Length(distanceStr) >= 3; // 2-я позиция - только если 3+ цифр (100+)
+          28: Result := Length(distanceStr) >= 2; // 3-я позиция - только если 2+ цифр (10+)
+          29: Result := Length(distanceStr) >= 1; // 4-я позиция - всегда
         end;
       end;
       34..35: begin
         case funcType of
-          34: Result := ShouldShowFloatDigit(1); // 1-СЏ РїРѕР·РёС†РёСЏ
-          35: Result := ShouldShowFloatDigit(2); // 2-СЏ РїРѕР·РёС†РёСЏ
+          34: Result := ShouldShowFloatDigit(1); // 1-я позиция
+          35: Result := ShouldShowFloatDigit(2); // 2-я позиция
         end;
       end;
 
@@ -5925,19 +5889,19 @@ begin
   HookSkorostemerCHS7Runtime(x, y, z, AngZ);
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РїРѕР»СѓС‡РµРЅРёСЏ Р°РґСЂРµСЃР° РїР°С‚С‡Р° РґР»СЏ KPD-3 РїРѕ С‚РёРїСѓ Р»РѕРєРѕРјРѕС‚РёРІР°
+// Функция получения адреса патча для KPD-3 по типу локомотива
 function GetKPD3PatchOffset(locType: Integer): Cardinal;
 begin
   Result := KPD3PatchOffset(locType);
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РїРѕР»СѓС‡РµРЅРёСЏ Р°РґСЂРµСЃР° РїР°С‚С‡Р° РґР»СЏ BLOK РїРѕ С‚РёРїСѓ Р»РѕРєРѕРјРѕС‚РёРІР°
+// Функция получения адреса патча для BLOK по типу локомотива
 function GetBLOKPatchOffset(locType: Integer): Cardinal;
 begin
   Result := BLOKPatchOffset(locType);
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РїСЂРѕРІРµСЂРєРё РЅР°Р»РёС‡РёСЏ KPD-3 С„Р°Р№Р»РѕРІ
+// Функция проверки наличия KPD-3 файлов
 function CheckKPD3FilesExist(locType: Integer; locNum: string): Boolean;
 begin
   Result := CheckKPD3FilesExistRuntime(locType, locNum);
@@ -5951,26 +5915,26 @@ end;
 
 
 
-// Р¤СѓРЅРєС†РёСЏ РїСЂРёРјРµРЅРµРЅРёСЏ РїР°С‚С‡Р° KPD-3
+// Функция применения патча KPD-3
 function ApplyKPD3Patch: Boolean;
 begin
   Result := ApplyKPD3PatchRuntime;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РїСЂРѕРІРµСЂРєРё РЅР°Р»РёС‡РёСЏ KPD-3 С„Р°Р№Р»РѕРІ
+// Функция проверки наличия KPD-3 файлов
 
 function CheckBLOKFilesExist(locType: Integer; locNum: string): Boolean;
 begin
   Result := CheckBLOKFilesExistRuntime(locType, locNum);
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РїСЂРёРјРµРЅРµРЅРёСЏ РїР°С‚С‡Р° KPD-3
+// Функция применения патча KPD-3
 function ApplyBLOKPatch: Boolean;
 begin
   Result := ApplyBLOKPatchRuntime;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РґР»СЏ РІС‹Р·РѕРІР° РёР· РѕСЃРЅРѕРІРЅРѕРіРѕ РєРѕРґР° (РЅР°РїСЂРёРјРµСЂ, РІ InitEng РёР»Рё РґСЂСѓРіРѕРј РјРµСЃС‚Рµ)
+// Функция для вызова из основного кода (например, в InitEng или другом месте)
 procedure InitializeKPD3System;
 begin
   InitializeKPD3SystemRuntime;
@@ -6022,26 +5986,26 @@ var
   posZ_ur: Double;
   posX_ur: Double;
 
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РїРѕР»РѕСЃРѕРє
-  barValue: Single;        // Р·РЅР°С‡РµРЅРёРµ РґР»СЏ РїРѕР»РѕСЃРєРё РўРњ
-  barX: Single;           // X РєРѕРѕСЂРґРёРЅР°С‚Р° РїРѕР»РѕСЃРєРё РўРњ
-  barWidth: Single;       // С€РёСЂРёРЅР° РїРѕР»РѕСЃРєРё
-  barBottom: Single;      // РЅРёР¶РЅСЏСЏ РіСЂР°РЅРёС†Р° (РіРґРµ 0.00)
-  barTop: Single;         // РІРµСЂС…РЅСЏСЏ РіСЂР°РЅРёС†Р° (РіРґРµ 10.00)
-  barCurrentHeight: Single; // С‚РµРєСѓС‰Р°СЏ РІС‹СЃРѕС‚Р° РїРѕР»РѕСЃРєРё РўРњ
-  barZ: Single;           // Z РєРѕРѕСЂРґРёРЅР°С‚Р° РґР»СЏ РїРѕР»РѕСЃРєРё
+  // Переменные для полосок
+  barValue: Single;        // значение для полоски ТМ
+  barX: Single;           // X координата полоски ТМ
+  barWidth: Single;       // ширина полоски
+  barBottom: Single;      // нижняя граница (где 0.00)
+  barTop: Single;         // верхняя граница (где 10.00)
+  barCurrentHeight: Single; // текущая высота полоски ТМ
+  barZ: Single;           // Z координата для полоски
   
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РўР¦
+  // Переменные для ТЦ
   barValue_tc: Single;        
   barX_tc: Single;           
   barCurrentHeight_tc: Single; 
   
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РЈР 
+  // Переменные для УР
   barValue_ur: Single;        
   barX_ur: Single;           
   barCurrentHeight_ur: Single; 
 
-  // Р’РЅСѓС‚СЂРµРЅРЅСЏСЏ С„СѓРЅРєС†РёСЏ РїСЂРѕРІРµСЂРєРё С„Р°Р№Р»РѕРІ
+  // Внутренняя функция проверки файлов
   function CheckBLOCKFiles: Boolean;
   var
     currentLocType: Integer;
@@ -6056,7 +6020,7 @@ var
       
       if not DirectoryExists(blockPath) then
       begin
-        AddToLogFile(EngineLog, 'BLOCK РїР°РїРєР° РЅРµ РЅР°Р№РґРµРЅР°: ' + blockPath);
+        AddToLogFile(EngineLog, 'BLOCK папка не найдена: ' + blockPath);
         Exit;
       end;
       
@@ -6067,14 +6031,14 @@ var
       Result := FileExists(blockModelPath) and FileExists(blockDisplayModelPath) and FileExists(blockTexturePath);
       
       if Result then
-        AddToLogFile(EngineLog, 'BLOCK С„Р°Р№Р»С‹ РЅР°Р№РґРµРЅС‹ РґР»СЏ ' + locFolder + ' ' + GetLocNum)
+        AddToLogFile(EngineLog, 'BLOCK файлы найдены для ' + locFolder + ' ' + GetLocNum)
       else
-        AddToLogFile(EngineLog, 'BLOCK С„Р°Р№Р»С‹ РЅРµРїРѕР»РЅС‹Рµ РґР»СЏ ' + locFolder + ' ' + GetLocNum);
+        AddToLogFile(EngineLog, 'BLOCK файлы неполные для ' + locFolder + ' ' + GetLocNum);
         
     except
       on E: Exception do
       begin
-        AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїСЂРѕРІРµСЂРєРё BLOCK С„Р°Р№Р»РѕРІ: ' + E.Message);
+        AddToLogFile(EngineLog, 'Ошибка проверки BLOCK файлов: ' + E.Message);
         Result := False;
       end;
     end;
@@ -6096,15 +6060,15 @@ end;
 // RA3-specific code moved to Modules\RA3.pas
 
 // ===========================================================================
-//  DrawKlubBilVData вЂ” СЂРµРїР»РёРєР° РѕСЂРёРіРёРЅР°Р»СЊРЅРѕР№ С„СѓРЅРєС†РёРё DRAWKLUBBILVDATA
-//  РёР· Launcher.exe+84AB4. РџРѕР·РёС†РёРё Рё РєРѕРЅСЃС‚Р°РЅС‚С‹ РёР·РІР»РµС‡РµРЅС‹ РёР· РґРёР·Р°СЃСЃРµРјР±Р»РµСЂР°.
+//  DrawKlubBilVData — реплика оригинальной функции DRAWKLUBBILVDATA
+//  из Launcher.exe+84AB4. Позиции и константы извлечены из дизассемблера.
 //
-//  РџР°СЂР°РјРµС‚СЂС‹ (stdcall, 6 СЃС‚РµРєРѕРІС‹С… вЂ” ret 24 РґР»СЏ СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚Рё СЃ register ABI):
-//    ModelParam2, ModelParam1: Cardinal вЂ” С‚РµРєСЃС‚СѓСЂС‹ РјРѕРґРµР»РµР№ (РЅРµ РёСЃРїРѕР»СЊР·СѓСЋС‚СЃСЏ)
-//    AngZ: Single вЂ” СѓРіРѕР» РїРѕРІРѕСЂРѕС‚Р° РїР°РЅРµР»Рё (45.0)
-//    Z: Single вЂ” РїРѕР·РёС†РёСЏ Z РїР°РЅРµР»Рё (3.43)
-//    Y: Single вЂ” РїРѕР·РёС†РёСЏ Y РїР°РЅРµР»Рё (7.18)
-//    X: Single вЂ” РїРѕР·РёС†РёСЏ X РїР°РЅРµР»Рё (1.17)
+//  Параметры (stdcall, 6 стековых — ret 24 для совместимости с register ABI):
+//    ModelParam2, ModelParam1: Cardinal — текстуры моделей (не используются)
+//    AngZ: Single — угол поворота панели (45.0)
+//    Z: Single — позиция Z панели (3.43)
+//    Y: Single — позиция Y панели (7.18)
+//    X: Single — позиция X панели (1.17)
 // ==========================================================================
 procedure DrawKlubBilVData(
   ModelParam2, ModelParam1: Cardinal;
@@ -6160,7 +6124,7 @@ var
 
   currentLocType: Integer;
   locFolder: string;
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ СЃРІРµС‚РѕС„РѕСЂРѕРІ
+  // Переменные для светофоров
   signalSequence: string;
   signalChar: Char;
   signalIndex: Integer;
@@ -6194,14 +6158,14 @@ var
 begin
   Result := '';
   try
-    speedValue := GetSpeedValue; // РСЃРїРѕР»СЊР·СѓРµРј РЅРѕРІСѓСЋ С„СѓРЅРєС†РёСЋ РёР· KlubData
+    speedValue := GetSpeedValue; // Используем новую функцию из KlubData
     speedStr := IntToStr(speedValue);
     
-    // Р”РѕРїРѕР»РЅСЏРµРј РЅСѓР»СЏРјРё СЃР»РµРІР° РґРѕ 3 Р·РЅР°РєРѕРІ
+    // Дополняем нулями слева до 3 знаков
     while Length(speedStr) < 3 do
       speedStr := '0' + speedStr;
     
-    // Р’РѕР·РІСЂР°С‰Р°РµРј С†РёС„СЂСѓ РІ РЅСѓР¶РЅРѕР№ РїРѕР·РёС†РёРё (1, 2 РёР»Рё 3)
+    // Возвращаем цифру в нужной позиции (1, 2 или 3)
     if (position >= 1) and (position <= Length(speedStr)) then
       Result := speedStr[position];
   except
@@ -6209,7 +6173,7 @@ begin
   end;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РґР»СЏ РїРѕР»СѓС‡РµРЅРёСЏ С†РёС„СЂС‹ РґРѕРїСѓСЃС‚РёРјРѕР№ СЃРєРѕСЂРѕСЃС‚Рё РїРѕ РїРѕР·РёС†РёРё
+// Функция для получения цифры допустимой скорости по позиции
 function GetLimitSpeedDigit(position: Integer): string;
 var
   limitStr: string;
@@ -6217,14 +6181,14 @@ var
 begin
   Result := '';
   try
-    limitValue := GetLimitSpeedValue; // РСЃРїРѕР»СЊР·СѓРµРј С„СѓРЅРєС†РёСЋ РёР· KlubData
+    limitValue := GetLimitSpeedValue; // Используем функцию из KlubData
     limitStr := IntToStr(limitValue);
     
-    // Р”РѕРїРѕР»РЅСЏРµРј РЅСѓР»СЏРјРё СЃР»РµРІР° РґРѕ 3 Р·РЅР°РєРѕРІ
+    // Дополняем нулями слева до 3 знаков
     while Length(limitStr) < 3 do
       limitStr := '0' + limitStr;
     
-    // Р’РѕР·РІСЂР°С‰Р°РµРј С†РёС„СЂСѓ РІ РЅСѓР¶РЅРѕР№ РїРѕР·РёС†РёРё (1, 2 РёР»Рё 3)
+    // Возвращаем цифру в нужной позиции (1, 2 или 3)
     if (position >= 1) and (position <= Length(limitStr)) then
       Result := limitStr[position];
   except
@@ -6232,7 +6196,7 @@ begin
   end;
 end;
 
-// Р¤СѓРЅРєС†РёСЏ РґР»СЏ РїРѕР»СѓС‡РµРЅРёСЏ С†РёС„СЂС‹ СЂР°СЃСЃС‚РѕСЏРЅРёСЏ РїРѕ РїРѕР·РёС†РёРё
+// Функция для получения цифры расстояния по позиции
 function GetDistanceDigit(position: Integer): string;
 var
   distanceStr: string;
@@ -6240,14 +6204,14 @@ var
 begin
   Result := '';
   try
-    distanceValue := GetDistanceValue; // РСЃРїРѕР»СЊР·СѓРµРј РЅРѕРІСѓСЋ С„СѓРЅРєС†РёСЋ РёР· KlubData
+    distanceValue := GetDistanceValue; // Используем новую функцию из KlubData
     distanceStr := IntToStr(distanceValue);
     
-    // Р”РѕРїРѕР»РЅСЏРµРј РЅСѓР»СЏРјРё СЃР»РµРІР° РґРѕ 4 Р·РЅР°РєРѕРІ
+    // Дополняем нулями слева до 4 знаков
     while Length(distanceStr) < 4 do
       distanceStr := '0' + distanceStr;
     
-    // Р’РѕР·РІСЂР°С‰Р°РµРј С†РёС„СЂСѓ РІ РЅСѓР¶РЅРѕР№ РїРѕР·РёС†РёРё (1, 2, 3 РёР»Рё 4)
+    // Возвращаем цифру в нужной позиции (1, 2, 3 или 4)
     if (position >= 1) and (position <= Length(distanceStr)) then
       Result := distanceStr[position];
   except
@@ -6259,7 +6223,7 @@ procedure InitializeStaticData;
 begin
   if initialized then Exit;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 0-13 - РѕСЃРЅРѕРІРЅС‹Рµ РґР°РЅРЅС‹Рµ (РѕР±РЅРѕРІР»РµРЅРЅС‹Рµ РєРѕРѕСЂРґРёРЅР°С‚С‹)
+  // Элементы 0-13 - основные данные (обновленные координаты)
   with StaticData[0] do begin X:=1.0268; Y:=7.3762; Z:=3.558; RotX:=-105; RotY:=35; RotZ:=-8.5; Scale:=0.013; Text:='222'; Color:=$FFFFFF; FuncType:=11; end;
   with StaticData[1] do begin X:=1.029; Y:=7.37896; Z:=3.538; RotX:=-105; RotY:=35; RotZ:=-8.5; Scale:=0.01; Text:='2222'; Color:=$FFFFFF; FuncType:=2; end;
   with StaticData[2] do begin X:=1.0305; Y:=7.3807; Z:=3.525; RotX:=-105; RotY:=35; RotZ:=-8.5; Scale:=0.0055; Text:='25.05.25'; Color:=$FFFFFF; FuncType:=3; end;
@@ -6271,21 +6235,21 @@ begin
   with StaticData[8] do begin X:=0.87; Y:=7.4842; Z:=3.566; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:='1.05'; Color:=$008000; FuncType:=8; end;
   with StaticData[9] do begin X:=0.893; Y:=7.4694; Z:=3.560; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.015; Text:='222'; Color:=$FFFFFF; FuncType:=1; end;
   with StaticData[10] do begin X:=0.992; Y:=7.3987; Z:=3.566; RotX:=-105; RotY:=34; RotZ:=-8.0; Scale:=0.007; Text:='12312311'; Color:=$FFFFFF; FuncType:=9; end;
-  with StaticData[11] do begin X:=1.019; Y:=7.3585; Z:=3.665; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.008; Text:='РџСѓС‚СЊ'; Color:=$FFFFFF; FuncType:=0; end;
+  with StaticData[11] do begin X:=1.019; Y:=7.3585; Z:=3.665; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.008; Text:='Путь'; Color:=$FFFFFF; FuncType:=0; end;
   with StaticData[12] do begin X:=1.022; Y:=7.3584; Z:=3.656; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.008; Text:='n'; Color:=$FFFFFF; FuncType:=10; end;
   with StaticData[13] do begin X:=1.01; Y:=7.3842; Z:=3.575; RotX:=-105; RotY:=34; RotZ:=-8.0; Scale:=0.008; Text:='222'; Color:=$FFFFFF; FuncType:=11; end;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 14-16 - РЎРєРѕСЂРѕСЃС‚СЊ (Р¶РµР»С‚С‹Р№, 3 РїРѕР·РёС†РёРё)
+  // Элементы 14-16 - Скорость (желтый, 3 позиции)
   with StaticData[14] do begin X:=0.9235; Y:=7.455; Z:=3.386; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='1'; Color:=$00FFFF; FuncType:=20; end;
   with StaticData[15] do begin X:=0.935;  Y:=7.451; Z:=3.386; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='2'; Color:=$00FFFF; FuncType:=21; end;
   with StaticData[16] do begin X:=0.9465; Y:=7.447; Z:=3.386; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='3'; Color:=$00FFFF; FuncType:=22; end;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 17-19 - Р”РѕРїСѓСЃС‚РёРјР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ (РєСЂР°СЃРЅС‹Р№, 3 РїРѕР·РёС†РёРё)
+  // Элементы 17-19 - Допустимая скорость (красный, 3 позиции)
   with StaticData[17] do begin X:=0.922;  Y:=7.450; Z:=3.364; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='4'; Color:=$0000FF; FuncType:=23; end;
   with StaticData[18] do begin X:=0.9335; Y:=7.446; Z:=3.364; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='5'; Color:=$0000FF; FuncType:=24; end;
   with StaticData[19] do begin X:=0.945;  Y:=7.442; Z:=3.364; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='6'; Color:=$0000FF; FuncType:=25; end;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 20-23 - Р Р°СЃСЃС‚РѕСЏРЅРёРµ РґРѕ С†РµР»Рё (РєСЂР°СЃРЅС‹Р№, 4 РїРѕР·РёС†РёРё)
+  // Элементы 20-23 - Расстояние до цели (красный, 4 позиции)
   with StaticData[20] do begin X:=0.852;  Y:=7.471;  Z:=3.366; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='1'; Color:=$0000FF; FuncType:=26; end;
   with StaticData[21] do begin X:=0.863;  Y:=7.4674; Z:=3.366; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='2'; Color:=$0000FF; FuncType:=27; end;
   with StaticData[22] do begin X:=0.874;  Y:=7.4638; Z:=3.366; RotX:=-70; RotY:=20; RotZ:=7.0; Scale:=0.019; Text:='3'; Color:=$0000FF; FuncType:=28; end;
@@ -6293,24 +6257,24 @@ begin
 
 
 
-  // Р­Р»РµРјРµРЅС‚С‹ 24-27 - РЎРІРµС‚РѕС„РѕСЂРЅР°СЏ СЃРёСЃС‚РµРјР° РђР›РЎ
+  // Элементы 24-27 - Светофорная система АЛС
   with StaticData[24] do begin X:=1.111; Y:=7.239; Z:=3.729; RotX:=-90; RotY:=40; RotZ:=-90; Scale:=0.015; Text:='|'; Color:=$00FF00; FuncType:=30; end;
   with StaticData[25] do begin X:=1.113; Y:=7.237; Z:=3.733; RotX:=-90; RotY:=40; RotZ:=-90; Scale:=0.015; Text:='l'; Color:=$00FF00; FuncType:=31; end;
   with StaticData[26] do begin X:=1.107; Y:=7.243; Z:=3.7283; RotX:=-90; RotY:=30; RotZ:=-55; Scale:=0.018; Text:='-'; Color:=$00FF00; FuncType:=32; end;
   with StaticData[27] do begin X:=1.111; Y:=7.239; Z:=3.739; RotX:=-90; RotY:=40; RotZ:=-90; Scale:=0.015; Text:='||'; Color:=$00FF00; FuncType:=33; end;
   
-  // Р­Р»РµРјРµРЅС‚С‹ 28-29 - "РЎР»РµРґСѓРµС‚ РіСЂР°С„РёРєРѕРј"
-  with StaticData[28] do begin X:=0.8665; Y:=7.488; Z:=3.56; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.005; Text:='СЃР»РµРґСѓРµС‚'; Color:=$008000; FuncType:=0; end;
-  with StaticData[29] do begin X:=0.8675; Y:=7.4881; Z:=3.556; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.005; Text:='РіСЂР°С„РёРєСѓ'; Color:=$008000; FuncType:=0; end;
+  // Элементы 28-29 - "Следует графиком"
+  with StaticData[28] do begin X:=0.8665; Y:=7.488; Z:=3.56; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.005; Text:='следует'; Color:=$008000; FuncType:=0; end;
+  with StaticData[29] do begin X:=0.8675; Y:=7.4881; Z:=3.556; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.005; Text:='графику'; Color:=$008000; FuncType:=0; end;
   
-  // Р­Р»РµРјРµРЅС‚С‹ 30-33 - Р—Р°РґР°РЅРёРµ Рё СЂР°СЃРїРёСЃР°РЅРёРµ
-  with StaticData[30] do begin X:=0.865; Y:=7.4918; Z:=3.547; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=12; end; // Р—Р°РґР°РЅРёРµ
-  with StaticData[31] do begin X:=0.866; Y:=7.493; Z:=3.538; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:='Р РђРЎРџРРЎРђРќРР•'; Color:=$FFFFFF; FuncType:=13; end;
-  with StaticData[32] do begin X:=0.87; Y:=7.4923; Z:=3.528; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=14; end; // РўРµРєСѓС‰Р°СЏ СЃС‚Р°РЅС†РёСЏ
-  with StaticData[33] do begin X:=0.871; Y:=7.4936; Z:=3.519; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=15; end; // РЎР»РµРґСѓСЋС‰Р°СЏ СЃС‚Р°РЅС†РёСЏ
+  // Элементы 30-33 - Задание и расписание
+  with StaticData[30] do begin X:=0.865; Y:=7.4918; Z:=3.547; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=12; end; // Задание
+  with StaticData[31] do begin X:=0.866; Y:=7.493; Z:=3.538; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:='РАСПИСАНИЕ'; Color:=$FFFFFF; FuncType:=13; end;
+  with StaticData[32] do begin X:=0.87; Y:=7.4923; Z:=3.528; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=14; end; // Текущая станция
+  with StaticData[33] do begin X:=0.871; Y:=7.4936; Z:=3.519; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=15; end; // Следующая станция
 
-  with StaticData[34] do begin X:=0.142; Y:=7.48; Z:=3.162; RotX:=-57.3; RotY:=0.0; RotZ:=0.0; Scale:=0.016; Text:='1'; Color:=$0000FF; FuncType:=34; end;  // 1-СЏ РїРѕР·РёС†РёСЏ float
-  with StaticData[35] do begin X:=0.1533; Y:=7.48; Z:=3.162; RotX:=-57.3; RotY:=0.0; RotZ:=0.0; Scale:=0.016; Text:='3'; Color:=$0000FF; FuncType:=35; end; // 2-СЏ РїРѕР·РёС†РёСЏ float
+  with StaticData[34] do begin X:=0.142; Y:=7.48; Z:=3.162; RotX:=-57.3; RotY:=0.0; RotZ:=0.0; Scale:=0.016; Text:='1'; Color:=$0000FF; FuncType:=34; end;  // 1-я позиция float
+  with StaticData[35] do begin X:=0.1533; Y:=7.48; Z:=3.162; RotX:=-57.3; RotY:=0.0; RotZ:=0.0; Scale:=0.016; Text:='3'; Color:=$0000FF; FuncType:=35; end; // 2-я позиция float
 
   initialized := True;
 end;
@@ -6319,7 +6283,7 @@ procedure InitializeStaticData2;
 begin
   if initialized then Exit;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 0-13 - РѕСЃРЅРѕРІРЅС‹Рµ РґР°РЅРЅС‹Рµ (РѕР±РЅРѕРІР»РµРЅРЅС‹Рµ РєРѕРѕСЂРґРёРЅР°С‚С‹)
+  // Элементы 0-13 - основные данные (обновленные координаты)
   with StaticData[0] do begin X:=1.0268; Y:=7.272; Z:=3.558; RotX:=-105; RotY:=35; RotZ:=-8.5; Scale:=0.013; Text:='222'; Color:=$FFFFFF; FuncType:=11; end;
   with StaticData[1] do begin X:=1.029; Y:=7.2747; Z:=3.538; RotX:=-105; RotY:=35; RotZ:=-8.5; Scale:=0.01; Text:='2222'; Color:=$FFFFFF; FuncType:=2; end;
   with StaticData[2] do begin X:=1.0305; Y:=7.2765; Z:=3.525; RotX:=-105; RotY:=35; RotZ:=-8.5; Scale:=0.0055; Text:='25.05.25'; Color:=$FFFFFF; FuncType:=3; end;
@@ -6331,37 +6295,37 @@ begin
   with StaticData[8] do begin X:=0.87; Y:=7.3799; Z:=3.566; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:='2.05'; Color:=$008000; FuncType:=8; end;
   with StaticData[9] do begin X:=0.893; Y:=7.3652; Z:=3.560; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.015; Text:='222'; Color:=$FFFFFF; FuncType:=1; end;
   with StaticData[10] do begin X:=0.992; Y:=7.2945; Z:=3.566; RotX:=-105; RotY:=34; RotZ:=-8.0; Scale:=0.007; Text:='12312311'; Color:=$FFFFFF; FuncType:=9; end;
-  with StaticData[11] do begin X:=1.019; Y:=7.2539; Z:=3.665; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.008; Text:='РџСѓС‚СЊ'; Color:=$FFFFFF; FuncType:=0; end;
+  with StaticData[11] do begin X:=1.019; Y:=7.2539; Z:=3.665; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.008; Text:='Путь'; Color:=$FFFFFF; FuncType:=0; end;
   with StaticData[12] do begin X:=1.022; Y:=7.2539; Z:=3.656; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.008; Text:='n'; Color:=$FFFFFF; FuncType:=10; end;
   with StaticData[13] do begin X:=1.01; Y:=7.28; Z:=3.575; RotX:=-105; RotY:=34; RotZ:=-8.0; Scale:=0.008; Text:='222'; Color:=$FFFFFF; FuncType:=11; end;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 14-16 - РЎРєРѕСЂРѕСЃС‚СЊ (Р¶РµР»С‚С‹Р№, 3 РїРѕР·РёС†РёРё)
+  // Элементы 14-16 - Скорость (желтый, 3 позиции)
   with StaticData[14] do begin X:=0.204; Y:=7.529; Z:=3.353; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='1'; Color:=$00FFFF; FuncType:=20; end;
   with StaticData[15] do begin X:=0.217; Y:=7.532; Z:=3.353; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='2'; Color:=$00FFFF; FuncType:=21; end;
   with StaticData[16] do begin X:=0.23;  Y:=7.533; Z:=3.353; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='3'; Color:=$00FFFF; FuncType:=22; end;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 17-19 - Р”РѕРїСѓСЃС‚РёРјР°СЏ СЃРєРѕСЂРѕСЃС‚СЊ (РєСЂР°СЃРЅС‹Р№, 3 РїРѕР·РёС†РёРё)
+  // Элементы 17-19 - Допустимая скорость (красный, 3 позиции)
   with StaticData[17] do begin X:=0.204; Y:=7.523; Z:=3.329; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='4'; Color:=$0000FF; FuncType:=23; end;
   with StaticData[18] do begin X:=0.217; Y:=7.526; Z:=3.329; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='5'; Color:=$0000FF; FuncType:=24; end;
   with StaticData[19] do begin X:=0.23;  Y:=7.529; Z:=3.329; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='6'; Color:=$0000FF; FuncType:=25; end;
 
-  // Р­Р»РµРјРµРЅС‚С‹ 20-23 - Р Р°СЃСЃС‚РѕСЏРЅРёРµ РґРѕ С†РµР»Рё (РєСЂР°СЃРЅС‹Р№, 4 РїРѕР·РёС†РёРё)
+  // Элементы 20-23 - Расстояние до цели (красный, 4 позиции)
   with StaticData[20] do begin X:=0.135;  Y:=7.506;  Z:=3.331; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='1'; Color:=$0000FF; FuncType:=26; end;
   with StaticData[21] do begin X:=0.1455; Y:=7.508;  Z:=3.331; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='2'; Color:=$0000FF; FuncType:=27; end;
   with StaticData[22] do begin X:=0.157;  Y:=7.511;  Z:=3.331; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='3'; Color:=$0000FF; FuncType:=28; end;
   with StaticData[23] do begin X:=0.169;  Y:=7.514;  Z:=3.331; RotX:=-75.0; RotY:=-10.0; RotZ:=-3.0; Scale:=0.019; Text:='4'; Color:=$0000FF; FuncType:=29; end;
 
 
-  // Р­Р»РµРјРµРЅС‚С‹ 30-33 - Р—Р°РґР°РЅРёРµ Рё СЂР°СЃРїРёСЃР°РЅРёРµ
-  with StaticData[30] do begin X:=0.865; Y:=7.3877; Z:=3.547; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=12; end; // Р—Р°РґР°РЅРёРµ
-  with StaticData[31] do begin X:=0.866; Y:=7.3889; Z:=3.538; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:='Р РђРЎРџРРЎРђРќРР•'; Color:=$FFFFFF; FuncType:=13; end;
-  with StaticData[32] do begin X:=0.87; Y:=7.3883; Z:=3.528; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=14; end; // РўРµРєСѓС‰Р°СЏ СЃС‚Р°РЅС†РёСЏ
-  with StaticData[33] do begin X:=0.871; Y:=7.3896; Z:=3.519; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=15; end; // РЎР»РµРґСѓСЋС‰Р°СЏ СЃС‚Р°РЅС†РёСЏ
+  // Элементы 30-33 - Задание и расписание
+  with StaticData[30] do begin X:=0.865; Y:=7.3877; Z:=3.547; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=12; end; // Задание
+  with StaticData[31] do begin X:=0.866; Y:=7.3889; Z:=3.538; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:='РАСПИСАНИЕ'; Color:=$FFFFFF; FuncType:=13; end;
+  with StaticData[32] do begin X:=0.87; Y:=7.3883; Z:=3.528; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=14; end; // Текущая станция
+  with StaticData[33] do begin X:=0.871; Y:=7.3896; Z:=3.519; RotX:=-105; RotY:=35; RotZ:=-8.0; Scale:=0.0065; Text:=''; Color:=$FFFFFF; FuncType:=15; end; // Следующая станция
 
   initialized := true;
 end;
 
-// Р”РѕР±Р°РІСЊС‚Рµ СЌС‚Сѓ С„СѓРЅРєС†РёСЋ РІ РЅР°С‡Р°Р»Рѕ implementation СЃРµРєС†РёРё:
+// Добавьте эту функцию в начало implementation секции:
 function GetTextByType(funcType: Integer): string;
 begin
   case funcType of
@@ -6378,7 +6342,7 @@ begin
     10: Result := GetTrackNumber;
     11: Result := GetLimitSpeed;
     12: begin
-      // РћР±РЅРѕРІР»СЏРµРј СЃС‚Р°РЅС†РёРё С‚РѕР»СЊРєРѕ РїРѕ С‚Р°Р№РјРµСЂСѓ
+      // Обновляем станции только по таймеру
       if (timeGetTime - LastStationCheck) > StationCheckInterval then
       begin
         BoosterStationRuntime.FindCurrentAndNextStationRuntime;
@@ -6386,9 +6350,9 @@ begin
         CachedNextStation := BoosterStationRuntime.GetNextStationRuntime;
         LastStationCheck := timeGetTime;
       end;
-      Result := 'Р—РђР”РђРќРР•: ' + CachedCurrentStation;
+      Result := 'ЗАДАНИЕ: ' + CachedCurrentStation;
     end;
-    13: Result := 'Р РђРЎРџРРЎРђРќРР•';
+    13: Result := 'РАСПИСАНИЕ';
     14: begin
       Result := BoosterStationRuntime.GetCurrentStationRuntime;
     end;
@@ -6396,64 +6360,64 @@ begin
       Result := BoosterStationRuntime.GetNextStationRuntime;
     end;
     
-    // РќРѕРІС‹Рµ С„СѓРЅРєС†РёРё РґР»СЏ С†РёС„СЂ СЃРєРѕСЂРѕСЃС‚Рё (20-22)
-    20: Result := GetSpeedDigit(1);     // 1-СЏ РїРѕР·РёС†РёСЏ СЃРєРѕСЂРѕСЃС‚Рё
-    21: Result := GetSpeedDigit(2);     // 2-СЏ РїРѕР·РёС†РёСЏ СЃРєРѕСЂРѕСЃС‚Рё  
-    22: Result := GetSpeedDigit(3);     // 3-СЏ РїРѕР·РёС†РёСЏ СЃРєРѕСЂРѕСЃС‚Рё
+    // Новые функции для цифр скорости (20-22)
+    20: Result := GetSpeedDigit(1);     // 1-я позиция скорости
+    21: Result := GetSpeedDigit(2);     // 2-я позиция скорости  
+    22: Result := GetSpeedDigit(3);     // 3-я позиция скорости
     
-    // РќРѕРІС‹Рµ С„СѓРЅРєС†РёРё РґР»СЏ С†РёС„СЂ РґРѕРїСѓСЃС‚РёРјРѕР№ СЃРєРѕСЂРѕСЃС‚Рё (23-25)
-    23: Result := GetLimitSpeedDigit(1); // 1-СЏ РїРѕР·РёС†РёСЏ РґРѕРїСѓСЃС‚РёРјРѕР№
-    24: Result := GetLimitSpeedDigit(2); // 2-СЏ РїРѕР·РёС†РёСЏ РґРѕРїСѓСЃС‚РёРјРѕР№
-    25: Result := GetLimitSpeedDigit(3); // 3-СЏ РїРѕР·РёС†РёСЏ РґРѕРїСѓСЃС‚РёРјРѕР№
+    // Новые функции для цифр допустимой скорости (23-25)
+    23: Result := GetLimitSpeedDigit(1); // 1-я позиция допустимой
+    24: Result := GetLimitSpeedDigit(2); // 2-я позиция допустимой
+    25: Result := GetLimitSpeedDigit(3); // 3-я позиция допустимой
     
-    // РќРѕРІС‹Рµ С„СѓРЅРєС†РёРё РґР»СЏ С†РёС„СЂ СЂР°СЃСЃС‚РѕСЏРЅРёСЏ (26-29)
-    26: Result := GetDistanceDigit(1);   // 1-СЏ РїРѕР·РёС†РёСЏ СЂР°СЃСЃС‚РѕСЏРЅРёСЏ
-    27: Result := GetDistanceDigit(2);   // 2-СЏ РїРѕР·РёС†РёСЏ СЂР°СЃСЃС‚РѕСЏРЅРёСЏ
-    28: Result := GetDistanceDigit(3);   // 3-СЏ РїРѕР·РёС†РёСЏ СЂР°СЃСЃС‚РѕСЏРЅРёСЏ
-    29: Result := GetDistanceDigit(4);   // 4-СЏ РїРѕР·РёС†РёСЏ СЂР°СЃСЃС‚РѕСЏРЅРёСЏ
+    // Новые функции для цифр расстояния (26-29)
+    26: Result := GetDistanceDigit(1);   // 1-я позиция расстояния
+    27: Result := GetDistanceDigit(2);   // 2-я позиция расстояния
+    28: Result := GetDistanceDigit(3);   // 3-я позиция расстояния
+    29: Result := GetDistanceDigit(4);   // 4-я позиция расстояния
     
-    // Р¤СѓРЅРєС†РёРё РґР»СЏ СЃРІРµС‚РѕС„РѕСЂРЅРѕР№ СЃРёСЃС‚РµРјС‹ (30-33) - РґРѕР±Р°РІСЊ СЃРІРѕСЋ Р»РѕРіРёРєСѓ
-    30, 31, 32, 33: Result := ''; // Р—РґРµСЃСЊ РґРѕР±Р°РІСЊ Р»РѕРіРёРєСѓ РґР»СЏ СЃРІРµС‚РѕС„РѕСЂРѕРІ
+    // Функции для светофорной системы (30-33) - добавь свою логику
+    30, 31, 32, 33: Result := ''; // Здесь добавь логику для светофоров
 
-    34: Result := GetFloatDigit(1);  // 1-СЏ РїРѕР·РёС†РёСЏ float
-    35: Result := GetFloatDigit(2);  // 2-СЏ РїРѕР·РёС†РёСЏ float
+    34: Result := GetFloatDigit(1);  // 1-я позиция float
+    35: Result := GetFloatDigit(2);  // 2-я позиция float
 
     else Result := '';
   end;
 end;
 
 
-// РћР±РЅРѕРІР»РµРЅРЅР°СЏ С„СѓРЅРєС†РёСЏ DrawObject
+// Обновленная функция DrawObject
 procedure DrawObject(o: TObjectParams; ElementIndex: Integer = -1);
 var
   textToShow: string;
   fontToUse: Integer;
   shouldDraw: Boolean;
 begin
-  // РџСЂРѕРІРµСЂСЏРµРј, РЅСѓР¶РЅРѕ Р»Рё РѕС‚РѕР±СЂР°Р¶Р°С‚СЊ СЌС‚РѕС‚ СЌР»РµРјРµРЅС‚
+  // Проверяем, нужно ли отображать этот элемент
   shouldDraw := True;
   
   if ElementIndex >= 0 then
  begin
     case ElementIndex of
-      0..13: shouldDraw := Config_BGSD;     // РћСЃРЅРѕРІРЅС‹Рµ РґР°РЅРЅС‹Рµ
-      14..27: shouldDraw := Config_SAUT;    // в†ђ РРЎРџР РђР’Р›Р•РќРћ: С‚РѕР»СЊРєРѕ С†РёС„СЂС‹ СЃРєРѕСЂРѕСЃС‚Рё Рё Р»РёРјРёС‚РѕРІ
-      28..29: shouldDraw := Config_BGSD;    // "СЃР»РµРґСѓРµС‚ РіСЂР°С„РёРєСѓ" 
-      30..33: shouldDraw := Config_BGSD;    // Р—Р°РґР°РЅРёРµ/Р Р°СЃРїРёСЃР°РЅРёРµ
-      34..35: shouldDraw := Config_STUPEN;  // РЎС‚СѓРїРµРЅРё РѕС‚РґРµР»СЊРЅРѕ
+      0..13: shouldDraw := Config_BGSD;     // Основные данные
+      14..27: shouldDraw := Config_SAUT;    // < ИСПРАВЛЕНО: только цифры скорости и лимитов
+      28..29: shouldDraw := Config_BGSD;    // "следует графику" 
+      30..33: shouldDraw := Config_BGSD;    // Задание/Расписание
+      34..35: shouldDraw := Config_STUPEN;  // Ступени отдельно
     end;
   end;
   
-  // Р•СЃР»Рё СЌР»РµРјРµРЅС‚ РѕС‚РєР»СЋС‡РµРЅ РІ РєРѕРЅС„РёРіРµ, РЅРµ СЂРёСЃСѓРµРј РµРіРѕ
+  // Если элемент отключен в конфиге, не рисуем его
   if not shouldDraw then Exit;
   
-  // Р”РѕРїРѕР»РЅРёС‚РµР»СЊРЅР°СЏ РїСЂРѕРІРµСЂРєР° РґР»СЏ С†РёС„СЂ - РїРѕРєР°Р·С‹РІР°С‚СЊ С‚РѕР»СЊРєРѕ РЅСѓР¶РЅС‹Рµ РїРѕР·РёС†РёРё
+  // Дополнительная проверка для цифр - показывать только нужные позиции
   if (o.FuncType >= 20) and (o.FuncType <= 29) then
   begin
     if not ShouldShowDigit(o.FuncType) then Exit;
   end;
 
-  // РџСЂРѕРІРµСЂРєР° РґР»СЏ float С†РёС„СЂ (СЃС‚СѓРїРµРЅРё)
+  // Проверка для float цифр (ступени)
   if (o.FuncType >= 34) and (o.FuncType <= 35) then
   begin
     if not ShouldShowFloatDigit(o.FuncType - 33) then Exit; // 34->1, 35->2
@@ -6464,12 +6428,12 @@ begin
   else
     textToShow := GetTextByType(o.FuncType);
 
-  // Р’С‹Р±РѕСЂ С€СЂРёС„С‚Р°
-  if ((ElementIndex >= 14) and (ElementIndex <= 23)) or  // С†РёС„СЂС‹ СЃРєРѕСЂРѕСЃС‚Рё Рё Р»РёРјРёС‚РѕРІ
-     ((ElementIndex >= 34) and (ElementIndex <= 35)) then // float С†РёС„СЂС‹
-    fontToUse := SevenSegmentFont  // 7-Segment РґР»СЏ РІСЃРµС… С†РёС„СЂ
+  // Выбор шрифта
+  if ((ElementIndex >= 14) and (ElementIndex <= 23)) or  // цифры скорости и лимитов
+     ((ElementIndex >= 34) and (ElementIndex <= 35)) then // float цифры
+    fontToUse := SevenSegmentFont  // 7-Segment для всех цифр
   else
-    fontToUse := KLUBUFont;  // KLUBU РґР»СЏ РѕСЃС‚Р°Р»СЊРЅС‹С…
+    fontToUse := KLUBUFont;  // KLUBU для остальных
     
   BeginObj3D;
   glDisable(GL_LIGHTING);
@@ -6492,7 +6456,7 @@ begin
 end;
 
 
-// ===== Р¤РЈРќРљР¦РРЇ РЎРћР—Р”РђРќРРЇ РџРђРџРћРљ =====
+// ===== ФУНКЦИЯ СОЗДАНИЯ ПАПОК =====
 function CreateDirectoryPath(const DirPath: string): Boolean;
 var
   i: Integer;
@@ -6526,7 +6490,7 @@ begin
   end;
 end;
 
-// ===== Р¤РЈРќРљР¦РРЇ РџРћР›РЈР§Р•РќРРЇ РџРЈРўР Рљ Р­Р›Р•РњР•РќРўРђРњ =====
+// ===== ФУНКЦИЯ ПОЛУЧЕНИЯ ПУТИ К ЭЛЕМЕНТАМ =====
 function GetElementsPath: string;
 var
   locFolder: string;
@@ -6536,7 +6500,7 @@ begin
   locFolder := GetLocomotiveFolder(locType);
   Result := 'data\' + locFolder + '\' + LocNum + '\raildriver\';
   
-  // Р”РћР‘РђР’Р›РЇР•Рњ РћРўР›РђР”РљРЈ
+  // ДОБАВЛЯЕМ ОТЛАДКУ
   AddToLogFile(EngineLog, '=== DEBUG GetElementsPath ===');
   AddToLogFile(EngineLog, 'LocType from memory: ' + IntToStr(locType));
   AddToLogFile(EngineLog, 'LocFolder: ' + locFolder);
@@ -6545,7 +6509,7 @@ begin
   AddToLogFile(EngineLog, 'Directory exists: ' + BoolToStr(DirectoryExists(Result), True));
 end;
 
-// ===== Р—РђР“Р РЈР—РљРђ РќРђРЎРўР РћР•Рљ РћРўРћР‘Р РђР–Р•РќРРЇ РР— BOOSTER.TXT =====
+// ===== ЗАГРУЗКА НАСТРОЕК ОТОБРАЖЕНИЯ ИЗ BOOSTER.TXT =====
 procedure LoadBoosterConfig(ForceReload: Boolean = False);
 var
   f: TextFile;
@@ -6557,21 +6521,21 @@ var
 begin
   currentTime := timeGetTime;
   
-  // РџСЂРѕРІРµСЂСЏРµРј, РЅСѓР¶РЅРѕ Р»Рё РѕР±РЅРѕРІР»СЏС‚СЊ
+  // Проверяем, нужно ли обновлять
   if not ForceReload and ConfigLoaded and 
      ((currentTime - LastBoosterConfigCheck) < BoosterConfigCheckInterval) then
     Exit;
   
-  // Р—РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+  // Значения по умолчанию
   Config_SAUT := False;
   Config_BGSD := True;
   Config_STUPEN := True;
   
-  // РџРѕР»СѓС‡Р°РµРј РїСѓС‚СЊ Рє С„Р°Р№Р»Сѓ
+  // Получаем путь к файлу
   elementsPath := GetElementsPath;
   boosterFilePath := elementsPath + 'booster.txt';
   
-  // РћРўР›РђР”РљРђ РџРЈРўР•Р™
+  // ОТЛАДКА ПУТЕЙ
   AddToLogFile(EngineLog, '=== LoadBoosterConfig DEBUG ===');
   AddToLogFile(EngineLog, 'Elements path: ' + elementsPath);
   AddToLogFile(EngineLog, 'Booster file path: ' + boosterFilePath);
@@ -6581,7 +6545,7 @@ begin
   if FileExists(boosterFilePath) then
   begin
     try
-      AddToLogFile(EngineLog, 'РџРѕРїС‹С‚РєР° Р·Р°РіСЂСѓР·РєРё booster.txt...');
+      AddToLogFile(EngineLog, 'Попытка загрузки booster.txt...');
       AssignFile(f, boosterFilePath);
       Reset(f);
       
@@ -6590,7 +6554,7 @@ begin
         ReadLn(f, line);
         line := Trim(line);
         
-        // РџСЂРѕРїСѓСЃРєР°РµРј РїСѓСЃС‚С‹Рµ СЃС‚СЂРѕРєРё Рё РєРѕРјРјРµРЅС‚Р°СЂРёРё
+        // Пропускаем пустые строки и комментарии
         if (line = '') or (line[1] = '#') or (line[1] = ';') then Continue;
         
         colonPos := Pos(':', line);
@@ -6599,38 +6563,38 @@ begin
           paramName := LowerCase(Trim(Copy(line, 1, colonPos - 1)));
           paramValue := Trim(Copy(line, colonPos + 1, Length(line)));
           
-          AddToLogFile(EngineLog, 'Р§РёС‚Р°РµРј РїР°СЂР°РјРµС‚СЂ: ' + paramName + ' = ' + paramValue);
+          AddToLogFile(EngineLog, 'Читаем параметр: ' + paramName + ' = ' + paramValue);
           
           try
             if paramName = 'saut' then
             begin
               Config_SAUT := (paramValue = '1') or (LowerCase(paramValue) = 'true');
-              AddToLogFile(EngineLog, 'SAUT СѓСЃС‚Р°РЅРѕРІР»РµРЅ РІ: ' + BoolToStr(Config_SAUT, True));
+              AddToLogFile(EngineLog, 'SAUT установлен в: ' + BoolToStr(Config_SAUT, True));
             end
             else if paramName = 'bgsd' then
             begin
               Config_BGSD := (paramValue = '1') or (LowerCase(paramValue) = 'true');
-              AddToLogFile(EngineLog, 'BGSD СѓСЃС‚Р°РЅРѕРІР»РµРЅ РІ: ' + BoolToStr(Config_BGSD, True));
+              AddToLogFile(EngineLog, 'BGSD установлен в: ' + BoolToStr(Config_BGSD, True));
             end
             else if paramName = 'stupen' then
             begin
               Config_STUPEN := (paramValue = '1') or (LowerCase(paramValue) = 'true');
-              AddToLogFile(EngineLog, 'STUPEN СѓСЃС‚Р°РЅРѕРІР»РµРЅ РІ: ' + BoolToStr(Config_STUPEN, True));
+              AddToLogFile(EngineLog, 'STUPEN установлен в: ' + BoolToStr(Config_STUPEN, True));
             end;
           except
             on E: Exception do
-              AddToLogFile(EngineLog, 'РћС€РёР±РєР° РїСЂРµРѕР±СЂР°Р·РѕРІР°РЅРёСЏ РїР°СЂР°РјРµС‚СЂР° ' + paramName + ': ' + E.Message);
+              AddToLogFile(EngineLog, 'Ошибка преобразования параметра ' + paramName + ': ' + E.Message);
           end;
         end;
       end;
       
       CloseFile(f);
-      AddToLogFile(EngineLog, 'booster.txt СѓСЃРїРµС€РЅРѕ Р·Р°РіСЂСѓР¶РµРЅ');
+      AddToLogFile(EngineLog, 'booster.txt успешно загружен');
       
     except
       on E: Exception do
       begin
-        AddToLogFile(EngineLog, 'РљР РРўРР§Р•РЎРљРђРЇ РћРЁРР‘РљРђ Р·Р°РіСЂСѓР·РєРё booster.txt: ' + E.Message);
+        AddToLogFile(EngineLog, 'КРИТИЧЕСКАЯ ОШИБКА загрузки booster.txt: ' + E.Message);
         try
           CloseFile(f);
         except
@@ -6640,47 +6604,47 @@ begin
   end
   else
   begin
-    AddToLogFile(EngineLog, 'booster.txt РќР• РќРђР™Р”Р•Рќ РїРѕ РїСѓС‚Рё: ' + boosterFilePath);
+    AddToLogFile(EngineLog, 'booster.txt НЕ НАЙДЕН по пути: ' + boosterFilePath);
     
-    // РЎРѕР·РґР°РµРј С„Р°Р№Р» С‚РѕР»СЊРєРѕ РїСЂРё РїРµСЂРІРѕР№ Р·Р°РіСЂСѓР·РєРµ
+    // Создаем файл только при первой загрузке
     if not ConfigLoaded then
     begin
       try
-        AddToLogFile(EngineLog, 'РџРѕРїС‹С‚РєР° СЃРѕР·РґР°РЅРёСЏ РїР°РїРєРё: ' + elementsPath);
-        // РЎРѕР·РґР°РµРј РїР°РїРєРё РµСЃР»Рё РёС… РЅРµС‚
+        AddToLogFile(EngineLog, 'Попытка создания папки: ' + elementsPath);
+        // Создаем папки если их нет
         if CreateDirectoryPath(elementsPath) then
         begin
-          AddToLogFile(EngineLog, 'РџР°РїРєР° СЃРѕР·РґР°РЅР° СѓСЃРїРµС€РЅРѕ, СЃРѕР·РґР°РµРј booster.txt');
+          AddToLogFile(EngineLog, 'Папка создана успешно, создаем booster.txt');
           AssignFile(f, boosterFilePath);
           Rewrite(f);
-          WriteLn(f, '# РљРѕРЅС„РёРіСѓСЂР°С†РёСЏ РѕС‚РѕР±СЂР°Р¶РµРЅРёСЏ СЌР»РµРјРµРЅС‚РѕРІ ZDBooster');
-          WriteLn(f, '# 1 = РІРєР»СЋС‡РµРЅРѕ, 0 = РІС‹РєР»СЋС‡РµРЅРѕ');
+          WriteLn(f, '# Конфигурация отображения элементов ZDBooster');
+          WriteLn(f, '# 1 = включено, 0 = выключено');
           WriteLn(f, '');
-          WriteLn(f, '# ===== РќРђРЎРўР РћР™РљР РћРўРћР‘Р РђР–Р•РќРРЇ =====');
-          WriteLn(f, '# РћС‚РѕР±СЂР°Р¶РµРЅРёРµ СЃРєРѕСЂРѕСЃС‚Рё Рё Р»РёРјРёС‚РѕРІ (СЌР»РµРјРµРЅС‚С‹ 14, 15, 16)');
+          WriteLn(f, '# ===== НАСТРОЙКИ ОТОБРАЖЕНИЯ =====');
+          WriteLn(f, '# Отображение скорости и лимитов (элементы 14, 15, 16)');
           WriteLn(f, 'saut: 0');
           WriteLn(f, '');
-          WriteLn(f, '# РћС‚РѕР±СЂР°Р¶РµРЅРёРµ РѕСЃРЅРѕРІРЅС‹С… РґР°РЅРЅС‹С… (СЌР»РµРјРµРЅС‚С‹ 0-13)');
+          WriteLn(f, '# Отображение основных данных (элементы 0-13)');
           WriteLn(f, 'bgsd: 1');
           WriteLn(f, '');
-          WriteLn(f, '# РћС‚РѕР±СЂР°Р¶РµРЅРёРµ СЃС‚СѓРїРµРЅРµР№ (СЌР»РµРјРµРЅС‚С‹ 34-35)');
+          WriteLn(f, '# Отображение ступеней (элементы 34-35)');
           WriteLn(f, 'stupen: 1');
           CloseFile(f);
-          AddToLogFile(EngineLog, 'booster.txt СЃРѕР·РґР°РЅ СѓСЃРїРµС€РЅРѕ: ' + boosterFilePath);
+          AddToLogFile(EngineLog, 'booster.txt создан успешно: ' + boosterFilePath);
         end
         else
         begin
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ СЃРѕР·РґР°РЅРёСЏ РїР°РїРєРё: ' + elementsPath);
+          AddToLogFile(EngineLog, 'ОШИБКА создания папки: ' + elementsPath);
         end;
       except
         on E: Exception do
-          AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ СЃРѕР·РґР°РЅРёСЏ booster.txt: ' + E.Message);
+          AddToLogFile(EngineLog, 'ОШИБКА создания booster.txt: ' + E.Message);
       end;
     end;
   end;
   
   LastBoosterConfigCheck := currentTime;
-  AddToLogFile(EngineLog, 'Р¤РёРЅР°Р»СЊРЅС‹Рµ РЅР°СЃС‚СЂРѕР№РєРё: SAUT=' + BoolToStr(Config_SAUT, True) + 
+  AddToLogFile(EngineLog, 'Финальные настройки: SAUT=' + BoolToStr(Config_SAUT, True) + 
     ', BGSD=' + BoolToStr(Config_BGSD, True) + ', STUPEN=' + BoolToStr(Config_STUPEN, True));
 end;
 
@@ -6696,25 +6660,25 @@ var
 begin
   changed := False;
   
-  // РџСЂРѕРІРµСЂСЏРµРј, РёР·РјРµРЅРёР»СЃСЏ Р»Рё С„Р°Р№Р» (РѕРїС†РёРѕРЅР°Р»СЊРЅРѕ - РґР»СЏ РѕРїС‚РёРјРёР·Р°С†РёРё)
+  // Проверяем, изменился ли файл (опционально - для оптимизации)
   if FileExists('yellow_block.txt') then
   begin
-    // Р•СЃР»Рё С„Р°Р№Р» Р·Р°РіСЂСѓР¶Р°Р»СЃСЏ СЂР°РЅРµРµ, РїСЂРѕРІРµСЂСЏРµРј РІСЂРµРјСЏ РёР·РјРµРЅРµРЅРёСЏ
+    // Если файл загружался ранее, проверяем время изменения
     if YellowBlockParamsLoaded then
     begin
-      // РџСЂРѕСЃС‚Р°СЏ РїСЂРѕРІРµСЂРєР° - Р·Р°РіСЂСѓР¶Р°РµРј РєР°Р¶РґС‹Р№ СЂР°Р· (РјРѕР¶РЅРѕ РѕРїС‚РёРјРёР·РёСЂРѕРІР°С‚СЊ РїРѕР·Р¶Рµ)
+      // Простая проверка - загружаем каждый раз (можно оптимизировать позже)
       changed := True;
     end
     else
     begin
-      changed := True; // РџРµСЂРІР°СЏ Р·Р°РіСЂСѓР·РєР°
+      changed := True; // Первая загрузка
     end;
   end;
   
-  // Р•СЃР»Рё С„Р°Р№Р» РЅРµ РёР·РјРµРЅРёР»СЃСЏ, РІС‹С…РѕРґРёРј (Р·Р°РєРѕРјРјРµРЅС‚РёСЂСѓР№С‚Рµ СЌС‚Рё СЃС‚СЂРѕРєРё РґР»СЏ РїРѕСЃС‚РѕСЏРЅРЅРѕР№ РїРµСЂРµР·Р°РіСЂСѓР·РєРё)
+  // Если файл не изменился, выходим (закомментируйте эти строки для постоянной перезагрузки)
   // if not changed then Exit;
   
-  // Р—РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+  // Значения по умолчанию
   YellowBlockRotX := 0.0;
   YellowBlockRotY := 0.0;
   YellowBlockRotZ := 0.0;
@@ -6734,7 +6698,7 @@ begin
         ReadLn(f, line);
         line := Trim(line);
         
-        // РџСЂРѕРїСѓСЃРєР°РµРј РїСѓСЃС‚С‹Рµ СЃС‚СЂРѕРєРё Рё РєРѕРјРјРµРЅС‚Р°СЂРёРё
+        // Пропускаем пустые строки и комментарии
         if (line = '') or (line[1] = '#') then Continue;
         
         colonPos := Pos(':', line);
@@ -6759,7 +6723,7 @@ begin
             else if paramName = 'scale' then
               YellowBlockScale := SafeStrToFloat(paramValue);
           except
-            //AddToLogFile(EngineLog, 'РћС€РёР±РєР° С‡С‚РµРЅРёСЏ РїР°СЂР°РјРµС‚СЂР°: ' + paramName + ' = ' + paramValue);
+            //AddToLogFile(EngineLog, 'Ошибка чтения параметра: ' + paramName + ' = ' + paramValue);
           end;
         end;
       end;
@@ -6769,7 +6733,7 @@ begin
     except
       on E: Exception do
       begin
-   //     AddToLogFile(EngineLog, 'РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё yellow_block.txt: ' + E.Message);
+   //     AddToLogFile(EngineLog, 'Ошибка загрузки yellow_block.txt: ' + E.Message);
         try
           CloseFile(f);
         except
@@ -6782,10 +6746,10 @@ begin
 end;
 
 begin
-
+  if RA3NumberSelected then Exit;
   DrawRA3;
 
-  // ===== РРќРР¦РРђР›РР—РђР¦РРЇ РЎР’Р•РўРћР¤РћР РќРћР™ РЎРРЎРўР•РњР« =====
+  // ===== ИНИЦИАЛИЗАЦИЯ СВЕТОФОРНОЙ СИСТЕМЫ =====
   if not SystemInitialized then
   begin
     InitializeTrafficLightSystemRuntime(GetRouteName);
@@ -6826,7 +6790,7 @@ begin
       LightBlockIDsCached := True;
 
     except
-      // РџСЂРё РѕС€РёР±РєРµ РёСЃРїРѕР»СЊР·СѓРµРј Р·РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+      // При ошибке используем значения по умолчанию
       CachedYellowBlockID := 13;
       CachedGreenBlockID := 14;
       LightBlockIDsCached := True;
@@ -6836,16 +6800,16 @@ begin
   //UpdateBoosterKeyboard;
   //RenderBoosterKeyboard;
   
-  // ===== РћР‘Р РђР‘РћРўРљРђ РљР›РђР’РРђРўРЈР Р« =====
+  // ===== ОБРАБОТКА КЛАВИАТУРЫ =====
   if (timeGetTime - LastKeyboardCheck) > KeyboardCheckInterval then
   begin
     NewCommandReceived := ProcessKeyboard;
     LastKeyboardCheck := timeGetTime;
   end;
 
-  // ===== РћР‘Р РђР‘РћРўРљРђ РљРћРњРђРќР”Р« 137 =====
+  // ===== ОБРАБОТКА КОМАНДЫ 137 =====
   
-  // РџСЂРѕРІРµСЂСЏРµРј РЅРѕРІСѓСЋ РєРѕРјР°РЅРґСѓ "137" С‚РѕР»СЊРєРѕ РµСЃР»Рё РѕРЅР° РµС‰Рµ РЅРµ Р°РєС‚РёРІРЅР°
+  // Проверяем новую команду "137" только если она еще не активна
   if NewCommandReceived and (LastCommand = '137') and not statek137 then
   begin
     statek137 := True;
@@ -6854,24 +6818,24 @@ begin
 
     if WriteBoosterAndVerify($00400000 + $34988C, 52) then
     begin
-      //AddToLogFile(EngineLog, 'РљРѕРјР°РЅРґР° "137" СѓСЃРїРµС€РЅРѕ Р°РєС‚РёРІРёСЂРѕРІР°РЅР°');
-      CommandBuffer := ''; // в†ђ РћР§РР©РђР•Рњ Р‘РЈР¤Р•Р  РЎР РђР—РЈ!
+      //AddToLogFile(EngineLog, 'Команда "137" успешно активирована');
+      CommandBuffer := ''; // < ОЧИЩАЕМ БУФЕР СРАЗУ!
       EnterPressed := False;
     end
     else
     begin
-      //AddToLogFile(EngineLog, 'РћРЁРР‘РљРђ Р°РєС‚РёРІР°С†РёРё РєРѕРјР°РЅРґС‹ "137"');
+      //AddToLogFile(EngineLog, 'ОШИБКА активации команды "137"');
       statek137 := False;
       CommandBuffer := '';
     end;
   end;
 
-  // РћС‚РѕР±СЂР°Р¶Р°РµРј РёРЅС‚РµСЂС„РµР№СЃ РєРѕРјР°РЅРґС‹ 137
+  // Отображаем интерфейс команды 137
   // 1.17, 7.1799998, 3.4319999
   // angZ - 0.033, z + 0.0340002, y + 0.1210001
   if statek137 and not CommandCompleted and (PByte(Pointer($00400000 + $34988C))^ = 53) then
   begin
-    glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
     BeginObj3D;
     Position3D(angZ - 0.045, z + 0.0400002, y + 0.1420001);
     RotateX(-90.0);
@@ -6880,23 +6844,23 @@ begin
      Position3D(-0.045, 0.0400002, 0.1420001);
     Color3D(3407667, 255, False, 0.0);
     SetTexture(0);
-    DrawText3D(0, 'РўРђР‘Р›РР¦Рђ РђР›РЎ-Р•Рќ');
+    DrawText3D(0, 'ТАБЛИЦА АЛС-ЕН');
     EndObj3D;
-    glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
   end;
 
 
-  // Р—Р°РІРµСЂС€Р°РµРј РєРѕРјР°РЅРґСѓ 137 РїСЂРё РїРѕРІС‚РѕСЂРЅРѕРј РЅР°Р¶Р°С‚РёРё ENTER
+  // Завершаем команду 137 при повторном нажатии ENTER
   if statek137 and not CommandCompleted and EnterPressed then
   begin
 
     if WriteBoosterAndVerify($00400000 + $34988C, 30) then
     begin
-      // РџР РћР’Р•Р РЇР•Рњ Р РЎРћРҐР РђРќРЇР•Рњ Р’Р’Р•Р”Р•РќРќРћР• Р§РРЎР›Рћ Р’ en_chastota
+      // ПРОВЕРЯЕМ И СОХРАНЯЕМ ВВЕДЕННОЕ ЧИСЛО В en_chastota
     try
       if (CommandBuffer <> '') and (StrToInt(CommandBuffer) <= 3) and (StrToInt(CommandBuffer) > 0) then
       begin
-        en_chastota := CommandBuffer + 'Р•Рќ';
+        en_chastota := CommandBuffer + 'ЕН';
         als_en_state := True;
       end
       else
@@ -6905,7 +6869,7 @@ begin
         als_en_state := False;
       end;
     except
-      en_chastota := 'x'; // РќР° СЃР»СѓС‡Р°Р№ РѕС€РёР±РєРё РїСЂРµРѕР±СЂР°Р·РѕРІР°РЅРёСЏ
+      en_chastota := 'x'; // На случай ошибки преобразования
       als_en_state := False;
     end;
 
@@ -6918,14 +6882,14 @@ begin
     end
   end;
   
-  // РџСЂРѕРІРµСЂСЏРµРј РЅРѕРІСѓСЋ РєРѕРјР°РЅРґСѓ "10" С‚РѕР»СЊРєРѕ РµСЃР»Рё РѕРЅР° РµС‰Рµ РЅРµ Р°РєС‚РёРІРЅР°
+  // Проверяем новую команду "10" только если она еще не активна
   if NewCommandReceived and (LastCommand = '10') and not statek10 then
   begin
     statek10 := True;
     SavedCommand := LastCommand;
     CommandCompleted := False;
     
-    if WriteBoosterAndVerify($00400000 + $34988C, 53) then  // РџРѕРїСЂРѕР±СѓР№ 53, РїРѕС‚РѕРј 54 РµСЃР»Рё РЅРµ СЂР°Р±РѕС‚Р°РµС‚
+    if WriteBoosterAndVerify($00400000 + $34988C, 53) then  // Попробуй 53, потом 54 если не работает
     begin
       CommandBuffer := '';
       EnterPressed := False;
@@ -6954,7 +6918,8 @@ begin
     modelID := MyModelID; // fallback
   end;
 
-  if not blokhookklub then
+  if IsRA3Active then DrawBLOCK(x,y,z,angZ)
+  else   if not blokhookklub then
      begin
   BeginObj3D;
   //Position3D(1.17, 7.1799998, 3.4319999);
@@ -6972,19 +6937,19 @@ begin
 
 
 
-  // ======== РђРќРђР›РР— РЎР’Р•РўРћР¤РћР РћР’ ========
+  // ======== АНАЛИЗ СВЕТОФОРОВ ========
   if (timeGetTime - LastSignalUpdate) > SignalUpdateInterval then
   begin
     CachedSignalSequence := GetSignalSequenceRuntime(_dlgAls);
     LastSignalUpdate := timeGetTime;
   end;
-  signalSequence := CachedSignalSequence; // РёСЃРїРѕР»СЊР·СѓРµРј РєСЌС€
+  signalSequence := CachedSignalSequence; // используем кэш
 
 
-  // Р§Р°СЃС‚РѕС‚Р° Р•Рќ
+  // Частота ЕН
   if (not BLOCKInitialized) and (PByte(Pointer(PCardinal(Pointer($00400000 + $348638))^ + $2D0))^ > 0) then
   begin
-    glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
     BeginObj3D;
     Position3D(angZ - 0.033, z + 0.0340002, y + 0.1210001);
     // Position3D(1.137, 7.214, 3.553);
@@ -6995,11 +6960,11 @@ begin
     SetTexture(0);
     DrawText3D(0, en_chastota);
     EndObj3D;
-    glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
   end;
 
 
-  // ======== Р›РћР“РРљРђ РћРўРћР‘Р РђР–Р•РќРРЇ РњРћР”Р•Р›Р•Р™ РћРўРљР›РћРќР•РќРРЇ ========
+  // ======== ЛОГИКА ОТОБРАЖЕНИЯ МОДЕЛЕЙ ОТКЛОНЕНИЯ ========
   if (not BLOCKInitialized) and (als_en_state) and (PByte($905B754)^ <> 0) and (PByte(Pointer(PCardinal(Pointer($00400000 + $348638))^ + $2D0))^ > 0) then
   begin
     if KlubBilIndPModelID > 0 then
@@ -7034,87 +6999,87 @@ begin
 
 
 
-  // РџРѕР»СѓС‡Р°РµРј СЃРѕСЃС‚РѕСЏРЅРёРµ РѕСЃРЅРѕРІРЅРѕРіРѕ СЃРІРµС‚РѕС„РѕСЂР°
+  // Получаем состояние основного светофора
   mainTrafficLight := PByte(Pointer(_dlgAls))^;
 
-  // РџРѕРєР°Р·С‹РІР°РµРј Р±Р»РѕРєРё РўРћР›Р¬РљРћ РїСЂРё mainTrafficLight == 5
-  if (mainTrafficLight = 5) and (als_en_state) and (PByte($905B754)^ = 0) then
+  // Показываем блоки ТОЛЬКО при mainTrafficLight == 5
+  if not IsRA3Active and (mainTrafficLight = 5) and (als_en_state) and (PByte($905B754)^ = 0) then
   begin
-    // РРЎРџР РђР’Р›Р•РќРќРђРЇ Р›РћР“РРљРђ: РџРѕРґСЃС‡РёС‚С‹РІР°РµРј РІРёРґРёРјС‹Рµ СЃРёРіРЅР°Р»С‹ Р”Рћ РїРµСЂРІРѕРіРѕ РљР РђРЎРќРћР“Рћ (Рљ)
+    // ИСПРАВЛЕННАЯ ЛОГИКА: Подсчитываем видимые сигналы ДО первого КРАСНОГО (К)
     visibleSignalCount := 0;
 
-    // РЎРЅР°С‡Р°Р»Р° РЅР°Р№РґРµРј РїРѕР·РёС†РёСЋ РєСЂР°СЃРЅРѕРіРѕ СЃРёРіРЅР°Р»Р° РёР»Рё РєРѕРЅРµС† СЃС‚СЂРѕРєРё
+    // Сначала найдем позицию красного сигнала или конец строки
     signalIndex := Length(signalSequence);
     for i := 1 to Length(signalSequence) do
     begin
-      if signalSequence[i] = 'Рљ' then  // в†ђ РР—РњР•РќР•РќРћ: РёС‰РµРј РєСЂР°СЃРЅС‹Р№ РІРјРµСЃС‚Рѕ С‡РµСЂРЅРѕРіРѕ
+      if signalSequence[i] = 'К' then  // < ИЗМЕНЕНО: ищем красный вместо черного
       begin
-        signalIndex := i - 1; // Р‘РµСЂРµРј РІСЃРµ СЃРёРјРІРѕР»С‹ Р”Рћ РєСЂР°СЃРЅРѕРіРѕ
+        signalIndex := i - 1; // Берем все символы ДО красного
         Break;
       end;
     end;
     
-    // РўРµРїРµСЂСЊ СЃС‡РёС‚Р°РµРј РІРёРґРёРјС‹Рµ СЃРёРіРЅР°Р»С‹ (Р– Рё Р—) РІ РґРёР°РїР°Р·РѕРЅРµ РѕС‚ 1 РґРѕ signalIndex
+    // Теперь считаем видимые сигналы (Ж и З) в диапазоне от 1 до signalIndex
     for i := 1 to signalIndex do
     begin
       signalChar := signalSequence[i];
-      if (signalChar = 'Р–') or (signalChar = 'Р—') then
+      if (signalChar = 'Ж') or (signalChar = 'З') then
         Inc(visibleSignalCount);
     end;
 
     try
-      // РџРѕР»СѓС‡Р°РµРј Р±Р°Р·РѕРІС‹Р№ Р°РґСЂРµСЃ СЃС‚СЂСѓРєС‚СѓСЂС‹
+      // Получаем базовый адрес структуры
       baseStructAddr := PCardinal(Pointer($00400000 + $8D10D70))^;
       
-      // Р§РёС‚Р°РµРј ID Р¶РµР»С‚РѕРіРѕ Р±Р»РѕРєР° СЃРІРµС‚РѕС„РѕСЂР° - klub_ls_zh.dmd
+      // Читаем ID желтого блока светофора - klub_ls_zh.dmd
       yellowBlockModelAddr := Pointer(baseStructAddr + $1A);
       yellowBlockModelID := PWord(yellowBlockModelAddr)^;
       
-      // Р§РёС‚Р°РµРј ID Р·РµР»РµРЅРѕРіРѕ Р±Р»РѕРєР° СЃРІРµС‚РѕС„РѕСЂР° - klub_ls_z.dmd  
+      // Читаем ID зеленого блока светофора - klub_ls_z.dmd  
       greenBlockModelAddr := Pointer(baseStructAddr + $1C);
       greenBlockModelID := PWord(greenBlockModelAddr)^;
 
     except
-      // Р’ СЃР»СѓС‡Р°Рµ РѕС€РёР±РєРё РёСЃРїРѕР»СЊР·СѓРµРј Р·РЅР°С‡РµРЅРёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+      // В случае ошибки используем значения по умолчанию
       yellowBlockModelID := $0D; // 13
       greenBlockModelID := $0E;  // 14
     end;
 
 
     SetTexture(textureID);
-    // ======== РЎРРЎРўР•РњРђ РљР›РЈР‘ ========
+    // ======== СИСТЕМА КЛУБ ========
     if (visibleSignalCount > 0) and (not BLOCKInitialized) then
 
     begin
-      // РќРёР¶РЅРёР№ Р±Р»РѕРє - Р¶РµР»С‚С‹Р№
+      // Нижний блок - желтый
       BeginObj3D;
-      glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+      glDisable(GL_LIGHTING); // < ДОБАВИТЬ
       // angZ, z, y 1.17, 7.1799998, 3.4319999
       Position3D(angZ, z, y);
       RotateZ(x);
       Position3D(-0.086499996, 0.0, 0.223);
       Scale3D(0.88999999);
       SetTexture(textureID);
-      DrawModel(yellowBlockModelID, 0, False); // Р§РёС‚Р°РµРј РёР· РїР°РјСЏС‚Рё
-      glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+      DrawModel(yellowBlockModelID, 0, False); // Читаем из памяти
+      glEnable(GL_LIGHTING); // < ДОБАВИТЬ
       EndObj3D;
 
-      // РћСЃС‚Р°Р»СЊРЅС‹Рµ Р±Р»РѕРєРё РІС‹С€Рµ - Р·РµР»РµРЅС‹Рµ
+      // Остальные блоки выше - зеленые
       for i := 1 to visibleSignalCount - 1 do
       begin
         BeginObj3D;
-        glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+        glDisable(GL_LIGHTING); // < ДОБАВИТЬ
         // angZ, z, y
         Position3D(angZ, z, y);
         RotateZ(x);
         Position3D(-0.086499996, 0.0, 0.223 + i * 0.013);
         Scale3D(0.88999999);
         SetTexture(textureID);
-        DrawModel(greenBlockModelID, 0, False); // Р§РёС‚Р°РµРј РёР· РїР°РјСЏС‚Рё
-        glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+        DrawModel(greenBlockModelID, 0, False); // Читаем из памяти
+        glEnable(GL_LIGHTING); // < ДОБАВИТЬ
         EndObj3D;
 
-        if i >= 4 then Break; // РћРіСЂР°РЅРёС‡РёРІР°РµРј РјР°РєСЃРёРјСѓРј 5 Р±Р»РѕРєРѕРІ
+        if i >= 4 then Break; // Ограничиваем максимум 5 блоков
       end;
     end;
 
@@ -7145,12 +7110,12 @@ begin
     end;
 
 
-    // ======== РЎРРЎРўР•РњРђ BIL POM ========
+    // ======== СИСТЕМА BIL POM ========
     if visibleSignalCount > 0 then
     begin
-      // РќРёР¶РЅРёР№ Р±Р»РѕРє - Р¶РµР»С‚С‹Р№
+      // Нижний блок - желтый
       BeginObj3D;
-      glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+      glDisable(GL_LIGHTING); // < ДОБАВИТЬ
 
       // DRAWKLUBLS Single x, Single y, Single z, Single AngZ, Single AngX
       // AngX AngZ z
@@ -7159,15 +7124,15 @@ begin
       RotateX(-bilpom_x);
       Position3D(0.0, 0.0, 0.07);
       SetTexture(textureID);
-      DrawModel(yellowBlockModelID, 0, False); // Р§РёС‚Р°РµРј РёР· РїР°РјСЏС‚Рё
-      glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+      DrawModel(yellowBlockModelID, 0, False); // Читаем из памяти
+      glEnable(GL_LIGHTING); // < ДОБАВИТЬ
       EndObj3D;
 
-      // РћСЃС‚Р°Р»СЊРЅС‹Рµ Р±Р»РѕРєРё РІС‹С€Рµ - Р·РµР»РµРЅС‹Рµ
+      // Остальные блоки выше - зеленые
       for i := 1 to visibleSignalCount - 1 do
       begin
         BeginObj3D;
-        glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+        glDisable(GL_LIGHTING); // < ДОБАВИТЬ
         // DRAWKLUBLS Single x, Single y, Single z, Single AngZ, Single AngX
         // AngX AngZ z
         Position3D(bilpom_AngX, bilpom_AngZ, bilpom_z);
@@ -7175,22 +7140,22 @@ begin
         RotateX(-bilpom_x);
         Position3D(0.0, 0.0, 0.07 + i * 0.014);
         SetTexture(textureID);
-        DrawModel(greenBlockModelID, 0, False); // Р§РёС‚Р°РµРј РёР· РїР°РјСЏС‚Рё
+        DrawModel(greenBlockModelID, 0, False); // Читаем из памяти
 
-        glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+        glEnable(GL_LIGHTING); // < ДОБАВИТЬ
         EndObj3D;
 
-        if i >= 4 then Break; // РћРіСЂР°РЅРёС‡РёРІР°РµРј РјР°РєСЃРёРјСѓРј 5 Р±Р»РѕРєРѕРІ
+        if i >= 4 then Break; // Ограничиваем максимум 5 блоков
       end;
     end;
   end;
 
   EndObj3D;
 
-  // ======== РРќРР¦РРђР›РР—РђР¦РРЇ ========
+  // ======== ИНИЦИАЛИЗАЦИЯ ========
   initialized := False;
 
-  // Р—Р°РіСЂСѓР·РєР° РјРѕРґРµР»РµР№
+  // Загрузка моделей
   if MyModelID = 0 then
   begin
     MyModelID := LoadModel('data\loc\klub_bil_v.dmd', 0, False);
@@ -7204,7 +7169,7 @@ begin
 //  glDisable(GL_LIGHTING);
 //  Position3D(0,0,0);
 //  SetTexture(UsavppDisplayTextureID);
-//  DrawModel(UsavppDisplayModelID, 0, False); // Р§РёС‚Р°РµРј РёР· РїР°РјСЏС‚Рё
+//  DrawModel(UsavppDisplayModelID, 0, False); // Читаем из памяти
 //  glEnable(GL_LIGHTING);
 //  EndObj3D;
 
@@ -7213,25 +7178,25 @@ begin
 
   if not ((currentLocType = 812) or (currentLocType = 822)) then
   begin
-    Exit; // Р’С‹С…РѕРґРёРј РёР· РїСЂРѕС†РµРґСѓСЂС‹
+    Exit; // Выходим из процедуры
   end;
 
 
-  // РЎРѕР·РґР°РЅРёРµ С€СЂРёС„С‚Р° Impact
+  // Создание шрифта Impact
   if SevenSegmentFont = 0 then
     SevenSegmentFont := CreateFont3D('7-Segment');
 
   if KLUBUFont = 0 then
-    KLUBUFont := CreateFont3D('KLUBU');  // в†ђ Р—РђР“Р РЈР—РљРђ РЁР РР¤РўРђ KLUBU
+    KLUBUFont := CreateFont3D('KLUBU');  // < ЗАГРУЗКА ШРИФТА KLUBU
 
-  // РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ РґР°РЅРЅС‹С…
+  // Инициализация данных
   if GetLocomotiveFolder(GetLocomotiveTypeFromSettings) = 'chs8' then
     InitializeStaticData2
   else
     InitializeStaticData;
 
 
-  // РџРѕР»СѓС‡Р°РµРј С‚РµРєСѓС‰СѓСЋ СЃРєРѕСЂРѕСЃС‚СЊ
+  // Получаем текущую скорость
   try
     currentSpeed := PSingle(BaseAddress + $4F8C28C)^;
     currentSpeed := Abs(currentSpeed);
@@ -7240,7 +7205,7 @@ begin
   end;
 
 
-  // РћС‚РѕР±СЂР°Р¶РµРЅРёРµ СЌР»РµРјРµРЅС‚РѕРІ РЈРЎРђР’РџРџ РїСЂРё РІРєР»СЋС‡РµРЅРЅРѕРј РљР›РЈР‘
+  // Отображение элементов УСАВПП при включенном КЛУБ
   if (PByte(Pointer(PCardinal(Pointer($00400000 + $348638))^ + $2D0))^ > 0) then
   begin
     for i := 0 to 35 do
@@ -7250,7 +7215,7 @@ begin
 
 
 
-  // ===== РћРўР РРЎРћР’РљРђ РЎРўР Р•Р›РљР РЎ РќРћР’Р«РњР РџРђР РђРњР•РўР РђРњР =====
+  // ===== ОТРИСОВКА СТРЕЛКИ С НОВЫМИ ПАРАМЕТРАМИ =====
   if Config_BGSD and (PByte(Pointer(PCardinal(Pointer($00400000 + $348638))^ + $2D0))^ > 0) then
   begin
     if StrToFloat(GetSpeed) <= 90 then
@@ -7261,7 +7226,7 @@ begin
     speedAngle := 155 - GetSpeedValue2 * ArrowKoef;
 
     BeginObj3D;
-    glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
     if GetLocomotiveTypeFromMemory = 812 then
       Position3D(0.8972, 7.448-0.1042, 3.6407)
     else
@@ -7274,73 +7239,73 @@ begin
     RotateY(speedAngle);
     Scale3D(1.61);                            
     DrawModel(strelka, 0, False);
-    glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
     EndObj3D;
   end;
 
   if Config_BGSD then
   begin
-    // РџРѕР»СѓС‡Р°РµРј Р·РЅР°С‡РµРЅРёРµ ALS
+    // Получаем значение ALS
     alsValue := GetALS;
 
   if alsValue = 3 then
   begin
     glDisable(GL_LIGHTING);
 
-    // Р’РµСЂС…РЅСЏСЏ РїРѕР»РѕРІРёРЅР° - Р¶РµР»С‚Р°СЏ
+    // Верхняя половина - желтая
     BeginObj3D;
-    glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
     if GetLocomotiveTypeFromMemory = 812 then
       Position3D(0.896, 7.4482-0.1042, 3.641)
     else
       Position3D(0.896, 7.4482, 3.641);
     RotateX(-103.0);
     RotateY(34.2);
-    RotateZ(-7.0); // РџРѕРІРѕСЂРѕС‚ РїСЂРѕС‚РёРІ С‡Р°СЃРѕРІРѕР№ РЅР° 15 РіСЂР°РґСѓСЃРѕРІ
+    RotateZ(-7.0); // Поворот против часовой на 15 градусов
     if GetLocomotiveTypeFromMemory = 812 then
       Scale3D(0.0017)
     else
       Scale3D(0.002);
-    Color3D($00FFFF, 255, False, 0.0); // Р–РµР»С‚С‹Р№
+    Color3D($00FFFF, 255, False, 0.0); // Желтый
     SetTexture(0);
     DrawBooster3DSemiCircle(5.2, 0, 180);
-    glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
     EndObj3D;
 
-    // РќРёР¶РЅСЏСЏ РїРѕР»РѕРІРёРЅР° - РєСЂР°СЃРЅР°СЏ
+    // Нижняя половина - красная
     BeginObj3D;
-    glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
     if GetLocomotiveTypeFromMemory = 812 then
       Position3D(0.896, 7.4482-0.1042, 3.641)
     else
       Position3D(0.896, 7.4482, 3.641);
     RotateX(-103.0);
     RotateY(34.2);
-    RotateZ(-7.0); // РўРѕС‚ Р¶Рµ РїРѕРІРѕСЂРѕС‚ РґР»СЏ СЃРѕРІРїР°РґРµРЅРёСЏ
+    RotateZ(-7.0); // Тот же поворот для совпадения
     if GetLocomotiveTypeFromMemory = 812 then
       Scale3D(0.0017)
     else
       Scale3D(0.002);
-    Color3D($0000FF, 255, False, 0.0); // РљСЂР°СЃРЅС‹Р№
+    Color3D($0000FF, 255, False, 0.0); // Красный
     SetTexture(0);
     DrawBooster3DSemiCircle(5.2, 180, 360);
-    glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
     EndObj3D;
   
   end
   else
   begin
-    // РћР±С‹С‡РЅС‹Р№ РѕРґРЅРѕС†РІРµС‚РЅС‹Р№ РґРёСЃРє
+    // Обычный одноцветный диск
     case alsValue of
-      1: diskColor := $FFFFFF;  // Р‘РµР»С‹Р№
-      2: diskColor := $0000FF;  // РљСЂР°СЃРЅС‹Р№  
-      4: diskColor := $00FFFF;  // Р–РµР»С‚С‹Р№
-      5: diskColor := $00FF00;  // Р—РµР»РµРЅС‹Р№
-      else diskColor := $808080; // РЎРµСЂС‹Р№ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+      1: diskColor := $FFFFFF;  // Белый
+      2: diskColor := $0000FF;  // Красный  
+      4: diskColor := $00FFFF;  // Желтый
+      5: diskColor := $00FF00;  // Зеленый
+      else diskColor := $808080; // Серый по умолчанию
     end;
     
     BeginObj3D;
-    glDisable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
     if GetLocomotiveTypeFromMemory = 812 then
       Position3D(0.8965, 7.4482-0.1042, 3.64)
     else
@@ -7354,15 +7319,16 @@ begin
     Color3D(diskColor, 255, False, 0.0);
     SetTexture(0);
     DrawBooster3DDisk(52);
-    glEnable(GL_LIGHTING); // в†ђ Р”РћР‘РђР’РРўР¬
+    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
     EndObj3D;
   end;
 end;
 
-  // РљР°СЃС‚РѕРјРЅС‹Рµ 3D-С‚РµРєСЃС‚С‹ + РіРёР·РјРѕ РґР»СЏ С‚РµРєСѓС‰РµР№ РєР°Р±РёРЅС‹. Р”РµРґСѓРїР»РµРєСЃ РІРЅСѓС‚СЂРё
-  // вЂ” Р·Р° РєР°РґСЂ РІС‹РїРѕР»РЅРёС‚СЃСЏ С‚РѕР»СЊРєРѕ РѕРґРёРЅ СЂР°Р·, РґР°Р¶Рµ РµСЃР»Рё РЅРёР¶Рµ РїРѕ pipeline'Сѓ
-  // С‚РѕР¶Рµ СЃСЂР°Р±РѕС‚Р°РµС‚ DrawKPD3 / DrawBLOCK.
+  // Кастомные 3D-тексты + гизмо для текущей кабины. Дедуплекс внутри
+  // — за кадр выполнится только один раз, даже если ниже по pipeline'у
+  // тоже сработает DrawKPD3 / DrawBLOCK.
   RenderCustomTextsAndGizmoForFrame;
+
 
 end;
 
@@ -7432,7 +7398,7 @@ begin
 
   idx := Length(seq);
   for i := 1 to Length(seq) do
-    if seq[i] = 'Рљ' then
+    if seq[i] = 'К' then
     begin
       idx := i - 1;
       Break;
@@ -7442,7 +7408,7 @@ begin
   for i := 1 to idx do
   begin
     ch := seq[i];
-    if (ch = 'Р–') or (ch = 'Р—') then
+    if (ch = 'Ж') or (ch = 'З') then
       Inc(count);
   end;
 

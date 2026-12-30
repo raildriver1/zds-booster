@@ -7,10 +7,10 @@
 // =============================================================================
 //
 //  ИСТОЧНИК ФИЗИКИ:
-//    Все формулы и константы — порт 1:1 из открытого проекта RRS RA-3 v4.0.5
+//    Адаптация RRS-dev/ra3 e0243280 с интерфейсом тормозов ZDS.
 //    автора Дмитрия Притыкина (maisvendoo) и команды РГУПС (Центр развития
 //    инновационных компетенций).
-//    Репозиторий: https://gitlab.com/maisvendoo/ra3 (GPL v2)
+//    https://codeberg.org/RRS-dev/ra3
 //
 //  Авторы оригинального проекта RRS РА-3:
 //    • Дмитрий Притыкин (maisvendoo)  — DLL моторного вагона, физика
@@ -20,13 +20,44 @@
 //    • Денис Максименко (ITVR_CRIK)   — фото/видео материалы, текстуры
 //    • Александр Мищенко (Ulovskii2017) — фото/видео, технический консультант
 //
-//  Калибровка: TractionScale=0.005 даёт паспортный пик acc 0.5-0.7 м/с².
+//  IndependentDMU converts wheel force from N to kN without the legacy host scale.
 // =============================================================================
 
 interface
 
+type TDieselState = (dsOff, dsPriming, dsCranking, dsRunning);
+  TPowerPack = record
+    DieselState: TDieselState;
+    omega_eng, oil_pressure, integ_governor, StartElapsed, n_ref, M_d: Double;
+    y_gt,y_gm,y_gb,i_gp,revers_soft,M_in_cur,M_out_cur,M_gb_cur: Double;
+    u_traction,u_brake: Double;
+    MTUProfile,OilWarn,OilHot:Boolean;
+    Boost,TurboDemand,FlowLph,UsedLitres,FuelLitres,GBTemp,GBPressure,Wear,GBHeat:Double;
+    AmbientC,OilC,WaterC,RadiatorC,OilLevel,WaterLevel,OilLeak,WaterLeak:Double;
+    Thermostat,FanDuty,RunSeconds,LowTime,ShaftKW,AuxKW:Double;
+    PumpFailed,WaterPumpFailed,FanFailed,PressureTrip,WarningHot,Overheat,Preheat,Burner:Boolean;
+    gt_mode: Boolean;
+    revers_pos_ref: Integer;
+  end;
+{$I RA3TrainTypes.inc}
+    RA3Cars:Integer;
+    ProfileTravel:Double=0;
+    RouteGrade:Double=0; // permille in the positive travel direction
+    Packs: array[1..4] of TPowerPack;
+    HoldSpeed, HoldingBrake, ControlAlive: Boolean;
+    SetPoint: Integer;
+function PackRPM(id:Integer):Double;
+procedure CommandPack(id:Integer; Start:Boolean);
+procedure CancelStarting;
+var DieselState: TDieselState = dsOff;
+    CabReverser: Integer = 0;
+    CabTractionLock, CabSand: Boolean;
+var IndependentDMU:Boolean;
+function ReadLineSpeed:Double;
+function ReadSpeedKPH: Single;
+procedure RequestDiesel(Start: Boolean);
 procedure InitRA3Physics;
-procedure StepRA3Physics;        // вызывать каждый кадр из DrawRA3
+procedure StepRA3Physics;        // вызывать каждый кадр из ApplyRA3PerFrame
 procedure ShutdownRA3Physics;
 
 procedure SetPhysicsEnabled(Enable: Boolean);
@@ -73,13 +104,11 @@ function  IsSpeedHookActive: Boolean;
 implementation
 
 uses
-  Windows, SysUtils, Math, Variables;
+  Windows, SysUtils, Classes, Math, RA3Air, Variables, RA3Session;
 
 // ============================================================================
 var
   // ── ВХОДЫ (читаем напрямую) ─────────────────────────────────────────────
-  ADDR_KONTROLLER      : Cardinal = $091D5B05;  // byte: позиция КМ (0..5, 251..255)
-  ADDR_REVERS_DIRECT   : Cardinal = $0538BFD6;  // byte: реверсор (0/1/255 = neutral/fwd/bwd)
   ADDR_SPEED_DIRECT    : Cardinal = $0538C28C;  // float: скорость с колеса (км/ч)
   ADDR_BV              : Cardinal = $091D5B06;  // byte: ВУ
   ADDR_PANTOGRAF       : Cardinal = $091D5B07;  // byte: пантограф
@@ -90,12 +119,10 @@ var
 
   // ── СТАРЫЕ ПОЙНТЕРНЫЕ АДРЕСА (оставлены как fallback) ───────────────────
   ADDR_LOCS_BASE_PTR   : Cardinal = $400000 + $0034AEA0;  // legacy: LOCSECTIONS[36]
-  ADDR_REVERS_BASE_PTR : Cardinal = $400000 + $0034B28C;
   ADDR_SPEED_BASE_PTR  : Cardinal = $400000 + $0034B41C;
 
 const
   OFF_LOCS_36  = $B4;
-  OFF_REVERS   = $1C;
   OFF_SPEEDKPH = $3C;
 
 // ============================================================================
@@ -149,7 +176,7 @@ const
   //   else:              n_ref = n_min    + trac_level  · (n_max - n_min)
   // (в v4.0.0 было: n_min + (n_max-n_min)·(trac-trac_min)/(1-trac_min))
   N_MIN_RPM        : Double = 800.0;
-  N_MAX_RPM        : Double = 2500.0;
+  N_MAX_RPM        : Double = 1800.0;
   N_MIN_GB_RPM     : Double = 1700.0;
 
   // ---- Гидропередача (hydro-transmission.xml) ----
@@ -175,18 +202,9 @@ const
   WHEEL_RADIUS     : Double = 0.43;
   N_AXLES          : Double = 2.0;     // моторная секция РА3 — 2 оси с тягой
 
-  // ---- Модель сцепления / буксование (Кеслер–Шанкс, упрощ.) ----
-  // F_adh_max = ψ(v) · m_axle · g · n_axles  — максимум силы сцепления
-  // ψ(v) = ψ_0 / (1 + k_v · v)               — снижение с ростом скорости
-  //   ψ_0 = 0.30 — начальное (сухой рельс), Кулон/Кесслер
-  //   k_v = 0.011 (v в км/ч) — спад на скоростях
-  //   песок поднимает ψ_0 до 0.42 (бонус ×1.4)
-  // m_axle = 23500 кг — масса на 1 моторную ось РА-3 (2 оси × 47т / 2 = 23.5т)
-  // Если |F_rail_want| > F_adh_max → буксование, F_rail_real = F_adh_max
-  PSI_0_DRY        : Double = 0.30;
-  PSI_SAND_BOOST   : Double = 1.4;     // песок ×1.4
-  K_VEL            : Double = 0.011;   // спад ψ с v (км/ч)
-  M_AXLE           : Double = 23500.0; // кг на ось
+  // Two driven axles per head, equal static load over four axles.
+  PSI_SAND_BOOST:Double=1.4;
+  M_AXLE:Double=12625.0;
   GRAVITY          : Double = 9.81;
 
   // Нормализация для LOCSECTIONS[36].
@@ -208,20 +226,10 @@ var
   LastTickMs: Cardinal = 0;
 
   // Дизель
-  omega_eng: Double = 0;          // рад/с
-  oil_pressure: Double = 0;
-  integ_governor: Double = 0;
-  is_fuel_ignition: Boolean = True;  // считаем что дизель уже заведён
-  n_ref: Double = 800.0;
-  M_d: Double = 0;
-
-  // Гидропередача
   y_gt: Double = 0;
   y_gm: Double = 0;
   y_gb: Double = 0;
-  i_gp: Double = 0;
   gt_mode: Boolean = False;        // false = ГДТ активен, true = ГДМ активен
-  revers_soft: Double = 1.0;       // апериодическое сглаживание реверса
   revers_pos_ref: Integer = 1;
 
   // ── Сцепление/буксование ────────────────────────────────────────────
@@ -230,13 +238,9 @@ var
   F_adh_max_cur    : Double  = 0;      // последний расчёт лимита, для лога
   AutoSandTimer    : Double  = 0;      // секунд авто-песка после буксования
 
-  M_in_cur: Double = 0;
   M_out_cur: Double = 0;
-  M_gb_cur: Double = 0;
 
   // Управление (обновляется из kontroller_0)
-  u_traction: Double = 0;
-  u_brake: Double = 0;
 
   // Выход
   F_rail_cur: Double = 0;
@@ -269,8 +273,11 @@ var
 
 var
   // Логирование
-  LoggingEnabled: Boolean = True;  // по умолчанию включено
-  LogPath: string = 'C:\Users\8888\Desktop\zds-booster 2026\zds-booster\physics.log';
+  // Отладочный лог физики. По умолчанию ВЫКЛЮЧЕН: открытие/закрытие файла
+  // 10 раз в секунду на рендер-потоке давало заметные подтормаживания, а лог
+  // разрастался до сотен мегабайт. Включается через SetLoggingEnabled(True).
+  LoggingEnabled: Boolean = False;
+  LogPath: string = 'physics.log';
   LogStartTick: Cardinal = 0;
   LogCleared: Boolean = False;
   LastLogTickMs: Cardinal = 0;
@@ -347,40 +354,8 @@ begin
   end;
 end;
 
-function ReadKontroller: Byte;
-begin
-  try
-    Result := PByte(ADDR_KONTROLLER)^;
-  except
-    Result := 0;
-  end;
-end;
-
-// Возвращает «плавную» позицию контроллера в float-форме.
-// Если активен виртуальный контроллер из UI — используем его (-5..+5).
-// Иначе читаем байт из памяти игры:
-//   0..5      → 0..5 (тяга по позициям)
-//   251..255  → -5..-1 (тормозные позиции в byte-кодировке)
-function ReadKontrollerFloat: Single;
-var
-  b: Byte;
-begin
-  if VirtualCtrlActive then
-  begin
-    Result := VirtualCtrlValue;
-    if Result < -5.0 then Result := -5.0;
-    if Result >  5.0 then Result :=  5.0;
-    Exit;
-  end;
-  b := ReadKontroller;
-  case b of
-    0..5:        Result := b;
-    251..255:    Result := Integer(b) - 256;  // -5..-1
-  else
-    Result := 0;
-  end;
-end;
-
+var RailV:Double;
+    Integrating:Boolean;
 function ReadSpeedKPH: Single;
 var
   v: Single;
@@ -390,6 +365,7 @@ begin
   // fallback на pointer-based чтение через $0034B41C +$3C.
   Result := 0;
   try
+    if IndependentDMU and Integrating then begin Result:=RailV*3.6;Exit end;
     v := PSingle(ADDR_SPEED_DIRECT)^;
     if (v >= -500.0) and (v <= 500.0) then
     begin
@@ -407,53 +383,25 @@ begin
   end;
 end;
 
-// Диагностика: прочитать 4 байта как float на заданном смещении от base_ptr
-function ReadProbeFloat(ptr_addr, offset: Cardinal): Single;
-var
-  p: PSingle;
+// Signed line speed in m/s owned by the ZDS 55.008 physics integrator.
+function LineSpeed: PDouble;
 begin
-  Result := 0;
-  p := SafePtr(ptr_addr, offset);
-  if p <> nil then
-  try
-    Result := p^;
-  except
-  end;
+  Result:=nil;
+  if ZDSVersion<>55 then Exit;
+  Result:=PDouble(PCardinal($0074B340)^);
+  if (Cardinal(Result)<>$749940) or (PCardinal($0074B504)^<>$749950) or
+     IsBadWritePtr(Result,SizeOf(Double)) or IsBadWritePtr(Pointer($749950),SizeOf(Double)) then Result:=nil;
 end;
 
-function ReadReverser: Integer;
-var
-  b: Byte;
-  p: PShortInt;
+function ReadLineSpeed:Double;
+var p:PDouble;
 begin
-  Result := 1;
-  try
-    b := PByte(ADDR_REVERS_DIRECT)^;
-    case b of
-      0:        Result := 0;
-      1:        Result := 1;
-      251..255: Result := -1;
-    else
-      Result := 1;
-    end;
-    Exit;
-  except
-  end;
-  // Fallback: старый pointer-based путь.
-  p := SafePtr(ADDR_REVERS_BASE_PTR, OFF_REVERS);
-  if p = nil then Exit;
-  try
-    if p^ < 0 then Result := -1
-    else if p^ > 0 then Result := 1
-    else Result := 0;
-  except
-    Result := 1;
-  end;
+  Result:=0;
+  p:=LineSpeed;
+  if p<>nil then Result:=p^;
 end;
 
-// Запись силы тяги (Ньютоны) в ОСНОВНУЮ переменную физики симулятора.
-// Это переменная, по которой игра считает v += a*dt. LOCSECTIONS[36] —
-// другое (легаси), его трогать не нужно.
+{$I RA3Train.inc}
 procedure WriteSilaTyagi(value: Double);
 begin
   try
@@ -601,7 +549,7 @@ procedure MapController(out trac_level, brake_level: Double);
 var
   kontr_f: Single;
 begin
-  kontr_f := ReadKontrollerFloat;
+  if VirtualCtrlActive then kontr_f:=VirtualCtrlValue else kontr_f:=0;
   if kontr_f > 0.05 then
   begin
     trac_level  := Clamp(kontr_f / 5.0, 0.0, 1.0);
@@ -637,16 +585,56 @@ end;
 // ============================================================================
 // Шаг интегрирования дизеля (RRS Disel::preStep + ode_system)
 // ============================================================================
-procedure StepDiesel(dt: Double);
+function PackRPM(id:Integer):Double;
+begin Result:=Packs[id].omega_eng*30/Pi end;
+
+procedure SyncPacks;
+var id:Integer;
+begin
+  DieselState:=dsOff;
+  for id:=1 to MotorCount(RA3Cars+1) do
+    if Packs[id].DieselState>DieselState then DieselState:=Packs[id].DieselState;
+end;
+
+procedure CommandPack(id:Integer; Start:Boolean);
+begin
+  if (id<1) or (id>4) then Exit;
+  with Packs[id] do begin
+    if Start then begin
+      if (FuelLitres<=0) or (DieselState<>dsOff) or (omega_eng>5) then Exit;
+      DieselState:=dsPriming;
+    end else begin
+      if DieselState=dsOff then Exit;
+      DieselState:=dsOff;
+    end;
+    StartElapsed:=0;
+    integ_governor:=0;
+  end;
+  SyncPacks;
+end;
+
+procedure RequestDiesel(Start:Boolean);
+var id:Integer;
+begin
+  for id:=1 to MotorCount(RA3Cars+1) do CommandPack(id,Start);
+end;
+
+procedure CancelStarting;
+var id:Integer;
+begin
+  for id:=1 to MotorCount(RA3Cars+1) do if Packs[id].DieselState in [dsPriming,dsCranking] then CommandPack(id,False);
+end;
+
+{$I RA3Thermal.inc}
+procedure StepDiesel(var pack:TPowerPack; dt, trac_lev, brake_lev: Double; hydro_brake_on: Boolean);
 var
-  trac_lev, brake_lev: Double;
+
   delta_omega, s1, u, Q, Mr, dOmega: Double;
 begin
-  MapController(trac_lev, brake_lev);
+  with pack do
+begin
 
-  // n_ref из MPSU. При тяге используем trac_level, при гидротормозе brake_level.
-  // y_gb > 0.1 — считаем что гидротормоз активен → дизель удерживается на n_min_gb.
-  n_ref := ComputeNRef(trac_lev, brake_lev, y_gb > 0.1);
+  n_ref := ComputeNRef(trac_lev, brake_lev, hydro_brake_on);
 
   delta_omega := n_ref * Pi / 30.0 - omega_eng;
 
@@ -660,89 +648,66 @@ begin
   s1 := K4_P_GOVERNOR * delta_omega + K2_I_GOVERNOR * integ_governor;
   u := Clamp(s1, 0.0, 1.0);
 
+  // Spool and smoke limiter. Keep cranking torque independent.
+  TurboDemand:=0;
+  if DieselState=dsRunning then TurboDemand:=Clamp((u-0.035)*3.95,0,1);
+  Boost:=Boost+(TurboDemand-Boost)*(1-Exp(-dt/IfThen(TurboDemand>Boost,1.35,0.65)));
+  u:=Min(u,0.135+0.865*Boost)*(1-0.12*Wear);
   Q := u * Q_MAX;
-  M_d := K3_TORQUE * Q;
-  if not is_fuel_ignition then M_d := 0;
+  // Net torque limits from 753 RE p26, add friction back for the integrator.
+  M_d:=Min(K3_TORQUE*Q,MC_LOAD+Min(2200.0,360000/Max(1.0,omega_eng)));
+  // ZDS has no fuel pressure channel. Approximate priming before cranking.
+  if DieselState <> dsRunning then
+  begin
+    M_d := 0;
+    integ_governor := 0;
+    if DieselState = dsPriming then
+    begin
+      StartElapsed := StartElapsed + dt;
+      if StartElapsed >= 1.2 then DieselState := dsCranking;
+    end;
+    if DieselState = dsCranking then
+    begin
+      M_d := 650;
+      if omega_eng * 30 / Pi >= 700 then DieselState := dsRunning;
+    end;
+  end;
 
   // ── ВРАЩЕНИЕ КОЛЕНВАЛА ────────────────────────────────────────────────
   // RRS: dY[1]/dt = (M_d + ip*M_sg - ip*M_fg - M_gen - Mr) / J_shaft
   //      Mr = cut(Mc * omega/20, -Mc, Mc)
   // У нас M_sg, M_fg, M_gen = 0 (нет стартера/возбудителя в данной симуляции),
-  // зато ip*M_in_hydro отнимает момент гидропередачи (нагрузка от трансмиссии).
+  // RRS stepDisel feeds M_in to M_gen directly. The starter alone uses ip.
   Mr := Clamp(MC_LOAD * omega_eng / 20.0, -MC_LOAD, MC_LOAD);
 
-  dOmega := (M_d - IP_REDUCTOR * M_in_cur - Mr) / J_SHAFT;
+  if DieselState=dsRunning then Mr:=Mr+(AuxKW+12*Sqr(FanDuty)*FanDuty)*1000/Max(65.0,omega_eng);
+  dOmega := (M_d - M_in_cur - Mr) / J_SHAFT;
   omega_eng := omega_eng + dOmega * dt;
   omega_eng := Clamp(omega_eng, 0.0, OMEGA_MAX_CLAMP);
 
-  // ── ДАВЛЕНИЕ МАСЛА ────────────────────────────────────────────────────
-  // RRS: dY[0]/dt = (Q_emn + K[1]*Y[1] - K[0]*Y[0]) / V_oil
-  // Q_emn=0 (нет ЭМН в нашей упрощённой модели). V_oil=1.5.
-  dOmega := (K1_PUMP * omega_eng - K0_DRAIN * oil_pressure) / 1.5;
-  oil_pressure := oil_pressure + dOmega * dt;
-  oil_pressure := Clamp(oil_pressure, 0.0, 10.0);
+  end;
 end;
 
 // Адрес позиции крана 395.
 // 1,2 = поездное (отпуск), 3,4 = перекрыша, 5,6,50 = торможение.
 var
-  ADDR_KRAN395  : Cardinal = $090043A0;
-  V_HYDRO_BRAKE_OFF_KPH : Double = 5.0;
+  V_HYDRO_BRAKE_OFF_KPH : Double = 30.0;
 
-function ReadKran395Byte: Byte;
-begin
-  try
-    Result := PByte(ADDR_KRAN395)^;
-  except
-    Result := 2;  // II — поездное (отпуск)
-  end;
-end;
+procedure StepHydroTrans(var pack:TPowerPack; dt, trac_lev, brake_lev: Double; speed_kph: Single; rev_hw: Integer);
 
-// MPSU-логика гидротормоза: смотрит и на контроллер тяги (-1..-5), и на
-// позицию крана 395, и на скорость. Возвращает уровень "запроса" на
-// гидротормоз 0..1, и флаг hydro_brake_ON.
-procedure ComputeBrakeRequest(speed_kph: Single; trac_brake_lev: Double;
-  out u_brake_req: Double; out hydro_brake_on: Boolean);
 var
-  kran: Byte;
-begin
-  kran := ReadKran395Byte;
-  // Базовый уровень — от контроллера тяги (если он в позиции тормоза).
-  u_brake_req := trac_brake_lev;
-  // Override от крана 395 — RRS MPSU так делает: brake_ref_level_GB > 0 при
-  // переводе крана в любую тормозную позицию.
-  case kran of
-    1, 2:        ;  // поездное — гидротормоз не запрашиваем
-    3, 4:        if u_brake_req < 0.5 then u_brake_req := 0.5;  // перекрыша = средний
-    5, 6, 50:    u_brake_req := 1.0;  // V/V_A/VI — полный гидротормоз
-  end;
-  if u_brake_req > 1.0 then u_brake_req := 1.0;
-  // RRS MPSU: гидротормоз эффективен только на v >= ~5 км/ч.
-  // Ниже этого порога переключаемся на пневмо (которым ZDsim управляет сам).
-  hydro_brake_on := (u_brake_req > 0.001) and (Abs(speed_kph) >= V_HYDRO_BRAKE_OFF_KPH);
-  if not hydro_brake_on then u_brake_req := 0;
-end;
 
-// ============================================================================
-// Шаг интегрирования гидропередачи (RRS HydroTransmission::preStep + ode_system)
-// ============================================================================
-procedure StepHydroTrans(dt: Double);
-var
-  trac_lev, brake_lev: Double;
-  u_brake_req: Double;
-  hydro_brake_on: Boolean;
-  speed_kph: Single;
   omega_out, omega_in: Double;
   M_gt_tmp, M_gm_tmp: Double;
   u_gt_ref, u_gm_ref, u_gb_ref: Double;
   brake_lim, k_gb_local, M_gb_max_local: Double;
-  rev_hw, revers_state_local: Integer;
+  revers_state_local: Integer;
+
   is_traction, is_brake: Boolean;
   motion: Boolean;
 begin
-  MapController(trac_lev, brake_lev);
-  speed_kph := ReadSpeedKPH;
-  rev_hw := ReadReverser;
+  with pack do
+begin
 
   // ── БЛОКИРОВКА ПЕРЕКЛЮЧЕНИЯ РЕВЕРСА (RRS setRefReversState) ───────────
   // В RRS HydroTransmission::setRefReversState запрещает менять revers_pos_ref
@@ -766,21 +731,15 @@ begin
   else if revers_soft <= -1.0 then revers_state_local := -1
   else revers_state_local := 0;
 
-  // ── ЗАПРОС НА ГИДРОТОРМОЗ (RRS MPSU + кран 395) ──────────────────────
-  // Учитываем и контроллер тяги (-1..-5), и позицию крана машиниста, и
-  // скорость (на v<5 км/ч гидротормоз отключается, тормозит пневмо).
-  ComputeBrakeRequest(speed_kph, brake_lev, u_brake_req, hydro_brake_on);
-
-  u_traction := trac_lev;
-  u_brake    := u_brake_req;
-  // is_brake обновляем после applique MPSU-логики, чтобы наполнение y_gb
-  // включалось при запросе крана даже если контроллер тяги в нуле.
-  is_brake := u_brake_req > 0.001;
+  // RRS uses binary filling commands. Demand controls RPM and brake torque.
+  u_traction := Ord(is_traction and (rev_hw = revers_state_local) and (rev_hw <> 0));
+  u_brake := brake_lev;
 
   // ── СКОРОСТИ ВРАЩЕНИЯ ─────────────────────────────────────────────────
   // omega_in = omega дизеля
   // omega_out = ip_total * wheel_omega (RRS: hydro_trans->setOmegaOutput(ip*wheel_omega))
-  omega_in := omega_eng;
+  // Equivalent input speed for the original 2500 rpm converter map.
+  omega_in := omega_eng * (2500.0/1800.0);
   omega_out := Abs(speed_kph) / 3.6 / WHEEL_RADIUS * IP_GEAR;
 
   if Abs(omega_in) >= 0.1 then
@@ -824,9 +783,11 @@ begin
     u_gt_ref := 0;
     u_gm_ref := 0;
   end;
-  if is_brake then u_gb_ref := u_brake else u_gb_ref := 0;
+  u_gb_ref := Ord(is_brake);
 
   // ── АПЕРИОДИЧЕСКИЕ ЗВЕНЬЯ НАПОЛНЕНИЯ (ode_system) ────────────────────
+  u_gt_ref:=u_gt_ref*Clamp(GBPressure/0.8,0,1);
+  u_gm_ref:=u_gm_ref*Clamp(GBPressure/0.8,0,1);
   y_gt := y_gt + (u_gt_ref - y_gt) / T_GT * dt;
   y_gm := y_gm + (u_gm_ref - y_gm) / T_GM * dt;
   y_gb := y_gb + (u_gb_ref - y_gb) / T_GB * dt;
@@ -835,7 +796,8 @@ begin
   y_gb := Clamp(y_gb, 0.0, 1.0);
 
   // ── МОМЕНТ НА ВХОДЕ (RRS: M_in = cut(y_gt+y_gm,0,1) * k * omega_in²) ─
-  M_in_cur := Clamp(y_gt + y_gm, 0.0, 1.0) * K_HT * Sqr(omega_in);
+  M_in_cur := Clamp(y_gt + y_gm, 0.0, 1.0) * Min(K_HT*Sqr(omega_in),Max(0.0,Min(2200.0,360000/Max(1.0,omega_eng))-
+      (AuxKW+12*Sqr(FanDuty)*FanDuty)*1000/Max(65.0,omega_eng)));
 
   // ── ГИДРОТОРМОЗ ───────────────────────────────────────────────────────
   // RRS: M_gb = k_gb * brake_level_ref * Y[2] * omega_out²
@@ -851,11 +813,16 @@ begin
   // RRS: M_out = Y[0]*GTcoef*M_in + Y[1]*GMcoef*M_in - M_gb
   M_gt_tmp := y_gt * GTCoeff(omega_in, omega_out) * M_in_cur;
   M_gm_tmp := y_gm * GMCoeff(omega_in, omega_out) * M_in_cur;
+  M_gm_tmp:=M_gm_tmp*(1800.0/2500.0);
+  GBHeat:=Clamp((M_in_cur*omega_eng-Abs((M_gt_tmp+M_gm_tmp)*omega_out)+
+    Abs(M_gb_cur*omega_out))*0.001,0,400);
   M_out_cur := M_gt_tmp + M_gm_tmp - M_gb_cur;
+  if (rev_hw <> revers_state_local) or is_brake then M_out_cur := -M_gb_cur;
 
   // RRS getOutputTorque() умножает M_out на revers_state — направление силы.
   // Применим здесь (в стартовой позиции с revers_state=0 момент = 0).
   M_out_cur := M_out_cur * revers_state_local;
+  end;
 end;
 
 // ============================================================================
@@ -867,66 +834,139 @@ const
 var
   sub_dt, F_to_write: Double;
   kontr_raw: Byte;
-  speed_raw: Single;
-  revers_raw, i: Integer;
+  speed_raw,packSpeed: Single;
+  revers_raw, i,id: Integer;
   silat_before, silat_after: Double;
-  psi_eff, f_rail_abs: Double;        // буксование/сцепление
+  psi_eff, limitN, demand, hydro, targetGB, rawN: Double;        // буксование/сцепление
+  traction, brake: Double;
+  supplement: array[1..4] of Double;
+  car,bog:Integer;
+  err, part: Double;
+  cutTraction: Boolean;
 begin
   // Читаем сырые значения ДО физики
-  kontr_raw := ReadKontroller;
+  kontr_raw:=Round(Abs(VirtualCtrlValue));
   speed_raw := ReadSpeedKPH;
-  revers_raw := ReadReverser;
+  if Integrating then speed_raw:=RailV*3.6;
+  revers_raw:=CabReverser;
 
   // Ручной песок — клавиша X удерживается. В реальном РА-3 это педаль
   // подачи песка слева от ноги машиниста. GetAsyncKeyState возвращает
   // <>0 если клавиша зажата прямо сейчас.
-  IsSandActive := GetAsyncKeyState(Ord('X')) <> 0;
+  IsSandActive := CabSand or ((GetAsyncKeyState(Ord('X')) and $8000) <> 0);
 
   // До нашей записи — что лежит в SilaTyagi (для диагностики).
   silat_before := 0;
   try silat_before := PDouble(ADDR_SILATYAGI)^ except end;
 
   sub_dt := dt / SUB_STEPS;
-  for i := 1 to SUB_STEPS do
-  begin
-    StepDiesel(sub_dt);
-    StepHydroTrans(sub_dt);
+  MapController(traction, brake);
+  if Network.EPBOff then begin brake:=0;HoldSpeed:=False end;
+  if (traction>0) or (brake>0) or CabTractionLock or Air.Emergency or
+     (Air.Handle<>0) or (DieselState<>dsRunning) or (SetPoint<1) then HoldSpeed:=False;
+  if HoldSpeed then begin
+    err:=SetPoint-Abs(speed_raw);
+    traction:=Clamp((err-0.15)/6,0,1);
+    brake:=Clamp((-err-0.4)/6,0,1);
   end;
+  for id:=1 to MotorCount(RA3Cars+1) do supplement[id]:=brake;
+  targetGB:=0;
+  if (brake>0) and (DieselState=dsRunning) and not Air.Emergency and
+     (Abs(speed_raw)>=V_HYDRO_BRAKE_OFF_KPH) then begin
+    demand:=brake*MaxBrakeKN(speed_raw);
+    targetGB:=Clamp(0.5*demand*WHEEL_RADIUS*OMEGA_GB_MAX/(P_GB_KW*IP_GEAR),0,1);
 
-  // ── СИЛА НА РЕЛЬСЕ ────────────────────────────────────────────────────
-  // RRS: tractionForce = ip * M_out / r_wheel (см. ra3-head step-traction.cpp).
-  // M_out_cur уже содержит знак реверса (revers_state local в StepHydroTrans).
-  F_rail_cur := M_out_cur * IP_GEAR / WHEEL_RADIUS;
-
-  // Если M_out почти ноль (например на старте, когда revers_state=0),
-  // но ручка реверса в "назад" — даём отрицательный знак для консистентности.
-  if (Abs(M_out_cur) < 0.1) and (revers_pos_ref < 0) then
-    F_rail_cur := -Abs(F_rail_cur);
-
-  // ── ЛИМИТ СЦЕПЛЕНИЯ (буксование при тяге, юз при тормозе) ─────────────
-  // Кесслер–Шанкс упрощённая: F_adh_max = ψ(v) · m_axle · g · n_axles
-  //   ψ(v) = ψ_0 / (1 + k_v · |v|),   ψ_0 = 0.30 (dry rail)
-  //   песок: ψ_0 → ψ_0 · 1.4
-  // Если |F_rail| > F_adh_max → буксование, реальная F clamping до лимита.
-  // speed_raw пишется выше в DoPhysicsTick через ReadSpeedKPH.
-  psi_eff := PSI_0_DRY / (1.0 + K_VEL * Abs(speed_raw));
-  if IsSandActive or (AutoSandTimer > 0.001) then
-    psi_eff := psi_eff * PSI_SAND_BOOST;
-  F_adh_max_cur := psi_eff * M_AXLE * GRAVITY * N_AXLES;
-
-  f_rail_abs := Abs(F_rail_cur);
-  if f_rail_abs > F_adh_max_cur then
-  begin
-    IsWheelSlipping := True;
-    // Авто-песок: при буксовании 0.5 сек песка автоматически
-    if AutoSandTimer < 0.5 then AutoSandTimer := 0.5;
-    // Clamp F к пределу сцепления, сохраняя знак
-    if F_rail_cur > 0 then F_rail_cur :=  F_adh_max_cur
-    else                   F_rail_cur := -F_adh_max_cur;
-  end
-  else
-    IsWheelSlipping := False;
-
+    for id:=1 to MotorCount(RA3Cars+1) do begin
+      hydro:=0;
+      if Packs[id].DieselState=dsRunning then hydro:=Packs[id].M_gb_cur*IP_GEAR/(1000*WHEEL_RADIUS);
+      supplement[id]:=Clamp((demand-2*hydro)/MaxBrakeKN(speed_raw),0,brake)
+    end
+  end;
+  HoldingBrake:=ControlAlive and (Abs(speed_raw)<1.0) and
+    (Air.Handle=0) and (traction=0) and (brake=0) and not HoldSpeed;
+  if HoldingBrake then for id:=1 to MotorCount(RA3Cars+1) do supplement[id]:=1.5/2.7;
+  // RRS: the trailer receives SME_BRAKE_LEVEL. Only powered bogies release with GDB.
+  BrakeCarCount:=Max(2,RA3Cars+1);
+  BrakeCarCount:=Min(65,BrakeCarCount);
+  for i:=0 to BrakeCarCount-1 do begin
+    Nodes[i].Split:=(i<TrainLast) and CarState[i].Broken;
+    Nodes[i].BlendActive:=False;Nodes[i].Running:=False;Nodes[i].Cranking:=False;Nodes[i].Priming:=False
+  end;
+  for id:=1 to MotorCount(RA3Cars+1) do with Nodes[MotorCar(id,BrakeCarCount-1)] do begin
+    BlendActive:=True;
+    MotorDemand:=supplement[id];
+    Priming:=Packs[id].DieselState=dsPriming;
+    Running:=Packs[id].DieselState=dsRunning;
+    Cranking:=Packs[id].DieselState=dsCranking
+  end;
+  AdvanceAir(dt,Max(brake,supplement[1]),Max(brake,supplement[2]),Max(brake,supplement[1]),
+    (targetGB>0) and (Packs[1].DieselState=dsRunning) and (Packs[1].M_gb_cur>0.01),
+    (targetGB>0) and (Packs[2].DieselState=dsRunning) and (Packs[2].M_gb_cur>0.01));
+  cutTraction:=not Nodes[Network.CabIndex].Control or CabTractionLock or (DieselState<>dsRunning) or (revers_raw=0)
+    or Air.Emergency or ParkingApplied or (Air.Handle=2) or (CylinderMax>0.001) or (brake>0);
+  if cutTraction then traction:=0;
+  M_out_cur:=0;
+  F_rail_cur:=0;
+  F_adh_max_cur:=0;
+  IsWheelSlipping:=False;
+  psi_eff:=0.118+5.0/(27.5+Abs(speed_raw));
+  if IsSandActive or (AutoSandTimer>0.001) then psi_eff:=psi_eff*PSI_SAND_BOOST;
+  SandScale:=1;
+  if IsSandActive or (AutoSandTimer>0.001) then SandScale:=PSI_SAND_BOOST;
+  limitN:=psi_eff*M_AXLE*GRAVITY*N_AXLES;
+  for id:=1 to MotorCount(RA3Cars+1) do begin
+    packSpeed:=speed_raw;
+    if IndependentDMU and (TrainLast=BrakeCarCount-1) then begin
+      car:=MotorCar(id,TrainLast);bog:=2*MotorBogie(id);
+      packSpeed:=1.8*(CarState[car].Axle[bog].Rim+CarState[car].Axle[bog+1].Rim)
+    end;
+    Packs[id].AuxKW:=Nodes[MotorCar(id,BrakeCarCount-1)].DriveKW;
+    for i:=1 to SUB_STEPS do begin
+      StepFluids(Packs[id],sub_dt,packSpeed);
+      with Packs[id] do if ((FuelLitres<=0) or PressureTrip or Overheat or (OilLevel<0.55) or (WaterLevel<0.55)) and
+        (DieselState<>dsOff) then CommandPack(id,False);
+      if Packs[id].DieselState=dsRunning then begin
+        StepDiesel(Packs[id],sub_dt,traction,brake,targetGB>0);
+        StepHydroTrans(Packs[id],sub_dt,traction,targetGB,packSpeed,revers_raw);
+      end else begin
+        StepDiesel(Packs[id],sub_dt,0,0,False);
+        StepHydroTrans(Packs[id],sub_dt,0,0,packSpeed,revers_raw);
+      end;
+    end;
+    part:=Packs[id].M_out_cur;
+    if (Packs[id].DieselState<>dsRunning) or not Nodes[MotorCar(id,BrakeCarCount-1)].Control then part:=0;
+    if targetGB>0 then part:=-Sign(speed_raw)*Abs(part)
+    else if cutTraction then part:=0;
+    with Nodes[MotorCar(id,BrakeCarCount-1)] do
+      if (targetGB>0) and ((DumpTime[MotorBogie(id)]>0) or (SlideRatio[MotorBogie(id)]>0.06)) then part:=0;
+    M_out_cur:=M_out_cur+part;
+    rawN:=part*IP_GEAR/WHEEL_RADIUS;
+    // Only taper powered motion near the design speed.
+    if IndependentDMU and (traction>0) then begin
+      // Empirical wheel-force correction for the TMH 0..60 targets. Keep
+      // braking, the high-speed characteristic and the adhesion limit intact.
+      if (rawN*revers_raw>0) and (Abs(speed_raw)<80) then
+        case RA3Cars+1 of
+          2,4:rawN:=rawN*(1-0.0581*Clamp((80-Abs(speed_raw))/20,0,1));
+          3,6:rawN:=rawN*(1-0.0261*Clamp((80-Abs(speed_raw))/20,0,1));
+          5:rawN:=rawN*(1-0.0421*Clamp((80-Abs(speed_raw))/20,0,1))
+        end;
+      // Use drivetrain losses already included in the transmission.
+      // Taper positive effort near design speed without clamping the velocity.
+      if rawN*speed_raw>0 then rawN:=rawN*Clamp((121.0-Abs(speed_raw))/1.0,0,1)
+    end;
+    if Packs[id].DieselState=dsRunning then F_adh_max_cur:=F_adh_max_cur+limitN;
+    if Abs(rawN)>limitN then IsWheelSlipping:=True;
+    DriveKN[id]:=rawN*0.001;
+    F_rail_cur:=F_rail_cur+Clamp(rawN,-limitN,limitN);
+  end;
+  SyncPacks;
+  revers_pos_ref:=Packs[1].revers_pos_ref;
+  y_gt:=(Packs[1].y_gt+Packs[2].y_gt)*0.5;
+  y_gm:=(Packs[1].y_gm+Packs[2].y_gm)*0.5;
+  y_gb:=(Packs[1].y_gb+Packs[2].y_gb)*0.5;
+  gt_mode:=Packs[1].gt_mode or Packs[2].gt_mode;
+  if IsWheelSlipping then AutoSandTimer:=0.5;
   // Уменьшаем таймер авто-песка
   if AutoSandTimer > 0 then
   begin
@@ -934,37 +974,15 @@ begin
     if AutoSandTimer < 0 then AutoSandTimer := 0;
   end;
 
-  // ── ВЫХОДНОЕ ЗНАЧЕНИЕ (КАЛИБРОВКА ПОД ZDsim) ─────────────────────────
-  // Пишем в SilaTyagi (8-byte double) по адресу 0x09007CD8.
-  //
-  // Эмпирическое соотношение из тестов:
-  //   silat 300 → ~1.5 м/с² ускорения в игре (для РА-3 массы)
-  //   ⇒ "коэффициент игры" ≈ 0.005 м/с² на 1 unit silat
-  //
-  // Реалистичный паспорт РА-3:
-  //   - пик acc на старте  ~0.7-0.9 м/с² (паспорт)
-  //   - acc на крейсере    ~0.0 м/с² (равновесие с drag)
-  //
-  // Наша физика выдаёт F_rail в Ньютонах:
-  //   - пик F_rail (~v=22 км/ч)  = 18000 Н
-  //   - F_rail на крейсере 80    = 4000 Н
-  //   - F_rail на крейсере 100   = 1500 Н
-  //
-  // Масштаб 1/100 (TractionScale=0.01) без клампа сохраняет ЕСТЕСТВЕННУЮ
-  // форму кривой тяги F(v) и при этом даёт реалистичные ускорения:
-  //   v=22:  silat=180 → acc 0.9 м/с² ← паспорт
-  //   v=80:  silat=40  → acc 0.2 м/с² ← плавное снижение
-  //   v=100: silat=15  → ~0 acc       ← равновесие с drag игры
-  //
-  // Клампа больше нет — он сглаживал кривую и убивал реалистичность.
-  F_to_write := F_rail_cur * TractionScale;
-
+  // Sum the two heads in newtons. Only the legacy host path expects scaled units.
+  if IndependentDMU then F_to_write:=F_rail_cur*0.001
+  else F_to_write:=F_rail_cur*TractionScale;
   // ── ПЛАВНОЕ ОГРАНИЧЕНИЕ ПО СКОРОСТИ ───────────────────────────────────
   // Жёсткая отсечка `if v >= limit: F=0` приводила к тому что поезд резко
   // переставал тянуть и начинал катиться. У РА-3 паспортная скорость 120
   // км/ч; делаем линейное гашение в последних 10 км/ч до лимита.
   // (тормоз — отрицательное F — не трогаем)
-  if (SpeedLimitKPH > 0.1) and (F_to_write > 0) then
+  if not IndependentDMU and (SpeedLimitKPH > 0.1) and (F_to_write * revers_pos_ref > 0) then
   begin
     if Abs(speed_raw) >= SpeedLimitKPH then
       F_to_write := 0
@@ -972,18 +990,27 @@ begin
       F_to_write := F_to_write * (SpeedLimitKPH - Abs(speed_raw)) / 10.0;
   end;
 
+
+  F_to_write:=BrakeForce(speed_raw,F_to_write);
   LocSection36_cur := F_to_write;  // оставляем для GetLocSection36() API
 
   // Пишем в реальный адрес физики (8 байт double).
-  if WriteEnabled then
-    WriteSilaTyagi(F_to_write);
+  if WriteEnabled then begin
+    if IndependentDMU then begin
+      ApplyRailForce(dt);
+      IsWheelSlipping:=PeakSlip>0.10;
+      if IsWheelSlipping and (traction>0) then AutoSandTimer:=0.5;
+      LocSection36_cur:=NetContact
+    end
+    else WriteSilaTyagi(F_to_write);
+  end;
 
   // Читаем после записи — проверка что значение удержалось.
   silat_after := 0;
   try silat_after := PDouble(ADDR_SILATYAGI)^ except end;
 
   // Лог — не каждый кадр, а раз в LogIntervalMs.
-  if (GetTickCount - LastLogTickMs) >= LogIntervalMs then
+  if LoggingEnabled and ((GetTickCount - LastLogTickMs) >= LogIntervalMs) then
   begin
     LastLogTickMs := GetTickCount;
     try
@@ -1008,26 +1035,52 @@ end;
 // ============================================================================
 // Public API
 // ============================================================================
-procedure InitRA3Physics;
+function OutsideTemperature:Integer;
+var cfg:TStringList;
 begin
-  omega_eng := N_IDLE * Pi / 30.0;
-  oil_pressure := 0;
-  integ_governor := 0;
+ Result:=20;
+ cfg:=TStringList.Create;
+ try
+   try
+     cfg.LoadFromFile(ExtractFilePath(ParamStr(0))+'settings.ini');
+     if Trim(cfg.Values['Winter'])='1' then Result:=-12
+   except on E:EStreamError do Result:=20 end
+ finally cfg.Free end;
+ Result:=EnsureRange(StrToIntDef(SysUtils.GetEnvironmentVariable('RA3_AMBIENT_C'),Result),-45,50)
+end;
+procedure InitRA3Physics;
+var id,ambient:Integer;
+begin
+  FirstBreak:=-1;ambient:=OutsideTemperature;
+  JointLimitKN:=EnsureRange(StrToIntDef(SysUtils.GetEnvironmentVariable('RA3_SA3_KN'),2500),1,10000);
+  AdhesionScale:=EnsureRange(StrToIntDef(SysUtils.GetEnvironmentVariable('RA3_GRIP_PERCENT'),100),1,150)*0.01;
+  Integrating:=False; RailV:=0; TrainLast:=-1; FillChar(CarState,SizeOf(CarState),0);
+  FillChar(Packs,SizeOf(Packs),0);
+  for id:=1 to 4 do begin
+    with Packs[id] do begin
+      FuelLitres:=EnsureRange(StrToIntDef(SysUtils.GetEnvironmentVariable('RA3_FUEL_L_'+IntToStr(id)),700),0,700);
+      AmbientC:=ambient;
+      MTUProfile:=SameText(SysUtils.GetEnvironmentVariable('RA3_COOLANT_PROFILE'),'MTU');
+      GBTemp:=AmbientC;
+      WaterC:=AmbientC;OilC:=AmbientC;RadiatorC:=AmbientC;OilLevel:=1;WaterLevel:=1
+    end;
+    Packs[id].revers_soft:=1;
+    Packs[id].revers_pos_ref:=1;
+  end;
+  SyncPacks;
+  HoldSpeed:=False;
+  RequestDiesel(False);
   y_gt := 0;
   y_gm := 0;
   y_gb := 0;
-  revers_soft := 1.0;
   revers_pos_ref := 1;
   gt_mode := False;
-  M_in_cur := 0;
   M_out_cur := 0;
-  M_gb_cur := 0;
   F_rail_cur := 0;
   LocSection36_cur := 0;
   LastTickMs := GetTickCount;
   AddToLog(Format(
-    '=== INIT === addrs: kontr=%x loc_ptr=%x rev_ptr=%x spd_ptr=%x',
-    [ADDR_KONTROLLER, ADDR_LOCS_BASE_PTR, ADDR_REVERS_BASE_PTR, ADDR_SPEED_BASE_PTR]));
+    '=== INIT === RA3 speed=%x',[ADDR_SPEED_BASE_PTR]));
 end;
 
 procedure StepRA3Physics;
@@ -1047,6 +1100,12 @@ begin
   dt_actual := elapsed / 1000.0;
   if dt_actual > 0.1 then dt_actual := 0.1;
 
+  // The safety timers must stop with the physics, even while the cab renders.
+  if IndependentDMU then begin
+    AdvanceProtection(CabReverser,ReadSpeedKPH,dt_actual);
+    with Network do BlockSupervision(BlockPower,BlockArmed,BlockPSS,BlockRB,BlockLimit,ReadSpeedKPH,dt_actual);
+    if Network.EPKLatched then begin Air.Emergency:=True;CabTractionLock:=True end
+  end;
   DoPhysicsTick(dt_actual);
 end;
 
@@ -1087,7 +1146,7 @@ end;
 
 function GetDieselRPM: Double;
 begin
-  Result := omega_eng * 30.0 / Pi;
+  Result := Max(PackRPM(1),PackRPM(2));
 end;
 
 function GetM_out: Double;     begin Result := M_out_cur;       end;
@@ -1109,26 +1168,7 @@ begin
   end
   else
   begin
-    // Выключено — включаем с дефолтами для ПАСПОРТНОЙ физики РА-3.
-    //
-    // Калибровка вычислена из лога:
-    //   silat=300 в игре → acc=1.5 м/с² (измерено)
-    //   ⇒ 1 game-unit ≈ 0.005 м/с²
-    //   паспорт acc на пике = 0.7-0.9 м/с² (для одной мотор-секции 100т)
-    //   ⇒ нужен silat пик ~ 150-180 unit
-    //
-    // Наша физика дает F_rail пик 18000 Н. С TractionScale=0.01 силы становятся
-    // в реалистичном диапазоне ZDsim:
-    //   v=22 км/ч (пик ГДТ): silat=180 → acc 0.9 м/с² (паспорт)
-    //   v=80 (на ГДМ):       silat=40  → acc 0.2 м/с² (постепенно)
-    //   v=100 (крейсер):     silat=15  → равновесие с drag игры
-    // Клампа нет — сохраняем естественную форму кривой тяги F(v).
-    // Калибровка под паспорт РА-3 (0→100 км/ч за 50-60 сек):
-    //   0.005 → пик acc 0.7 м/с² (паспорт), но КРЕЙСЕР 0.16 м/с² → 1:48 до 100 (медленно)
-    //   0.008 → пик acc 1.1 м/с² (чуть выше нормы), КРЕЙСЕР 0.26 м/с² → ~1:05 до 100 ✓
-    //   0.010 → пик acc 1.4 м/с² (резкий старт), КРЕЙСЕР 0.32 → ~50 сек до 100
-    // Выбор 0.008 — лучший компромисс пик/крейсер (паспортные 50-60 сек до 100 км/ч).
-    TractionScale   := 0.008;
+    TractionScale   := 0.004;
     SpeedLimitKPH   := 120.0;
     SpeedAccelScale := 1.0;
     SetPhysicsEnabled(True);
@@ -1257,33 +1297,25 @@ procedure InitRA3PhysicsAddrs;
 begin
   if ZDSVersion = 54 then
   begin
-    ADDR_REVERS_DIRECT := $0536FA2E;
     ADDR_SPEED_DIRECT  := $0536FCE0;
-    ADDR_KONTROLLER    := 0;
     ADDR_BV            := 0;
     ADDR_PANTOGRAF     := 0;
     ADDR_SILATYAGI     := 0;
     ADDR_LOCS_BASE_PTR := 0;
-    ADDR_REVERS_BASE_PTR := 0;
     ADDR_SPEED_BASE_PTR := 0;
     ADDR_SPEED_INTEG   := 0;
     ADDR_SPEED_INTEG_END := 0;
-    ADDR_KRAN395       := 0;
   end
   else
   begin
-    ADDR_REVERS_DIRECT := $0538BFD6;
     ADDR_SPEED_DIRECT  := $0538C28C;
-    ADDR_KONTROLLER    := $091D5B05;
     ADDR_BV            := $091D5B06;
     ADDR_PANTOGRAF     := $091D5B07;
     ADDR_SILATYAGI     := $09007CD8;
     ADDR_LOCS_BASE_PTR := $400000 + $0034AEA0;
-    ADDR_REVERS_BASE_PTR := $400000 + $0034B28C;
     ADDR_SPEED_BASE_PTR := $400000 + $0034B41C;
     ADDR_SPEED_INTEG   := $400000 + $00345F00;
     ADDR_SPEED_INTEG_END := $400000 + $00345F1B;
-    ADDR_KRAN395       := $090043A0;
   end;
 end;
 
