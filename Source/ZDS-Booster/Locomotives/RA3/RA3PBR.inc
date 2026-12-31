@@ -1,4 +1,4 @@
-function PRoot:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\pbr\' end;
+function PRoot:string; begin Result:=RA3Root+'pbr\' end;
 type TPBRMaterial=record
   base,normal,orm:GLuint;
 end;

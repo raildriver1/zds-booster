@@ -1,5 +1,5 @@
 """Build the optional RA3 stereo mixer's mono sources. Local RA3 recordings only.
-Usage: python RA3MixBank.py <simulator>/ra3/sounds <empty-output-folder>
+Usage: python RA3MixBank.py <simulator>/data/ra-3/01801/sounds <empty-output-folder>
 Requires numpy, scipy and soundfile. Original clips are never modified.
 """
 import numpy as np

@@ -58,6 +58,7 @@ function ReadSpeedKPH: Single;
 procedure RequestDiesel(Start: Boolean);
 function OutsideTemperature:Integer;
 procedure InitRA3Physics;
+procedure RequestRA3Speed(kph:Integer);
 procedure StepRA3Physics;        // вызывать каждый кадр из ApplyRA3PerFrame
 procedure ShutdownRA3Physics;
 

@@ -280,7 +280,7 @@ end;
 // Формат — текстовый, ключ: значение. Тот же стиль, что у custom_texts.cfg.
 // Пример:
 //   custom_image_count: 2
-//   ci0_path: ra3\newcab\displaymfdu.bmp
+//   ci0_path: data\ra-3\01801\newcab\displaymfdu.bmp
 //   ci0_x: 0.000000
 //   ci0_y: 10.638300
 //   ci0_z: 2.752210

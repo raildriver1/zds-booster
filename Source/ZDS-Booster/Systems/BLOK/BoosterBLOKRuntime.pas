@@ -53,7 +53,7 @@ function HandleBlockKeyboardClickRuntime(mouseX, mouseY: Integer): Boolean;
 
 implementation
 
-uses DrawFunc3D, DrawFunc2D, Advanced3D, RA3Air, RA3, CheatMenu, OpenGL, MMSystem, Variables, Textures, KlubData, BoosterMemory, EngineUtils, LocomotiveHookRegistry, SysUtils;
+uses RA3Session, DrawFunc3D, DrawFunc2D, Advanced3D, RA3Air, RA3, CheatMenu, OpenGL, MMSystem, Variables, Textures, KlubData, BoosterMemory, EngineUtils, LocomotiveHookRegistry, SysUtils;
 
 function ApplyBLOKPatchRuntime: Boolean;
 var
@@ -95,7 +95,7 @@ var
 begin
   Result := False;
   try
-    if RA3NumberSelected then LocoPath:='data\ra3\01801\blok\'
+    if RA3NumberSelected then LocoPath:=RA3Relative+'blok\'
     else LocoPath := 'data\' + GetLocomotiveFolder(LocType) + '\' + LocNumber + '\blok\';
     Result := (RA3NumberSelected or FileExists(LocoPath + 'BI-BLOK.dmd')) and
       FileExists(LocoPath + 'blok.bmp') and
@@ -813,6 +813,34 @@ begin
   end;
 end;
 
+// ZDS draws its software pointer during the world pass. The slide-out
+// keyboard is composited later. Keep the pointer tip on the same client
+// pixel used for hover and clicks, even while the panel is moving.
+procedure DrawBlockPointer(const pos:TPoint);
+var dx:Integer;
+begin
+  dx:=1;
+  if pos.X+12>=InitResX then dx:=-1;
+  Begin2D;
+  try
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glBegin(GL_TRIANGLES);
+      glColor3ub(255,255,255);
+      glVertex2i(pos.X,pos.Y);
+      glVertex2i(pos.X,pos.Y+12);
+      glVertex2i(pos.X+12*dx,pos.Y+12);
+      glColor3ub(235,30,30);
+      glVertex2i(pos.X+dx,pos.Y+3);
+      glVertex2i(pos.X+dx,pos.Y+11);
+      glVertex2i(pos.X+9*dx,pos.Y+11);
+    glEnd;
+  finally
+    End2D
+  end
+end;
+
 procedure DrawBlockKeyboard(const mousePos:TPoint);
 var
   keyboardX, keyboardY: Integer;
@@ -881,7 +909,7 @@ begin
   try
     triggerX := ScreenWidth - 238 + Round(BlockKeyboardCurrentOffset);
     triggerY := ScreenHeight - 250;
-    isMouseOver := (mousePos.X >= triggerX) and (mousePos.X < ScreenWidth) and
+    isMouseOver := not PAPanelOpen and (mousePos.X >= triggerX) and (mousePos.X < ScreenWidth) and
                    (mousePos.Y >= triggerY) and (mousePos.Y < triggerY + 136);
     if isMouseOver then
       BlockKeyboardTargetOffset := 0
@@ -911,8 +939,13 @@ begin
       End2D;
     end;
     
-    DrawBlockTransparentButtons(keyboardX, keyboardY);
-    BlockKeyboardVisible:=True;
+    BlockKeyboardVisible:=not PAPanelOpen;
+    if BlockKeyboardVisible then begin
+      DrawBlockTransparentButtons(keyboardX, keyboardY);
+      if (mousePos.X>=keyboardX) and (mousePos.X<ScreenWidth) and
+         (mousePos.Y>=keyboardY) and (mousePos.Y<keyboardY+136) then
+        DrawBlockPointer(mousePos)
+    end;
     
   except
     on E: Exception do
@@ -949,7 +982,7 @@ var
     
     try
       currentLocType := GetLocomotiveTypeFromMemory;
-      if RA3NumberSelected then locFolder:='ra3' else locFolder := GetLocomotiveFolder(currentLocType);
+      if RA3NumberSelected then locFolder:=RA3Folder else locFolder := GetLocomotiveFolder(currentLocType);
       blockPath := 'data\' + locFolder + '\' + GetLocNum + '\blok\';
       
       AddToLogFile(EngineLog, '=== ÈÍÈÖÈÀËÈÇÀÖÈß BLOCK ===');
@@ -1491,7 +1524,7 @@ var
   i: Integer;
 begin
   Result := False;
-  if not BlockKeyboardVisible then Exit;
+  if not BlockKeyboardVisible or PAPanelOpen then Exit;
   
   AddToLogFile(EngineLog, '[ÊËÈÊ] Îáðàáîòêà êëèêà: X=' + IntToStr(mouseX) + ', Y=' + IntToStr(mouseY));
   
@@ -1514,8 +1547,8 @@ begin
   
   AddToLogFile(EngineLog, '[ÊËÈÊ] Ïîçèöèÿ ïàíåëè: X=' + IntToStr(keyboardX) + ', Y=' + IntToStr(keyboardY));
   
-  if (mouseX >= keyboardX) and (mouseX <= keyboardX + 340) and
-     (mouseY >= keyboardY) and (mouseY <= keyboardY + 136) then
+  if (mouseX >= keyboardX) and (mouseX < ScreenWidth) and
+     (mouseY >= keyboardY) and (mouseY < keyboardY + 136) then
   begin
     relativeX := mouseX - keyboardX;
     relativeY := mouseY - keyboardY;

@@ -1,10 +1,15 @@
 unit RA3;
 
 interface
+function RA3DestinationCount:Integer;
+function RA3DestinationName(index:Integer):string;
+function RA3DestinationIndex:Integer;
+procedure RA3SelectDestination(index:Integer);
 procedure SelectRA3EN(Table: Integer);
 function RA3ENLabel: string;
 procedure RA3BlockClick;
-procedure RA3ShiftKey(k:Integer);
+procedure RA3Keyboard(k:Integer;down,shift:Boolean);
+procedure RA3ReleaseKeys;
 function RA3KeyForRoute(key:Integer;pressed:Boolean):Boolean;
 
 procedure PauseRA3Audio(value:Boolean);
@@ -40,7 +45,7 @@ procedure RA3MouseEdge(button:Integer;down:Boolean);
 function RA3OwnsMouse(button:Integer):Boolean;
 implementation
 
-uses RA3PA, RA3Mix, RA3Session, 
+uses RA3PA, RA3Mix, RA3Session, Console,
   OpenGL, Windows, Messages, SysUtils, Classes, Math, Variables, EngineUtils, DrawFunc3D, Advanced3D, Textures, KlubData, CheatMenu, RA3Air, RA3Physics, RA3Animation, BoosterBLOKRuntime, WeatherFX, BoosterTrafficRuntime;
 
 
@@ -168,7 +173,9 @@ var
 
   ControllerAngle: Single = 0.0;
 
-  LastNState: Boolean = False;
+  PendingEPK: Integer = -1;
+  HeldOutsideCab:array[0..255] of Boolean;
+  BlockingCab:Boolean;
   LastLButtonState: Boolean;
 
   DraggingController: Boolean;
@@ -258,7 +265,7 @@ const
 // ============================================================================
 // NEWCAB Ч интерактивна€ кабина –ј-3 с hover/click элементами
 // ============================================================================
-// »сточник моделей: ra3\newcab\
+// »сточник моделей: data\ra-3\<number>\newcab\
 //   objects_data.txt        Ч координаты каждого .dmd объекта (UTF-8, ASCII keys)
 //   material{0..7}\*.dmd    Ч отдельный .dmd на каждую кнопку/тумблер/индикатор
 // (стара€ cab\ Ч слитный main.dmd на материал, без интерактивности).
@@ -534,26 +541,20 @@ var
   HoveredNewCabIdx:      Integer = -1;
 
 
+function CabInputBlocked:Boolean;
+begin
+  Result:=FreecamEnabled or ConsoleDraw or PAPanelOpen or InstructorOpen
+end;
 function CabFocused: Boolean;
 var pid: DWORD;
 begin
-  
   pid := 0;
   GetWindowThreadProcessId(GetForegroundWindow, @pid);
-  Result := (pid = GetCurrentProcessId) and not InstructorOpen;
+  Result := (pid = GetCurrentProcessId) and not CabInputBlocked
 end;
-
-function FreecamOwnsKey(Key:Integer):Boolean;
-begin
-  Result:=FreecamEnabled and ((Key=VK_SPACE) or
-    ((FreecamControlMode=0) and (Key in [Ord('W'),Ord('A'),Ord('S'),Ord('D')])) or
-    ((FreecamControlMode=1) and (Key in [VK_UP,VK_DOWN,VK_LEFT,VK_RIGHT])))
-end;
-
 function IsKeyDownEx(Key: Integer): Boolean;
 begin
-  
-  Result := not FreecamOwnsKey(Key) and CabFocused and ((GetAsyncKeyState(Key) and $8000) <> 0);
+  Result := CabFocused and not HeldOutsideCab[Key] and (GetAsyncKeyState(Key)<0)
 end;
 
 procedure SyncHoverModeWithSettings;
@@ -650,7 +651,7 @@ begin
   if RA3_DynamicInitialized then Exit;
   RA3_DynamicInitialized := True;
 
-  basePath := ExtractFilePath(ParamStr(0))+'ra3\dynamic\';
+  basePath := RA3Root+'dynamic\';
 
   // Controllers
   ControllerModelID         := Load('kontroller.dmd');
@@ -678,7 +679,7 @@ begin
   // dynamic/.  The newcab exports contain the same local pivot/orientation
   // as the gauge objects.  The old dynamic copies have a different baked
   // orientation, so they sink into the dial when rotated.
-  arrowPath := ExtractFilePath(ParamStr(0))+'ra3\newcab\Material #16.011\';
+  arrowPath := RA3Root+'newcab\Material #16.011\';
   if FileExists(arrowPath + 'arrow_PM.dmd') then
     ArrowPMModelID := LoadModel(arrowPath + 'arrow_PM.dmd', 0, False)
   else
@@ -710,7 +711,7 @@ begin
     ALSTextureID := PLoad(texPath, 0, -1);
 end;
 
-function GearRoot:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\gear01801\' end;
+function GearRoot:string; begin Result:=RA3Root+'gear01801\' end;
 var BodyTags:array of Integer;
     ShaftMesh:array[0..1] of Integer;
     ShaftTexture:Integer;
@@ -730,7 +731,7 @@ begin
 
   // ѕереход с loco/ на newmodel/ Ч обновлЄнна€ 3D-модель –ј-3 (3 колесные пары
   // вместо 4, отдельных файлов телеги нет Ч она входит в main.dmd).
-  basePath := ExtractFilePath(ParamStr(0))+'ra3\newmodel\';
+  basePath := RA3Root+'newmodel\';
 
   for i:=0 to 3 do begin
     WheelModelIDs[i]:=LoadModel(GearRoot+'6_'+IntToStr(i+11)+'.dmd',0,False);
@@ -750,18 +751,18 @@ begin
   TelegaNemotorID := 0;
 
   // “екстура дл€ wheelsets (берЄтс€ та же что у Material #15 main.dmd).
-  texPath := ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #15\ra3_6_RGBA.bmp';
+  texPath := RA3Root+'newmodel\Material #15\ra3_6_RGBA.bmp';
   if FileExists(texPath) then
     TelegaTextureID := PLoad(texPath, 0, -1);
 
   // -- KUZOVVNESH (внешний кузов, пивот Y=-1.198, Z=2.363) и пасс. двери --
   // “екстура у всех обща€ Ч Material #12.001\ra3_1_RGBA.bmp.
-  KuzovVneshModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\KUZOVVNESH.dmd', 0, False);
-  PassDoorLLModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_ll.dmd', 0, False);
-  PassDoorLRModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_lr.dmd', 0, False);
-  PassDoorRLModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_rl.dmd', 0, False);
-  PassDoorRRModelID := LoadModel(ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\passdoor_rr.dmd', 0, False);
-  texPath := ExtractFilePath(ParamStr(0))+'ra3\newmodel\Material #12.001\ra3_1_RGBA.bmp';
+  KuzovVneshModelID := LoadModel(RA3Root+'newmodel\Material #12.001\KUZOVVNESH.dmd', 0, False);
+  PassDoorLLModelID := LoadModel(RA3Root+'newmodel\Material #12.001\passdoor_ll.dmd', 0, False);
+  PassDoorLRModelID := LoadModel(RA3Root+'newmodel\Material #12.001\passdoor_lr.dmd', 0, False);
+  PassDoorRLModelID := LoadModel(RA3Root+'newmodel\Material #12.001\passdoor_rl.dmd', 0, False);
+  PassDoorRRModelID := LoadModel(RA3Root+'newmodel\Material #12.001\passdoor_rr.dmd', 0, False);
+  texPath := RA3Root+'newmodel\Material #12.001\ra3_1_RGBA.bmp';
   if FileExists(texPath) then begin
     KuzovVneshTextureID := PLoad(texPath, 0, -1);
     PassDoorTextureID   := KuzovVneshTextureID;
@@ -908,7 +909,7 @@ LeftDoorOffset := 0;
 LeftForwardOffset := 0;
 LeftDoorsOpen := False;
 
-  basePath := ExtractFilePath(ParamStr(0))+'ra3\wagon\';
+  basePath := RA3Root+'wagon\';
 
   SetLength(WagonModelIDs, 0);
   SetLength(WagonTextureIDs, 0);
@@ -961,7 +962,7 @@ DoorPos[6].x := -1.54086; DoorPos[6].y := 9.72214;  DoorPos[6].z := 2.73019;
 DoorPos[7].x := -1.54027; DoorPos[7].y := 10.364;   DoorPos[7].z := 2.72325;
 
 DoorTextureID := PLoad(
-  ExtractFilePath(ParamStr(0))+'ra3\wagon\Material #4.004\ra3_27_RGBA.bmp',
+  RA3Root+'wagon\Material #4.004\ra3_27_RGBA.bmp',
   0, -1
 );
 
@@ -1417,7 +1418,7 @@ begin
   if RA3_CabInitialized then Exit;
   RA3_CabInitialized := True;
 
-  basePath := ExtractFilePath(ParamStr(0))+'ra3\cab\material';
+  basePath := RA3Root+'cab\material';
 
   for i := 0 to 7 do
   begin
@@ -1784,7 +1785,7 @@ end;
 var Captured:Integer=-1;
 {$I RA3Pick.inc}
 procedure InitNewCabRA3;
-function BasePath:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\newcab\' end;
+function BasePath:string; begin Result:=RA3Root+'newcab\' end;
 var
   i: Integer;
   modelPath, matPath: string;
@@ -2169,8 +2170,8 @@ function Edge(Key: Char): Boolean;
 var down: Boolean;
 begin
   
-  down := (GetAsyncKeyState(Ord(Key)) <> 0) and CabFocused;
-  Result := down and not LastKeys[Ord(Key)] and not FreecamOwnsKey(Ord(Key));
+  down := IsKeyDownEx(Ord(Key));
+  Result := down and not LastKeys[Ord(Key)];
   LastKeys[Ord(Key)] := down;
 end;
 
@@ -2272,7 +2273,12 @@ begin
 end;
 function RA3KeyForRoute(key:Integer;pressed:Boolean):Boolean;
 begin
- if FreecamOwnsKey(key) then begin Result:=False;Exit end;
+ // Free camera reads raw keys separately. Leave function keys, pause
+ // and escape available to the simulator.
+ if (key in [VK_SPACE..VK_HELP,Ord('0')..Ord('9'),Ord('A')..Ord('Z'),
+     VK_NUMPAD0..VK_DIVIDE,VK_BACK,VK_TAB,VK_RETURN,VK_SHIFT,VK_CONTROL,VK_MENU,
+     VK_OEM_1..VK_OEM_3,VK_OEM_4..VK_OEM_7]) and
+     (CabInputBlocked or HeldOutsideCab[key]) then begin Result:=False;Exit end;
  // These inputs belong to the railcar. Never operate the host 254/395,
  // old projector, diesel controls or either stock sound in parallel.
  if not InstructorOpen and (key in [VK_SPACE,Ord('B'),Ord('H'),Ord('A'),Ord('D'),
@@ -2283,7 +2289,7 @@ begin
     and IsKeyDownEx(VK_SHIFT) then begin Result:=False;Exit end;
  if key=90 then begin Result:=pressed or ((RBWindow<>0) and not UpperRB);Exit end;
  if key=77 then begin Result:=pressed or ((RBWindow<>0) and UpperRB);Exit end;
- // The RA3 uses N for coasting. Send native N/Shift+N only when
+ // Send native N/Shift+N only when
  // the valve actually changes state, including mouse and keyboard toggles.
  Result:=pressed;
  if key=78 then Result:=False;
@@ -2292,11 +2298,25 @@ begin
    if key=VK_SHIFT then Result:=RouteEPKOn
  end
 end;
-procedure RA3ShiftKey(k:Integer);
+procedure RA3ReleaseKeys;
 begin
+  FillChar(HeldOutsideCab,SizeOf(HeldOutsideCab),0);
+  FillChar(pendingShift,SizeOf(pendingShift),0);
+  PendingEPK:=-1
+end;
+procedure RA3Keyboard(k:Integer;down,shift:Boolean);
+begin
+ if (k<0) or (k>255) then Exit;
+ HeldOutsideCab[k]:=down and CabInputBlocked;
+ if not down or HeldOutsideCab[k] or not CabFocused then Exit;
+ if k=Ord('N') then begin
+   if (GetKeyState(VK_CONTROL)>=0) and not HeldOutsideCab[VK_SHIFT] then PendingEPK:=Ord(shift);
+   Exit
+ end;
+ if not shift then Exit;
  if k=Ord('B') then begin
    if (GetKeyState(VK_CONTROL)<0) and CabFocused then pendingShift[k]:=True
- end else if k in [78,76,86,74,71,220,72,75] then pendingShift[k]:=True
+ end else if k in [76,86,74,71,220,72,75] then pendingShift[k]:=True
 end;
 var CtrlKDown:Boolean;
 function ShiftEdge(c:Char):Boolean;
@@ -2407,6 +2427,16 @@ var
   N: string;
   spec: TNewCabAnimSpec;
 begin
+  // A key held across a switch back to the cab must be released first.
+  if CabInputBlocked<>BlockingCab then begin
+    BlockingCab:=CabInputBlocked;
+    if BlockingCab then begin
+      PendingEPK:=-1;
+      FillChar(pendingShift,SizeOf(pendingShift),0);
+      for k:=VK_BACK to VK_OEM_7 do
+        if GetAsyncKeyState(k)<0 then HeldOutsideCab[k]:=True
+    end
+  end;
   lb := IsKeyDownEx(VK_LBUTTON);
   LastRight:=IsKeyDownEx(VK_RBUTTON);
   PointerFrame:=GetTickCount;
@@ -2535,8 +2565,11 @@ begin
     for i:=0 to High(NewCabItems) do if NewCabItems[i].Name='toggle_searchlight' then Toggle3State[i]:=(Toggle3State[i]+1) mod 3;
   end else if LastKeys[Ord('H')] and not IsKeyDownEx(VK_SHIFT) and not HWasDown then CabCommand('buttonindicator_maintaining_speed');
   HWasDown:=LastKeys[Ord('H')];
-  if ShiftEdge('N') then for i:=0 to High(NewCabItems) do
-    if NewCabItems[i].Name='toggle_EPK' then NewCabItems[i].Toggled:=not NewCabItems[i].Toggled;
+  if PendingEPK>=0 then begin
+    if CabFocused then for i:=0 to High(NewCabItems) do
+      if NewCabItems[i].Name='toggle_EPK' then NewCabItems[i].Toggled:=PendingEPK=1;
+    PendingEPK:=-1
+  end;
   if pendingShift[Ord('B')] then begin
     pendingShift[Ord('B')]:=False;
     if CabFocused and (Abs(ReadSpeedKPH)<0.1) then
@@ -2900,7 +2933,7 @@ end;
 function IsKeyDown(Key: Integer): Boolean;
 begin
   
-  Result := CabFocused and ((GetAsyncKeyState(Key) and $8000) <> 0);
+  Result := IsKeyDownEx(Key);
 end;
 
 
@@ -3154,16 +3187,7 @@ begin
   RRS_old_a_key := aKey;
   RRS_old_d_key := dKey;
 
-  // -- N = аварийный сброс в выбег (наша добавка дл€ удобства) ----------
-  if IsKeyDown(Ord('N')) and not LastNState and not IsKeyDown(VK_SHIFT) then
-  begin
-    RRS_mode_pos := 0;
-    RRS_handle_motion_speed := 0;
-    RRS_brake := False; RRS_brake_level := 0;
-    RRS_traction := False; RRS_trac_level := 0;
-  end;
-  LastNState := IsKeyDown(Ord('N'));
-
+  // Ctrl+D remains the quick coast command. N closes the EPK valve.
   // -- “ј…ћ≈–: каждые HANDLE_MOTION_TIME сек > 1 шаг level --------------
   // Ёквивалент tracTimer/brakeTimer в RRS (timeout=0.1).
   RRS_motion_timer_acc := RRS_motion_timer_acc + dtSec;

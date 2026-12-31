@@ -1,10 +1,12 @@
 unit RA3Session;
 interface
 // The 55.008 route simulator provides section, gauge and ALS services.
-// RA3 is its own type. The launcher passes a unique fleet name because
-// the stock menu leaves the previous type in settings for custom entries.
+// Numeric liveries are scoped to this installation and the active RA-3 selection.
 const RA3Type=180301;
-      FleetNo='01801';
+      RA3Folder='ra-3';
+function FleetNo:string;
+function RA3Root:string;
+function RA3Relative:string;
 function SelectedRA3(id:Integer;const num:string):Boolean;
 function IsRA3Session:Boolean;
 procedure PrepareRA3;
@@ -18,6 +20,36 @@ uses Windows,SysUtils,Classes,RA3Air,EngineUtils;
 var
  ready,matched,lastRB,rbEdge:Boolean;
  protectionTime:Double;
+    Number:string;
+    CabLiteral:packed record
+      refs,len:Integer;
+      data:array[0..31] of AnsiChar
+    end;
+function FleetNo:string;
+begin Result:=Number end;
+function RA3Relative:string;
+begin Result:='data\'+RA3Folder+'\'+Number+'\' end;
+function RA3Root:string;
+begin Result:=ExtractFilePath(ParamStr(0))+RA3Relative end;
+function ValidNumber(const value:string):Boolean;
+var i:Integer;dir:string;
+begin
+ Result:=False;
+ if Length(value)<>5 then Exit;
+ for i:=1 to 5 do if not (value[i] in ['0'..'9']) then Exit;
+ dir:=ExtractFilePath(ParamStr(0))+'data\'+RA3Folder+'\'+value+'\';
+ Result:=FileExists(dir+'newcab\objects_data.txt') and DirectoryExists(dir+'newmodel')
+end;
+// The stock menu leaves the previous type for custom entries. A named
+// event lives only while the matching launcher has RA-3 selected.
+function LauncherSelected:Boolean;
+var ev:THandle;name:WideString;
+begin
+ name:='Local\ZDS_RA3_'+WideUpperCase(StringReplace(ExtractFilePath(ParamStr(0)),'\','/',[rfReplaceAll]));
+ ev:=OpenEventW(SYNCHRONIZE,False,PWideChar(name));
+ Result:=False;
+ if ev<>0 then try Result:=WaitForSingleObject(ev,0)=WAIT_OBJECT_0 finally CloseHandle(ev) end
+end;
 const TrainTypeAddr=$0538D93C;
 function MatchesGame:Boolean;
 begin
@@ -28,7 +60,7 @@ begin
     (PCardinal($00496D4C)^=$83EC8B55) and (PCardinal($0074B290)^=TrainTypeAddr)
 end;
 procedure PrepareRA3;
-var ini:TStringList;path,tmp:string;
+var ini:TStringList;path,tmp,num:string;legacy:Boolean;
 begin
  if matched or not SameText(ExtractFileName(ParamStr(0)),'Launcher.exe') then Exit;
  path:=ExtractFilePath(ParamStr(0))+'settings.ini';
@@ -36,7 +68,15 @@ begin
  ini:=TStringList.Create;
  try
    ini.LoadFromFile(path);
-   if not SameText(Trim(ini.Values['LocNum']),'RA3-01801') then Exit;
+   num:=Trim(ini.Values['LocNum']);
+   legacy:=SameText(Copy(num,1,4),'RA3-');
+   if legacy then Delete(num,1,4);
+   if not ValidNumber(num) then Exit;
+   if not legacy and (StrToIntDef(ini.Values['LocomotiveType'],0)=RA3Type) then begin
+     Number:=num;matched:=True;Exit
+   end;
+   if not legacy and not LauncherSelected then Exit;
+   Number:=num;
    ini.Values['LocomotiveType']:=IntToStr(RA3Type);
    ini.Values['LocNum']:=FleetNo;
    tmp:=path+'.ra3-'+IntToStr(GetCurrentProcessId)+'.tmp';
@@ -59,14 +99,16 @@ type TAddSwitch=procedure(id,state,key,positions,style,x,y:Integer;scale:Single;
 function RouteReady:Boolean;
 begin Result:=ready end;
 procedure InitializeRA3Route;
-const RACabPath:AnsiString='ra3\01801';
-var AddSwitch:TAddSwitch; AddGauge:TAddGauge;AddSection:TSection;id:Integer;
+var AddSwitch:TAddSwitch; AddGauge:TAddGauge;AddSection:TSection;id:Integer;cab:AnsiString;
 begin
  if ready or not IsRA3Session then Exit;
  if not MatchesGame or (PInteger(TrainTypeAddr)^<>RA3Type) then
     raise Exception.Create('RA3: incompatible ZDS route interface');
- // Shared instrument path and interlock (the string is a static Delphi literal).
- if PPointer($091D5D24)^=nil then PPointer($091D5D24)^:=Pointer(RACabPath);
+ // Expose a stable Delphi 7 literal, never a heap string owned by the DLL.
+ cab:=RA3Folder+'\'+Number;
+ CabLiteral.refs:=-1;CabLiteral.len:=Length(cab);
+ StrPLCopy(PAnsiChar(@CabLiteral.data[0]),cab,High(CabLiteral.data));
+ if PPointer($091D5D24)^=nil then PPointer($091D5D24)^:=@CabLiteral.data[0];
  AddSwitch:=TAddSwitch($46B990);
  AddSwitch(1505,0,Ord('N'),1,0,0,0,1.0,nil);
  PByte(PCardinal($07D22254)^+52*PCardinal($7498E4)^+48)^:=1;
@@ -135,7 +177,7 @@ begin
 end;
 var known,selected:Boolean;
 function SelectedRA3(id:Integer;const num:string):Boolean;
-begin Result:=(id=RA3Type) and (Trim(num)=FleetNo) end;
+begin Result:=(id=RA3Type) and (Number<>'') and (Trim(num)=Number) end;
 function IsRA3Session:Boolean;
 var ini:TStringList;path:string;
 begin

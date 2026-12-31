@@ -4,8 +4,8 @@ uses Windows,SysUtils,Classes,OpenGL,Variables,DMD_MultyMesh,EngineUtils,Math;
 type TWeatherChannel=(wcRain,wcSnow,wcFog,wcTemp);
 const WeatherMinC=-45; WeatherMaxC=50;
 procedure ResetCabWater;
-var RainAmount,SnowAmount,WeatherSeconds:Single;
-    RainClock:Double;
+var RainAmount,SnowAmount,WeatherSeconds,Downpour:Single;
+    RainClock,StormClock:Double;
 procedure BindRunoff(slot:Integer;wet,feed:Single);
 procedure BindParallelWipers(slot,cab:Integer;heelX,heelZ,tipX,tipZ,spacing:Single;wet:Boolean);
 function WindowWaterShader:AnsiString;
@@ -34,7 +34,8 @@ function InstructorOpen:Boolean;
 implementation
 uses DrawFunc2D, DrawFunc3D, RA3Physics, BoosterMegaRealism, KlubData, BoosterWorld;
 const BaseParticleCount=8192;
-      ExtraSnowCount=BaseParticleCount div 5;
+      SnowFieldCount=2*BaseParticleCount;
+      MaxParticleCount=3*BaseParticleCount;
 var snap,drawn:Boolean;lines:TStringList;tick,visible:Cardinal;folder:string;
     oldNative,rain,snow,seasonAir,glassAir:Integer;
     nativeSeen,menuRain,manualTemp,climateReady:Boolean;
@@ -46,7 +47,7 @@ var snap,drawn:Boolean;lines:TStringList;tick,visible:Cardinal;folder:string;
     fogLevel:Integer;
     seed:Cardinal=31377;
     snowPeak:Single;
-    drops:array[0..BaseParticleCount+ExtraSnowCount-1] of record x,y,z,f,sinPhase,cosPhase:Single end;
+    drops:array[0..MaxParticleCount-1] of record x,y,z,f,sinPhase,cosPhase:Single end;
     ready,frameOpen:Boolean;
     frameViewport:array[0..3] of GLint;
     frameTarget:GLint;
@@ -190,9 +191,15 @@ begin
  AdvanceShunterWiper;
  RainAmount:=RainAmount+(rain*0.01-RainAmount)*Min(1.0,dt*2);
  SnowAmount:=SnowAmount+(snow*0.01-SnowAmount)*Min(1.0,dt*2);
- RainClock:=RainClock+dt*Min(1.0,RainAmount+0.18*SnowAmount);
- // Fade in the extra flakes only at 100%. Keep the weather and glass inputs normalized.
- snowPeak:=snowPeak+(Ord(snow=100)-snowPeak)*Min(1.0,dt*2);
+ // Increase actual rainfall in the last 40% of the slider. Keep the
+ // normalized amount for sound, fog, cloud cover and temperature.
+ Downpour:=Sqr(EnsureRange((RainAmount-0.60)*2.5,0.0,1.0));
+ // Integrated exposure avoids a jump in droplet age when the slider moves.
+ StormClock:=StormClock+dt*Downpour;
+ RainClock:=RainClock+dt*(Min(1.0,RainAmount+0.18*SnowAmount)+0.78*Downpour);
+ // Same upper range as rain. Use the smoothed amount, including on pause
+ // and fade-out. Fog, glass and the headlight still use normalized snowfall.
+ snowPeak:=Sqr(EnsureRange((SnowAmount-0.60)*2.5,0.0,1.0));
  FogAmount:=FogAmount+(WeatherValue(wcFog)*0.01-FogAmount)*(1-Exp(-dt*2.7));
  if not RA3NumberSelected then begin
    liquid:=LiquidFraction(WeatherValue(wcTemp));
@@ -546,10 +553,29 @@ begin
  glUseProgram(0);glEnable(GL_DEPTH_TEST)
 end;
 
-function ParticleCount(isSnow:Boolean):Integer;
+// Daylight lifts streaks against the pale sky. Do not brighten the
+// headlight cone at night. Limit the extra exposure when moving fast.
+procedure RainOptics(speed,day:Single;out gain,shutter,tail:Single);
 begin
- if isSnow then Result:=Round(BaseParticleCount*SnowAmount+ExtraSnowCount*snowPeak)
- else Result:=Round(BaseParticleCount*RainAmount)
+ gain:=1+(0.50+0.52*day)*Downpour;
+ shutter:=Downpour/(1+Abs(speed)*0.07);
+ tail:=0.018+0.082*day*Downpour
+end;
+
+function ParticleCount(isSnow:Boolean):Integer;
+const extra=MaxParticleCount-BaseParticleCount;
+begin
+ if isSnow then Result:=Round(BaseParticleCount*SnowAmount+extra*snowPeak)
+ else Result:=Round(BaseParticleCount*RainAmount+extra*Downpour)
+end;
+
+// Share flake size, opacity and drift between both render paths. Change
+// drift amplitude, not the clock, so a moving slider cannot teleport flakes.
+procedure SnowOptics(day:Single;out size,gain,drift:Single);
+begin
+ size:=1+0.22*snowPeak;
+ gain:=1+(0.10+0.24*day)*snowPeak;
+ drift:=1+0.48*snowPeak
 end;
 
 function NextLightCell(const m:array of Single;useBasis:Boolean):Single;
@@ -609,7 +635,8 @@ var m,p:array[0..15] of Single;pr,active,i,j,n,target,mode:Integer;
     vp:array[0..3] of GLint;
     mask:array[0..3] of GLboolean;
     a,b,c,x,y,z,f,intensity,u,v,w,l,dx,dy,dz,r,t,day,haze,sx,cx,sy,cy,lit:Single;
-    useBasis:Boolean;cell:Integer;offset:Single;
+    useBasis,localRain,localSnow:Boolean;cell:Integer;offset,shutter,rainGain,rainTail:Single;
+    flakeSize,flakeGain,drift:Single;
 begin
  if drawn or not frameOpen then Exit;
  if (RainAmount<0.001) and (SnowAmount<0.001) and (FogAmount<0.001) and (extras=0) and (dusk<0.001) then Exit;
@@ -665,9 +692,11 @@ begin
    if DrawParticleField(m,useBasis,speed,day,t) then begin drawn:=True;Exit end;
    // Compatibility path for older drivers. Use the same seeds and optics.
    // Factor the common time term out of the per-flake wind oscillation.
-   sx:=0.38*Sin(t*1.6);cx:=0.38*Cos(t*1.6);
-   sy:=0.25*Sin(t*1.3);cy:=0.25*Cos(t*1.3);
+   SnowOptics(day,flakeSize,flakeGain,drift);
+   sx:=drift*0.38*Sin(t*1.6);cx:=drift*0.38*Cos(t*1.6);
+   sy:=drift*0.25*Sin(t*1.3);cy:=drift*0.25*Cos(t*1.3);
    offset:=NextLightCell(m,useBasis);
+   RainOptics(speed,day,rainGain,shutter,rainTail);
    for j:=0 to 1 do begin
      intensity:=RainAmount;if j=1 then intensity:=SnowAmount;
      if intensity<0.001 then Continue;
@@ -677,9 +706,20 @@ begin
        f:=drops[i].f;
        if j=0 then begin l:=7+3*f;dx:=0.75;dy:=-speed;dz:=-l end
        else begin l:=0.72+1.4*f;dx:=1.15;dy:=-speed;dz:=-l end;
-       a:=(Wrap(drops[i].x+t*dx/26)-0.5)*26;
-       b:=(Wrap(drops[i].y-travel)-0.5)*34+cell*offset;
-       c:=(Wrap(drops[i].z-t*l/14)-0.5)*14;
+       localRain:=(j=0) and (i>=BaseParticleCount);
+       localSnow:=(j=1) and (i>=SnowFieldCount);
+       if (localRain or localSnow) and (cell<>0) then Break;
+       if localRain or localSnow then begin
+         if localRain then dx:=0.55+0.65*f;
+         a:=(Wrap(drops[i].x+t*dx/13)-0.5)*13;
+         b:=(Wrap(drops[i].y-2*travel)-0.5)*17;
+         if localSnow then c:=(Wrap(drops[i].z-t*l/14)-0.5)*14
+         else c:=(Wrap(drops[i].z-t*l/7)-0.5)*7
+       end else begin
+         a:=(Wrap(drops[i].x+t*dx/26)-0.5)*26;
+         b:=(Wrap(drops[i].y-travel)-0.5)*34+cell*offset;
+         c:=(Wrap(drops[i].z-t*l/14)-0.5)*14
+       end;
        if j=1 then begin
          a:=a+sx*drops[i].cosPhase+cx*drops[i].sinPhase;
          b:=b+cy*drops[i].cosPhase-sy*drops[i].sinPhase
@@ -691,16 +731,20 @@ begin
        lit:=ParticleLight(x,y,z,day);
        if cell=0 then r:=Max(0.0,1+z/19) else r:=0;
        r:=Min(1.0,(-z-1.95)*1.6)*(0.55+0.45*f)*(r*(0.32+0.68*day)+1.14*lit*Max(0.0,1+z/34));
+       if localRain then r:=r*Min(1.0,Max(0.0,(8.5+z)*0.25));
+       if localSnow then r:=r*EnsureRange((35-Sqr(a)-Sqr(b)-Sqr(c))*0.04,0.0,1.0);
        if r<0.0005 then Continue;
        if j=0 then begin
          if useBasis then begin
            u:=dx*m[0]+dy*m[4]+dz*m[8];v:=dx*m[1]+dy*m[5]+dz*m[9];w:=dx*m[2]+dy*m[6]+dz*m[10]
          end else begin u:=dx;v:=dz;w:=-dy end;
-         glColor4f(0.77+0.23*lit,0.86+0.095*lit,0.94-0.085*lit,0.018*r);glVertex3f(x,y,z);
-         glColor4f(0.84+0.16*lit,0.91+0.045*lit,1-0.145*lit,0.59*r);glVertex3f(x+u*0.014,y+v*0.014,z+w*0.014)
+         l:=0.014+shutter*(0.003+0.007*f);
+         r:=r*rainGain;
+         glColor4f(0.77+0.23*lit,0.86+0.095*lit,0.94-0.085*lit,rainTail*r);glVertex3f(x,y,z);
+         glColor4f(0.84+0.16*lit,0.91+0.045*lit,1-0.145*lit,0.59*r);glVertex3f(x+u*l,y+v*l,z+w*l)
        end else begin
-         l:=0.012+0.018*f;
-         glColor4f(0.95+0.05*lit,0.97-0.015*lit,1-0.145*lit,Min(1.0,1.55*r));
+         l:=(0.012+0.018*f)*flakeSize;
+         glColor4f(0.95+0.05*lit,0.97-0.015*lit,1-0.145*lit,Min(1.0,1.55*r*flakeGain));
          glTexCoord2f(0,0);glVertex3f(x-l,y-l,z);
          glTexCoord2f(1,0);glVertex3f(x+l,y-l,z);
          glTexCoord2f(1,1);glVertex3f(x+l,y+l,z);

@@ -45,6 +45,27 @@ class RA3Launcher {
     // extra RA-3 entry is selected; the underlying stock images stay intact.
     static IntPtr menu;
     static Preview preview;
+    static string previewNumber;
+    static EventWaitHandle selection;
+    static bool Valid(string s) {
+        if(s.Length!=5)return false;
+        foreach(char c in s)if(c<'0'||c>'9')return false;
+        return true;
+    }
+    static string Folder(string number) {
+        return Path.Combine(root,"data","ra-3",number);
+    }
+    static List<string> Liveries(){
+        var result=new List<string>();
+        string path=Folder("");
+        if(Directory.Exists(path))foreach(string dir in Directory.GetDirectories(path)){
+            string name=Path.GetFileName(dir);
+            if(Valid(name)&&File.Exists(Path.Combine(dir,"newcab","objects_data.txt"))&&
+               Directory.Exists(Path.Combine(dir,"newmodel")))result.Add(name);
+        }
+        result.Sort(StringComparer.Ordinal);
+        return result;
+    }
     [DllImport(U)] static extern bool GetClientRect(IntPtr h,out Rect r);
     sealed class Preview : System.Windows.Forms.Control {
         readonly IntPtr host;
@@ -81,13 +102,16 @@ class RA3Launcher {
         preview.Dispose();preview=null;
         if(IsWindow(menu))InvalidateRect(menu,Z,true);
     }
-    static void UpdatePreview(bool selected){
+    static void UpdatePreview(bool selected,string number){
         if(!selected){ClearPreview();return;}
-        if(preview!=null && preview.IsHandleCreated && IsWindow(preview.Handle))return;
+        if(!Valid(number)){ClearPreview();return;}
+        if(previewNumber==number && preview!=null && preview.IsHandleCreated && IsWindow(preview.Handle))return;
+        previewNumber=number;
         ClearPreview();
         Rect r;
         if(!GetClientRect(menu,out r)||r.r<100)return;
-        string path=Path.Combine(root,"logo_ra3.jpg");
+        string path=Path.Combine(Folder(number),"preview.jpg");
+        if(!File.Exists(path))path=Path.Combine(root,"logo_ra3.jpg");
         if(!File.Exists(path))return;
         try {
             preview=new Preview(menu,path,r.r);
@@ -126,26 +150,32 @@ class RA3Launcher {
         }
         return num!=Z;
     }
-    static void SelectRA(){
-        // ZDS 55.008 remembers the previous enum for custom entries. Send a unique
-        // vehicle identifier; the engine resolves it before creating the train.
+    static void SelectRA(string saved){
+        var items=Liveries();
+        if(items.Count==0)throw new Exception(@"RA-3: нет комплектов в data\ra-3. Проверьте папку 01801.");
         Msg(type,11);Msg(num,11);
         try {
             Msg(type,0x14e,ra);
             Msg(num,0x14b);
-            int i=SendMessage(num,0x143,0,"RA3-01801");
-            if(i>=0)Choose(num,i);
+            foreach(string name in items)SendMessage(num,0x143,0,name);
+            int selected=Find(num,saved);
+            if(selected<0)selected=Find(num,"01801");
+            selection.Set();
+            Choose(num,Math.Max(0,selected));
         } finally {Msg(type,11,1);Msg(num,11,1);InvalidateRect(type,Z,true);InvalidateRect(num,Z,true);}
     }
     [DllImport(U)] static extern bool InvalidateRect(IntPtr h,IntPtr rect,bool erase);
-    static bool SavedRA(){
-        string path=Path.Combine(root,"settings.ini");
-        if(!File.Exists(path))return false;
+    static string SavedRA(){
+        string path=Path.Combine(root,"settings.ini"),id="",number="";
+        if(!File.Exists(path))return "";
         foreach(string line in File.ReadAllLines(path,Encoding.Default)){
             string s=line.Trim();
-            if(s=="LocNum=RA3-01801"||s=="LocNum=01801")return true;
+            if(s.StartsWith("LocNum=",StringComparison.OrdinalIgnoreCase))number=s.Substring(7).Trim();
+            if(s.StartsWith("LocomotiveType=",StringComparison.OrdinalIgnoreCase))id=s.Substring(15).Trim();
         }
-        return false;
+        if(number.StartsWith("RA3-",StringComparison.OrdinalIgnoreCase))number=number.Substring(4);
+        else if(id!="180301")return "";
+        return Valid(number)?number:"";
     }
     static void Run(){
         string exe=Path.Combine(root,"zdsimulator.exe");
@@ -154,6 +184,9 @@ class RA3Launcher {
             try{if(String.Equals(p.MainModule.FileName,exe,StringComparison.OrdinalIgnoreCase)){app=p;break;}}catch(System.ComponentModel.Win32Exception){}
         }
         if(app==null)app=Process.Start(new ProcessStartInfo(exe){WorkingDirectory=root});
+        selection=new EventWaitHandle(false,EventResetMode.ManualReset,
+            @"Local\ZDS_RA3_"+root.Replace('\\','/').ToUpperInvariant());
+        string saved=SavedRA();
         int last=-2,tries=0;
         while(!app.WaitForExit(45)){
             System.Windows.Forms.Application.DoEvents();
@@ -166,11 +199,18 @@ class RA3Launcher {
             }
             int i=Msg(type,0x147);
             if(Msg(type,0x157)!=0)continue;
-            if(i==last){UpdatePreview(i==ra);continue;}
-            if(i==ra||(last<0&&SavedRA()&&(i<0||Msg(num,0x147)<0||Item(num,Msg(num,0x147))=="01801"))){
-                SelectRA();last=ra;UpdatePreview(true);
+            if(i==last){
+                if(i==ra){
+                    string current=Item(num,Msg(num,0x147));
+                    if(Valid(current))saved=current;
+                    else if(Msg(num,0x157)==0)SelectRA(saved);
+                }
+                UpdatePreview(i==ra,saved);continue;
+            }
+            if(i==ra||(last<0&&saved!=""&&(i<0||Msg(num,0x147)<0||Item(num,Msg(num,0x147))==saved))){
+                SelectRA(saved);last=ra;saved=Item(num,Msg(num,0x147));UpdatePreview(true,saved);
             }else{
-                ClearPreview();last=i;
+                selection.Reset();ClearPreview();last=i;
             }
         }
     }
@@ -179,7 +219,7 @@ class RA3Launcher {
         bool first;
         using(var mutex=new Mutex(true,@"Local\ZDS55008_RA3_Native_"+root.ToUpperInvariant().GetHashCode().ToString("X8"),out first)){
             if(!first)return;
-            try{Run();}catch(Exception e){MessageBox(Z,e.Message,"ZDS RA-3",16);}finally{ClearPreview();}
+            try{Run();}catch(Exception e){MessageBox(Z,e.Message,"ZDS RA-3",16);}finally{if(selection!=null)selection.Dispose();ClearPreview();}
         }
     }
 }

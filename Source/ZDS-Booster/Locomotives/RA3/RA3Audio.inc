@@ -53,7 +53,7 @@ begin
         and Assigned(AudioFree) then begin
         AudioOwned:=AudioInit(-1,44100,0,0,nil);
         if AudioOwned or (AudioDevice<>$FFFFFFFF) then begin
-          cnt:=BuildBank(folder+'ra3\sounds\');
+          cnt:=BuildBank(RA3Root+'sounds\');
           NewCabLog(Format('RA3 stereo sources %d/%d',[cnt,LastClip]));
           MixStream:=AudioStream(MixRate,2,0,@RA3StreamProc,nil);
           if MixStream<>0 then begin

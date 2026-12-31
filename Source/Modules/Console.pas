@@ -58,7 +58,7 @@ function  GetLastComParam : string; stdcall;
 function  OnBack : string;
 
 implementation
-uses EngineCore;
+uses EngineCore, RA3Session, RA3Physics;
 
 procedure ComList;
 var i : integer;
@@ -216,7 +216,11 @@ try
     if (strtoint(GetValue)>Commands[a].MaxValue) or  (strtoint(GetValue)<Commands[a].MinValue) then
     AddStringToConsole('Value may vary from '+inttostr(Commands[a].MinValue)+' up to '+inttostr(Commands[a].MaxValue)+'.')
     else begin
-    integer(Commands[a].value^) := strtoint(GetValue);
+    // In 55.008 speed is a one-shot native value. The independent
+    // railcar publishes its own signed velocity after integration.
+    if SameText(Commands[a].Name,'speed') and IsRA3Session then
+      RequestRA3Speed(StrToInt(GetValue))
+    else integer(Commands[a].value^) := strtoint(GetValue);
     AddStringToConsole(CurentString);
     end;
 except
@@ -263,19 +267,19 @@ begin
 
  if KeyWait>1000 then KeyWait:=14;
 
-  if (IsKeyPressed(13)) and (KeyWait>10) then //Enter
+  if (ConsoleKeyPressed(13)) and (KeyWait>10) then //Enter
   begin
   KeyWait:=0;
   if CurentString<>'' then OnEnter;
   end;
 
-  if (IsKeyPressed(9)) and (KeyWait>10) then //Tab
+  if (ConsoleKeyPressed(9)) and (KeyWait>10) then //Tab
   begin
   KeyWait:=0;
   OnTab;
   end;
 
-  if (IsKeyPressed(38)) and (KeyWait>10) then //Up
+  if (ConsoleKeyPressed(38)) and (KeyWait>10) then //Up
   begin
   KeyWait:=0;
   if LastCom<>'' then CurentString:=LastCom;

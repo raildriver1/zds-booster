@@ -22,7 +22,7 @@ var lines:TStringList; route,s:string; i,j,start,first,last:Integer;
  end;
 begin
  DestList:=TStringList.Create;
- DestList.Add('ÐÀ3 018');DestIndex:=0;
+ DestList.Add('ÐÀ3 '+Copy(FleetNo,1,3));DestIndex:=0;
  lines:=TStringList.Create;
  try
   if not FileExists('settings.ini') then Exit;
@@ -36,12 +36,35 @@ begin
    j:=PopNumber(s);if (j<0) or (s='') then Continue;
    if first<0 then first:=j;
    last:=j;
+   s:=StringReplace(s,'_',' ',[rfReplaceAll]);
    if DestList.IndexOf(s)<0 then DestList.Add(s)
   end;
   if DestList.Count>1 then begin
    if Abs(start-first)<Abs(start-last) then DestIndex:=DestList.Count-1 else DestIndex:=1
   end
  finally lines.Free end
+end;
+
+// One list and selected index for the menu, keyboard and both signs.
+function RA3DestinationCount:Integer;
+begin
+  Result:=0;
+  if not RA3NumberSelected then Exit;
+  if DestList=nil then LoadDestinations;
+  Result:=DestList.Count
+end;
+function RA3DestinationName(index:Integer):string;
+begin
+  Result:='';
+  if (index>=0) and (index<RA3DestinationCount) then Result:=DestList[index]
+end;
+function RA3DestinationIndex:Integer;
+begin
+  if RA3DestinationCount>0 then Result:=DestIndex else Result:=-1
+end;
+procedure RA3SelectDestination(index:Integer);
+begin
+  if (index>=0) and (index<RA3DestinationCount) then DestIndex:=index
 end;
 
 procedure UpdateFrontSign;

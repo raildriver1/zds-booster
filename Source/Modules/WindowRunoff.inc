@@ -5,7 +5,7 @@ const
   RunW=1024; RunH=512; RunHz=75;
   // Shared by pane impacts, seal runoff and the two fine spray layers.
   PaneRainPercent=135;
-  DropCapacity=(768*PaneRainPercent+99) div 100;
+  DropCapacity=(1280*PaneRainPercent+99) div 100;
   BinW=RunW div 16; BinH=RunH div 16;
 type
   TRunDrop=record
@@ -24,7 +24,7 @@ var
   runSeed:Cardinal=145733;
   runTex:GLuint;
   runSlot:Integer;
-  runLast,runDebt,runBirths:Double;
+  runLast,runDebt,runBirths,retained:Double;
   runActive:Boolean;
 
 function RunRand:Single;
@@ -38,13 +38,18 @@ end;
 // Keep only occupied texels in the evaporation list. Never replay each
 // drop's whole path on the CPU when drawing a new frame.
 procedure Evaporate;
-var i,k,p:Integer;
+var i,k,p,loss:Integer;
 begin
+  // Water running down from the seal keeps the existing tracks wet.
+  // Distribute fractional evaporation over the fixed simulation steps.
+  loss:=2;
+  retained:=retained+0.88*Downpour;
+  if retained>=1 then begin retained:=retained-1;loss:=1 end;
   k:=0;
   for i:=0 to trailCount-1 do begin
     p:=trailIndex[i];
-    if trail[p]>2 then begin
-      Dec(trail[p],2);
+    if trail[p]>loss then begin
+      Dec(trail[p],loss);
       trailIndex[k]:=p;Inc(k)
     end else trail[p]:=0
   end;
@@ -75,7 +80,7 @@ var i,j,u,v,bx,by,n:Integer; size,dx,dy,distance2,total,pull,r,prevX,prevY,neck,
     other:^TRunDrop;
 begin
   Evaporate;
-  runBirths:=runBirths+step*(34+190*feed)*feed*(PaneRainPercent/100.0);
+  runBirths:=runBirths+step*(34+190*feed)*feed*(PaneRainPercent/100.0)*(1+0.60*Downpour);
   while runBirths>=1 do begin
     runBirths:=runBirths-1;
     for i:=1 to High(runDrops) do begin
@@ -89,10 +94,10 @@ begin
       // elsewhere cling to the pane until a contact or a short slip.
       phase:=RunRand*6.2831853;adhesion:=0.84+RunRand*0.36;
       mass:=0.12+0.53*RunRand;
-      fromSeal:=RunRand<0.027*feed;
+      fromSeal:=RunRand<(0.027+0.112*Downpour)*feed;
       if fromSeal then begin
         y:=RunH-1;mass:=1.9+0.68*RunRand;life:=5.4
-      end else if RunRand<0.047*feed then mass:=1.02+0.39*RunRand
+      end else if RunRand<(0.047+0.082*Downpour)*feed then mass:=1.02+0.39*RunRand
     end
   end;
   FillChar(bins,SizeOf(bins),0);
@@ -115,13 +120,13 @@ begin
       if (x<0) or (x>=RunW) or (y<0) then begin mass:=0;Continue end;
       if speed>9 then begin
         if fromSeal then begin
-          r:=0.88+0.55*neck+0.12*mass;
+          r:=0.88+0.55*neck+0.12*mass+(0.42+0.94*neck)*Downpour;
           h:=72+68*neck+30*mass;
           mass:=mass-(prevY-y)*0.0014
         end else begin
           // A sliding bead deposits a faint, discontinuous film. Once it
           // has shed enough volume the contact line pins again.
-          r:=0.79+0.48*neck;
+          r:=0.79+0.48*neck+0.32*Downpour;
           h:=(20+64*neck)*Min(1.0,speed/38);
           mass:=mass-(prevY-y)*0.0105
         end;
@@ -207,7 +212,7 @@ begin
   changed:=not runActive or (elapsed>0.5) or (elapsed<0);
   if changed then begin
     FillChar(runDrops,SizeOf(runDrops),0);
-    FillChar(trail,SizeOf(trail),0);trailCount:=0;runBirths:=0;runDebt:=0;
+    FillChar(trail,SizeOf(trail),0);trailCount:=0;runBirths:=0;runDebt:=0;retained:=0;
     runActive:=True
   end;
   runDebt:=runDebt+EnsureRange(elapsed,0.0,0.08)*RunHz;
@@ -224,7 +229,8 @@ function WindowWaterShader:AnsiString;
 begin
   Result:=
     'uniform sampler2D runoffMap;'#10+
-    'uniform float rainClock;'#10+
+    '// Wipe clock, peak intensity, integrated downpour time.'#10+
+    'uniform vec3 rainState;'#10+
     ''#10+
     '// The two halves store the last blade contact on opposite cab ends.'#10+
     '// Measure replenishment by incident rain, not elapsed wall time.'#10+
@@ -232,7 +238,7 @@ begin
     '  vec2 uv=vec2(.5+pane.x*.25,pane.y*.2);'#10+
     '  if(uv.y<=0. || uv.y>=.5 || uv.x<=0. || uv.x>=1.)return 100.;'#10+
     '  float last=texture(stamps,uv+vec2(0.,endOffset)).r;'#10+
-    '  return last>0.?max(0.,rainClock+1.-last):100.;'#10+
+    '  return last>0.?max(0.,rainState.x+1.-last):100.;'#10+
     '}'#10+
     ''#10+
     'vec3 beads(vec2 uv,float freq,float t,float wet,float pixel){'#10+
@@ -243,13 +249,13 @@ begin
     '  p.y+=hash(vec2(floor(p.x),11.2))*19.;'#10+
     '  vec2 id=floor(p);'#10+
     '  float seed=hash(id);'#10+
-    '  float cycle=t*(.095+seed*.12)+hash(id+8.)*13.;'#10+
+    '  float cycle=(t+rainState.z*1.65)*(.095+seed*.12)+hash(id+8.)*13.;'#10+
     '  float age=fract(cycle);'#10+
     '  float a=hash(id+floor(cycle));'#10+
     '  float gate=smoothstep(0.,.06,age)*(1.-smoothstep(.78,1.,age))*smoothstep(a,a+.12,wet*.99);'#10+
     '  if(gate<=0.)return vec3(0.);'#10+
     '  float size=hash(id+3.);'#10+
-    '  float radius=pitchScale*mix(.039,.194,size*size)*sqrt(gate);'#10+
+    '  float radius=pitchScale*mix(.039,.194,size*size)*sqrt(gate)*(1.+.42*rainState.y);'#10+
     '  vec2 q=fract(p)-.5+(vec2(seed,hash(id+5.))-.5)*(.81-2.*radius);'#10+
     '  q.x+=q.y*(seed-.5)*.28;'#10+
     '  q.y*=.93+.17*a;'#10+
@@ -264,7 +270,10 @@ begin
     '  // Fine spray reforms first. Large drops need more time to accumulate.'#10+
     '  float fresh=wet*smoothstep(.09,1.95,age);'#10+
     '  vec3 d=beads(xy,49.,t,fresh,pixel)+.52*beads(xy+6.32,97.,t,fresh*.89,pixel);'#10+
-    '  float flow=wet*smoothstep(.50,2.55,age)*(1.-smoothstep(.005,.023,pixel));'#10+
+    '  float closePane=1.-smoothstep(.005,.023,pixel);'#10+
+    '  float spray=rainState.y*closePane;'#10+
+    '  if(spray>.005)d+=.62*spray*beads(xy+vec2(.73,.18),74.,t,wet*smoothstep(.09,1.18,age),pixel);'#10+
+    '  float flow=wet*smoothstep(.50,2.55,age)*closePane;'#10+
     '  if(flow>.004){'#10+
     '    vec2 uv=xy*vec2(.390625,.78125)+vec2(.5,.01);'#10+
     '    vec2 e=vec2(.0009765625,.001953125);'#10+

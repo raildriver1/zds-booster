@@ -426,7 +426,7 @@ fbo_w, fbo_h, fbo_z : cardinal;
 fbo2 : cardinal;
 
 implementation
-uses RA3Session, Advanced3D, DrawFunc2D, RA3, CheatMenu, BoosterKPD3Runtime, BoosterBLOKRuntime,
+uses RA3Session, Console, Advanced3D, DrawFunc2D, RA3, CheatMenu, BoosterKPD3Runtime, BoosterBLOKRuntime,
      BoosterPrimitives, BoosterKPD3Display, BoosterKLUB, BoosterTrafficRuntime,
      BoosterStationRuntime, BoosterCHS7, BoosterCHS8, BoosterED4M, BoosterVL85, WeatherFX, FreecamWorldAnchor;
 
@@ -1283,7 +1283,7 @@ begin
         end;
       end;
       RA3NumberSelected := IsRA3Session and SelectedRA3(LocomotiveType,LocNum);
-      if RA3NumberSelected then AddToLogFile(EngineLog,'RA3 selector: native 01801');
+      if RA3NumberSelected then AddToLogFile(EngineLog,'RA3 selector: native '+FleetNo);
       CloseFile(f);
       AddToLogFile(EngineLog, 'settings.ini успешно прочитан');
     except
@@ -1322,7 +1322,7 @@ begin
   currentLocType := GetLocomotiveTypeFromMemory;
   AddToLogFile(EngineLog, 'Тип локомотива из памяти: ' + IntToStr(currentLocType));
   
-  if RA3NumberSelected then locFolder:='ra3' else locFolder := GetLocomotiveFolder(LocomotiveType);
+  if RA3NumberSelected then locFolder:=RA3Folder else locFolder := GetLocomotiveFolder(LocomotiveType);
   AddToLogFile(EngineLog, 'Папка локомотива: ' + locFolder);
   
   directoryPath := 'data\' + locFolder + '\' + LocNum + '\';
@@ -4261,17 +4261,17 @@ begin
  // Native 55.008 still requests legacy cab shells and gauges. All
  // visible RA3 controls are drawn by the DMU renderer. Keep custom
  // assets and subdirectories (BLOK, RailDriver, etc.) untouched.
- if (ExtractFilePath(name)='data\ra3\01801\') and not FileExists(path) then begin
+ if (SameText(ExtractFilePath(name),RA3Relative) or SameText(ExtractFilePath(name),RA3Root)) and not FileExists(path) then begin
    target:=ExtractFileExt(name);
    if (target='.dmd') or (target='.bmp') or (target='.tga') then begin
-     target:='data\ra3\empty'+target;
+     target:=RA3Relative+'empty'+target;
      if FileExists(target) then Result:=target
    end;
    
    Exit
  end;
  if Pos('data\pass_wags\',name)>0 then begin
-  target:='data\pass_wags\RA3_018\'+ExtractFileName(name);
+  target:=RA3Relative+'pass_wags\'+ExtractFileName(name);
   if FileExists(target) then Result:=target;
   Exit
  end;
@@ -5824,6 +5824,7 @@ begin
   
   // ===== РУЧНОЕ УПРАВЛЕНИЕ (Alt + X) =====
   // Проверяем фокус окна — иначе Alt+X сработает даже когда игра свёрнута
+  if ConsoleDraw then begin FreecamLastTick:=0;Exit end;
   if not IsKeyPressed(88) then CameraChordHeld:=False;
   if (GetForegroundWindow=h_Wnd) and IsKeyPressed(88) and
      (GetAsyncKeyState(VK_MENU)<0) and (GetAsyncKeyState(VK_SHIFT)<0) and
@@ -5936,7 +5937,7 @@ begin
   end;
 
   // ===== ЕСЛИ ФРИКАМ НЕ ВКЛЮЧЕН, ВЫХОДИМ =====
-  if not FreecamEnabled then begin FreecamLastTick:=0;Exit end;
+  if not FreecamEnabled or ConsoleDraw then begin FreecamLastTick:=0;Exit end;
 
   // Игнорируем клавиши движения, если окно игры не в фокусе
   // (иначе, печатая в другом окне, Space/WASD поднимают/двигают камеру)

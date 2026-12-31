@@ -1,4 +1,4 @@
-function MotionDir:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\motion018\' end;
+function MotionDir:string; begin Result:=RA3Root+'motion018\' end;
 type TDoorMotion=record
   l,r,sl,sr,outL,outR,sideL,sideR:Double
 end;

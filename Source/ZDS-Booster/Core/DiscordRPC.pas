@@ -358,7 +358,7 @@ begin
     
     if LocType > 0 then
     begin
-      if RA3NumberSelected then LocName:='RA-3 01801' else LocName := GetLocomotiveName(LocType);
+      if RA3NumberSelected then LocName:='RA-3 '+GetLocNum else LocName := GetLocomotiveName(LocType);
       State := 'Driving ' + LocName;  // Используем английский
       Details := 'ZDSimulator';
     end

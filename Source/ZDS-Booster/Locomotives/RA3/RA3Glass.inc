@@ -14,7 +14,7 @@ begin
  filmTime:=WeatherSeconds;
  ambient:=WeatherValue(wcTemp);
  v:=Min(1.0,Abs(ReadSpeedKPH)/100);
- amount:=Min(1.0,RainAmount*(0.78+v*0.9)+0.18*SnowAmount);
+ amount:=Min(1.0,RainAmount*(0.78+v*0.9+0.22*Downpour)+0.18*SnowAmount);
  if (WasherUntil<>0) and (Integer(WasherUntil-GetTickCount)>0) then begin
    RainClock:=RainClock+dt*Max(0.0,1-RainAmount-0.18*SnowAmount);amount:=1
  end;
@@ -241,7 +241,7 @@ begin
    glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_CUBE_MAP,worldCube);
    glUseProgram(programID);
     PU(programID,'runoffMap',2);
-    glUniform1f(glGetUniformLocation(programID,'rainClock'),RainClock);
+    glUniform3f(glGetUniformLocation(programID,'rainState'),RainClock,Downpour,StormClock);
    PU(programID,'background',4);PU(programID,'film',3);
    PU(programID,'insideEnv',6);PU(programID,'outsideEnv',7);
    glUniformMatrix4fv(glGetUniformLocation(programID,'view'),1,False,@v[0]);

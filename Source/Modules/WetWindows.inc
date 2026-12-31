@@ -5,7 +5,7 @@ var
   wetProgram,wetImage:GLuint;
   wetW,wetH:Integer;
   wetUnavailable:Boolean;
-  locationClock,locationRunoff:GLint;
+  locationRain,locationRunoff:GLint;
   locationImage,locationGlass,locationWet,locationOrigin:GLint;
   locationEnds,locationMask,locationWiping,locationLayout:GLint;
 
@@ -94,7 +94,7 @@ begin
       AddToLogFile(EngineLog,'Weather: native glass shader unavailable');
       Exit
     end;
-    locationClock:=glGetUniformLocation(wetProgram,'rainClock');
+    locationRain:=glGetUniformLocation(wetProgram,'rainState');
     locationRunoff:=glGetUniformLocation(wetProgram,'runoffMap');
     locationImage:=glGetUniformLocation(wetProgram,'imageRGB');
     locationGlass:=glGetUniformLocation(wetProgram,'glassTex');
@@ -176,7 +176,7 @@ begin
     glUniform1i(locationMask,2);
     glUniform1i(locationWiping,Ord(BindWipers(Mesh,mv,lowY,highY)));
     BindRunoff(3,glassWater,RainAmount+0.18*SnowAmount);
-    glUniform1i(locationRunoff,3);glUniform1f(locationClock,RainClock);
+    glUniform1i(locationRunoff,3);glUniform3f(locationRain,RainClock,Downpour,StormClock);
     glActiveTexture(GL_TEXTURE0+1);
     glUniform2f(locationWet,WeatherSeconds,glassWater);
     glUniform2f(locationOrigin,vp[0],vp[1]);

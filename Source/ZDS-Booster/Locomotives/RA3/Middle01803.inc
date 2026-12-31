@@ -1,7 +1,7 @@
 type TMiddlePart=record model,texture,kind,motionGroup:Integer;x,y,z:Single end;
 var midParts:array of TMiddlePart;
 function LoadMiddle01803:Boolean;
-function root:string; begin Result:=ExtractFilePath(ParamStr(0))+'ra3\middle01803\' end;
+function root:string; begin Result:=RA3Root+'middle01803\' end;
 var fileIn:TextFile;i,m,k,x,y,z:Integer;path:string;
 begin
  Result:=False;

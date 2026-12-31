@@ -91,6 +91,14 @@ begin
   Assert((Nodes[1].TC[0]<0.1) and (Nodes[2].TC[0]<0.1) and (host>0.1));
   Integrating:=False;host:=12;ApplyRailForce(0.001);
   Assert(Abs(host-12)<0.01);
+  x:=CarState[0].Travel;
+  RequestRA3Speed(100);ApplyRailForce(0.001);
+  Assert((CarState[0].Travel>x) and (Abs(host*3.6-100)<0.1));
+  for i:=0 to TrainLast do Assert(Abs(CarState[i].Axle[3].Rim-host)<0.1);
+  Assert(not SpeedPending);
+  RequestRA3Speed(-30);ApplyRailForce(0.001);Assert(Abs(host*3.6+30)<0.1);
+  RequestRA3Speed(0);ApplyRailForce(0.001);Assert(Abs(host)<0.01);
+  writeln('PASS speed 100/-30/0, preserve travel, synchronize axles');
   writeln('PASS parked start, HUD, instructor 30, release, running start');
   writeln('PASS SA3, independent traction, braking, rear-only descent, axle slip, rupture, roll')
 end.

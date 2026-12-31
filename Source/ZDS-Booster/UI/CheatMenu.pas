@@ -221,7 +221,7 @@ implementation
 
 uses
   EngineCore, CameraUnlock, FreecamWorldAnchor, CustomImages3D, // EngineCore только в implementation — иначе circular reference
-  BoosterConfigText, BoosterDraw2D, BoosterMegaRealism, RA3PA, WeatherFX;
+  BoosterConfigText, BoosterDraw2D, BoosterMegaRealism, RA3PA, WeatherFX, RA3;
 
 const
   FREECAM_CONTROL_COUNT = 2;
@@ -1582,9 +1582,6 @@ var
 const
   LOCO_CHECK_INTERVAL = 2000; // 2 секунды между проверками смены локо
 
-// Резолв папки локомотива: учитываем РА3, у которого LocNum содержит "RA3"
-// и который не зашит в GetLocomotiveFolder (там case по числовому типу).
-// Все остальные кабины — берём папку через GetLocomotiveFolder(GetLocomotiveTypeFromMemory).
 function ResolveLocoFolder(const Num: string): string;
 var
   LocType: Integer;
@@ -1598,9 +1595,6 @@ begin
   if Result = '' then Result := 'unknown';
 end;
 
-// Нормализуем номер для использования как имя папки. Поддерживает РА3 (например
-// "RA3-068" > "RA3-068") — оставляем как есть, иначе используем как есть с
-// fallback "000" если пусто.
 function ResolveLocoNumber: string;
 begin
   try
@@ -1630,8 +1624,6 @@ var
   Folder, Num: string;
 begin
   // Формат пути: data\<loc_name>\<loc_number>\raildriver\custom_texts.cfg
-  //   <loc_name>   — папка локомотива (ra3, chs7, vl80t, ...). Для РА3 жёстко
-  //                  ставим 'ra3' — у неё нет числового LocomotiveType.
   //   <loc_number> — номер из settings.ini (LocNum), нормализован до непустой строки.
   //   custom_texts.cfg — фиксированное имя файла внутри per-loco/per-num папки.
   try
@@ -5309,6 +5301,82 @@ begin
   Result:=name;
   if name='' then Result:=MicLabel('По умолчанию Windows','Типовий у Windows','Windows default')
 end;
+// The dropdown is drawn above all four panels. Compute the hit rectangles
+// from the same scaled field coordinates as the visible button.
+var DestOpen,DestShown:Boolean;
+    DestX,DestY,DestW,DestH,DestLeft,DestTop,DestWidth,DestFirst,DestRows,DestPageSize:Integer;
+const DestRow=29;
+procedure DrawDestinationField(X,Y,Alpha:Integer;S:Single);
+var edge,cx,cy:Integer;title:string;
+begin
+  DestShown:=True;
+  DrawText2D(0,X,Y,MicLabel('Станция на табло','Станція на табло','Destination sign'),COLOR_SECONDARY_LABEL,Alpha,0.56*S);
+  DestX:=X;DestY:=Y+Round(23*S);DestW:=Round(258*S);DestH:=Round(32*S);
+  edge:=COLOR_SECONDARY_LABEL;
+  if DestOpen or InRect(Round(MoveXcoord),Round(MoveYcoord),DestX,DestY,DestW,DestH) then edge:=COLOR_ACCENT;
+  DrawPanel(DestX,DestY,DestW,DestH,COLOR_SURFACE,Alpha,edge,Alpha);
+  title:=RA3DestinationName(RA3DestinationIndex);
+  if Length(title)>24 then title:=Copy(title,1,21)+'...';
+  DrawText2D(0,X+Round(9*S),DestY+Round(4*S),title,COLOR_ON_SURFACE,Alpha,0.56*S);
+  cx:=X+DestW-Round(16*S);cy:=DestY+DestH div 2;
+  DrawLine2D(cx-4,cy-2,cx,cy+2,edge,Alpha,2.0,True);
+  DrawLine2D(cx,cy+2,cx+4,cy-2,edge,Alpha,2.0,True)
+end;
+procedure DrawDestinations;
+var i,k,x,y,n,bottom,top,c:Integer;title:string;
+begin
+ if not MenuVisible or not DestShown or (GetAsyncKeyState(VK_ESCAPE)<0) then DestOpen:=False;
+ if not DestOpen then Exit;
+ n:=RA3DestinationCount;
+ bottom:=InitResY-DestY-DestH-16;top:=DestY-16;
+ DestRows:=Min(n,Max(1,Min(10,Max(bottom,top) div DestRow)-2));
+ if DestFirst>=n then DestFirst:=0;
+ DestPageSize:=DestRows;
+ DestRows:=Min(DestPageSize,n-DestFirst);
+ DestWidth:=Min(376,InitResX-16);
+ DestLeft:=Max(4,Min(DestX,InitResX-DestWidth-8));
+ DestTop:=DestY+DestH+3;
+ if bottom<(DestPageSize+2)*DestRow then DestTop:=Max(4,DestY-(DestRows+2)*DestRow-11);
+ x:=DestLeft;
+ DrawPanel(x,DestTop,DestWidth,(DestRows+2)*DestRow+8,COLOR_SURFACE,255,COLOR_ACCENT,255);
+ for i:=-1 to DestRows do begin
+   k:=DestFirst+i;y:=DestTop+4+(i+1)*DestRow;c:=COLOR_ON_SURFACE;
+   if i=-1 then begin
+     title:='  '+IntToStr(DestFirst+1)+' - '+IntToStr(DestFirst+DestRows)+' / '+IntToStr(n);
+     if DestFirst>0 then title:='  <<  '+title;
+     c:=COLOR_SECONDARY_LABEL
+   end else if i=DestRows then begin
+     if k<n then title:='  >>  '+MicLabel('Дальше','Далі','More')
+     else title:='  '+MicLabel('Закрыть','Закрити','Close');
+     c:=COLOR_SECONDARY_LABEL
+   end else begin
+     title:=RA3DestinationName(k);
+     if k=RA3DestinationIndex then begin
+       DrawRoundRect2D(x+4,y,DestWidth-8,DestRow-1,4,COLOR_ACCENT,255);c:=COLOR_SURFACE
+     end
+   end;
+   if InRect(Round(MoveXcoord),Round(MoveYcoord),x+4,y,DestWidth-8,DestRow) then
+     DrawRoundRect2D(x+4,y,DestWidth-8,DestRow-1,4,COLOR_ACCENT,85);
+   DrawText2D(0,x+12,y+2,title,c,255,(DestWidth-26)/Max(Round((DestWidth-26)/0.60),Round(Length(title)*16.7)))
+ end
+end;
+function DestinationClick(X,Y:Integer):Boolean;
+var i:Integer;
+begin
+ Result:=DestOpen;
+ if DestOpen then begin
+   DestOpen:=False;
+   if not DestShown or not InRect(X,Y,DestLeft+4,DestTop+4,DestWidth-8,(DestRows+2)*DestRow) then Exit;
+   i:=(Y-DestTop-4) div DestRow-1;
+   if i<0 then begin DestFirst:=Max(0,DestFirst-DestPageSize);DestOpen:=True end
+   else if i=DestRows then begin
+     if DestFirst+DestRows<RA3DestinationCount then begin Inc(DestFirst,DestRows);DestOpen:=True end
+   end else if i<DestRows then RA3SelectDestination(DestFirst+i)
+ end else if DestShown and InRect(X,Y,DestX,DestY,DestW,DestH) then begin
+   DestOpen:=True;DestRows:=0;DestFirst:=0;
+   CityOpen:=False;MicOpen:=False;Result:=True
+ end
+end;
 procedure DrawMicField(X,Y,Alpha:Integer;S:Single);
 var edge,cx,cy:Integer;title:string;
 begin
@@ -5689,6 +5757,7 @@ begin
     begin
       // 160 BLOCK + ClubFixes + DeveloperMenu + RA3Hover
       TotalHeight := TotalHeight + (ITEM_HEIGHT + MARGIN) * 5 + 38;
+      if RA3NumberSelected then Inc(TotalHeight,35);
       // Expanded section — высота зависит от количества кастомных текстов и
       // выбранного редактора (см. GetDeveloperContentHeight).
       if Settings.DeveloperSection.AnimProgress > 0.01 then
@@ -6072,6 +6141,10 @@ begin
         HoverFor(ScaledX+Round(MARGIN*Win.Scale),ContentY,Round(270*Win.Scale),Round(ITEM_HEIGHT*Win.Scale)));
       Inc(ContentY,Round((ITEM_HEIGHT+4)*Win.Scale));
       DrawMicField(ScaledX+Round((MARGIN+5)*Win.Scale),ContentY,Alpha,Win.Scale);
+      if RA3NumberSelected then begin
+        Inc(ContentY,Round(40*Win.Scale));
+        DrawDestinationField(ScaledX+Round((MARGIN+5)*Win.Scale),ContentY,Alpha,Win.Scale)
+      end;
     end;
     
     3: // MENU окно
@@ -6195,7 +6268,7 @@ begin
       DrawRectangle2D(0, 0, InitResX, InitResY, OverlayColor, BackgroundAlpha, True);
     end;
     
-    MicShown:=False;CityVisible:=False; AstroShown:=False;EffectsShown:=False;
+    DestShown:=False;MicShown:=False;CityVisible:=False; AstroShown:=False;EffectsShown:=False;
     if RDTab then begin RDPanel;RDTabs;Exit end;
     // Отрисовка окон с transform эффектами
     DrawTransformWindow(RenderWindow, 0);      // RENDER окно
@@ -6204,7 +6277,7 @@ begin
     DrawTransformWindow(MenuWindow, 3);        // MENU окно
     DrawModernInfoBar;
     RDTabs;
-    DrawCityList;DrawMicList;
+    DrawCityList;DrawMicList;DrawDestinations;
   finally
     End2D;
   end;
@@ -6576,9 +6649,11 @@ begin
   end;
 
   if not MenuVisible then Exit;
+  if DestOpen and DestinationClick(X,Y) then Exit;
   if MicOpen and MicClick(X,Y) then Exit;
   if CityClick(X,Y) then Exit;
   if MicClick(X,Y) then Exit;
+  if DestinationClick(X,Y) then Exit;
   if EffectsClick(X,Y) or AstroClick(X,Y) then Exit;
 
   if (RenderWindow.Alpha < 0.1) and (WorldWindow.Alpha < 0.1) and (LocomotiveWindow.Alpha < 0.1) and (MenuWindow.Alpha < 0.1) then Exit;
@@ -7254,7 +7329,7 @@ procedure ToggleMenu; stdcall;
 var
   CenterX, CenterY: Integer;
 begin
-  MicOpen:=False;MicShown:=False;CityOpen:=False; CityVisible:=False; AstroShown:=False;EffectsShown:=False;
+  DestShown:=False;DestOpen:=False;MicOpen:=False;MicShown:=False;CityOpen:=False; CityVisible:=False; AstroShown:=False;EffectsShown:=False;
   WeatherDragging:=False;
   // === F12-toggle ===
   // Closing with F12 should always return to the standard menu next time.

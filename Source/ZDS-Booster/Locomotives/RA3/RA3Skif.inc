@@ -11,9 +11,12 @@ var SkifStage:TSkifStage;
 
 function VehicleNo(j:Integer):string;
 begin
-  if j=0 then Result:='01801'
-  else if j=BrakeCarCount-1 then Result:='01802'
-  else Result:='018'+Format('%.2d',[j+2])
+  if j=0 then Result:=FleetNo
+  else begin
+    if j=BrakeCarCount-1 then Result:=Copy(FleetNo,1,3)+'02'
+    else Result:=Copy(FleetNo,1,3)+Format('%.2d',[j+2]);
+    if Result=FleetNo then Result:=Copy(FleetNo,1,3)+'01'
+  end
 end;
 
 function BusFault:string;
@@ -320,7 +323,7 @@ var j:Integer;path,section:string;
 begin
   if GetTickCount-LastInputPoll<750 then Exit;
   LastInputPoll:=GetTickCount;
-  path:=ExtractFilePath(ParamStr(0))+'ra3\skif-inputs.ini';
+  path:=RA3Root+'skif-inputs.ini';
   for j:=0 to Min(5,BrakeCarCount-1) do with Nodes[j] do begin
     section:=VehicleNo(j);
     ObstructL:=Signal('DoorObstacleL');ObstructR:=Signal('DoorObstacleR');EPKTrip:=Signal('EPKTrip');

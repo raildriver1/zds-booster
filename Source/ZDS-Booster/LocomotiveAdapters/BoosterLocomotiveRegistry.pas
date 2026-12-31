@@ -53,7 +53,7 @@ begin
   FillChar(Adapter, SizeOf(Adapter), 0);
   if (TypeId=RA3Type) and IsRA3Session then begin
     Adapter.TypeId:=TypeId;
-    Adapter.Folder:='ra3';
+    Adapter.Folder:=RA3Folder;
     Adapter.DisplayName:='RA-3';
     Adapter.Systems:=[bsBLOK,bsKLUB];
     Result:=True;

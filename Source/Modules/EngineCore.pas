@@ -90,6 +90,7 @@ procedure SetTextureLODBias(x : integer); stdcall;
 procedure SetTextureDefaultFilteringParameters(x: integer; y: integer); stdcall;
 
 
+function ConsoleKeyPressed(Key:Integer):Boolean;
 implementation
 uses BoosterBLOKRuntime;
 
@@ -701,6 +702,9 @@ begin
 result:=MouseButton; if (result in [1,2]) and RA3OwnsMouse(result) then result:=0;
 end;
 {------------------------------------------------------------------}
+
+function ConsoleKeyPressed(Key:Integer):Boolean;
+begin Result:=keys[Key] end;
 
 function IsKeyPressed(Key : integer) : boolean; stdcall;
 begin
@@ -1364,6 +1368,9 @@ begin
      begin
       try
         BlockMouseDown:=False;
+        if RA3NumberSelected then begin
+          FillChar(keys,SizeOf(keys),0); RA3ReleaseKeys
+        end;
         RA3CancelMouse; if _AllowAutoPause then
         begin
           paused := true;
@@ -1404,8 +1411,8 @@ begin
     WM_KEYDOWN:
       begin
         try
-          if RA3NumberSelected and ((lParam and $40000000)=0) and
-             (keys[VK_SHIFT] or (GetKeyState(VK_SHIFT)<0)) then RA3ShiftKey(wParam);
+          if RA3NumberSelected and ((lParam and $40000000)=0) then
+            RA3Keyboard(wParam,True,keys[VK_SHIFT] or (GetKeyState(VK_SHIFT)<0));
           if (wParam=VK_BACK) and ((lParam and $40000000)=0) and not RA3NumberSelected then
             WeatherWiperKey(keys[VK_SHIFT] or (GetKeyState(VK_SHIFT)<0));
           keys[wParam] := True;
@@ -1424,6 +1431,7 @@ begin
         try
           if wParam = 44 then PrintScreen;
           keys[wParam] := False;
+          if RA3NumberSelected then RA3Keyboard(wParam,False,False);
         except
           // Игнорируем ошибки обработки клавиш
         end;

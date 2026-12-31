@@ -30,6 +30,27 @@ begin
   end
 end;
 
+// Console commands are in km/h. Preserve chainage, joint compression,
+// wheel phases, pneumatic state and normal traction/safety control.
+var SpeedPending:Boolean;
+    ConsoleKPH:Integer;
+procedure RequestRA3Speed(kph:Integer);
+begin
+  ConsoleKPH:=kph;
+  SpeedPending:=True
+end;
+procedure SetTrainVelocity(last:Integer;speed:Double);
+var j,i:Integer;
+begin
+  RailV:=speed;
+  for j:=0 to last do with CarState[j] do begin
+    V:=speed;Accel:=0;
+    for i:=0 to 3 do with Axle[i] do begin
+      Rim:=speed;Slip:=0;Contact:=0
+    end
+  end
+end;
+
 {$I RA3Dynamics.inc}
 // Each powered axle takes its drive from its own power pack.
 procedure ApplyRailForce(dt:Double);
@@ -49,6 +70,10 @@ begin
     end;
     ResetTrain(last,RailV);
     Integrating:=True
+  end;
+  if SpeedPending then begin
+    SpeedPending:=False;
+    SetTrainVelocity(last,ConsoleKPH/3.6)
   end;
   PeakSlip:=0;
   n:=Max(1,Ceil(dt/0.001));

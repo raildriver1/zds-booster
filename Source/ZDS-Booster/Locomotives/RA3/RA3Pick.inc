@@ -47,12 +47,10 @@ var
   MovingMeshes:array[PickRBS..PickTraction] of TPickMesh;
 
 procedure ReadMovingMeshes;
-const
-  dir='ra3\dynamic\';
   procedure Load(id:Integer;const name:string);
   var path:string;
   begin
-    path:=ExtractFilePath(ParamStr(0))+dir+name+'.dmd';
+    path:=RA3Root+'dynamic\'+name+'.dmd';
     if FileExists(path) then ReadPickMesh(MovingMeshes[id],name,path)
   end;
 begin
