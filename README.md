@@ -1,344 +1,109 @@
-<div align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/cover-rain.jpg">
+  <img src="docs/screenshots/cover-winter.jpg" width="100%" alt="ZDS-Booster 1.3 — превью обновления с рельсовым автобусом РА-3">
+</picture>
 
-<img src="booster.png" alt="ZDS-Booster — preview" width="100%"/>
+<p align="center">
+  <a href="https://github.com/raildriver1/zds-booster/releases"><strong>Релизы</strong></a> &nbsp;·&nbsp;
+  <a href="#установка">Установка</a> &nbsp;·&nbsp;
+  <a href="#управление">Управление</a> &nbsp;·&nbsp;
+  <a href="#gizmo">Gizmo</a> &nbsp;·&nbsp;
+  <a href="docs/guide.md">Сборка и настройка</a>
+</p>
 
-<br/>
+**ZDS-Booster** — модификация [ZDSimulator](https://zdsimulator.com/) **55.008** для Windows. Она добавляет рельсовый автобус РА‑3, свободную камеру, редактор приборов и управление погодой во время поездки. Меню открывается по <kbd>F12</kbd>.
 
-# ZDS-Booster
+## В поездке
 
-**Кинематографичный движок и расширения для [ZDSimulator](https://zdsimulator.com/)**
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/ra3-cab.jpg"><img src="docs/screenshots/ra3-cab.jpg" alt="Вид из кабины РА-3 на перегоне, включены МФДУ и БЛОК"></a>
+      <br><strong>РА‑3 · Кабина</strong><br>
+      Запустите дизели с пульта. Скорость и давление видны на МФДУ.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/ra3-saloon.jpg"><img src="docs/screenshots/ra3-saloon.jpg" alt="Кресла и проход к тамбуру в пассажирском салоне РА-3"></a>
+      <br><strong>РА‑3 · Салон</strong><br>
+      Загляните в вагоны со свободной камерой или передайте объявление из кабины.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/winter-platform.jpg"><img src="docs/screenshots/winter-platform.jpg" alt="РА-3 у заснеженной платформы под облачным небом"></a>
+      <br><strong>У платформы</strong><br>
+      Отключите привязку камеры к локомотиву и снимите проход поезда с платформы.
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/rain-cab.jpg"><img src="docs/screenshots/rain-cab.jpg" alt="Дворники и свет прожектора в сумерках, вид из кабины"></a>
+      <br><strong>Дождь в сумерках</strong><br>
+      Щётки очищают стекло. В луче прожектора РА‑3 видны капли дождя и снежинки.
+    </td>
+  </tr>
+</table>
 
-<br/>
+## Установка
 
-[![License](https://img.shields.io/badge/license-GPL%202.0-blue?style=for-the-badge)](LICENSE)
-[![Delphi](https://img.shields.io/badge/built%20with-Delphi%202007-c80000?style=for-the-badge&logo=delphi&logoColor=white)](https://www.embarcadero.com/)
-[![Pascal](https://img.shields.io/badge/Object-Pascal-3776AB?style=for-the-badge&logo=delphi&logoColor=white)](https://github.com/raildriver1/zds-booster)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#требования)
-[![Status](https://img.shields.io/badge/release-1.2-green?style=for-the-badge)](https://github.com/raildriver1/zds-booster/releases)
+На обложке — превью **1.3**. Здесь описана ветка `main`. В [более ранних релизах](https://github.com/raildriver1/zds-booster/releases) часть функций может отсутствовать.
 
-<br/>
+1. Закройте симулятор и сохраните копию исходной `DGLEngine.dll` и остальных файлов, которые будете заменять.
+2. Распакуйте готовую сборку в папку с `ZDSimulator.exe`, сохранив структуру каталогов. Если скачали **Code → Download ZIP**, [соберите DLL и лаунчер из исходников](docs/guide.md#сборка).
+3. Для РА‑3 установите [файлы модели и лаунчер](docs/guide.md#установка). Проверьте, что в `locos.ini` есть отдельная строка `RA-3`. Запустите `RA3Launcher.exe` и выберите `RA3-01801`.
+4. Начните поездку и нажмите <kbd>F12</kbd>. Настройки меню сохраняются в `zdbooster.cfg`.
 
-[**О проекте**](#-о-проекте) • [**Возможности**](#-возможности) • [**Установка**](#️-установка) • [**Управление**](#-управление) • [**Конфиги**](#-конфигурация) • [**Поддержка**](#-поддержка)
+[Небо маршрута](docs/guide.md#небо-маршрута) · [Подключение RailDriver+](docs/guide.md#внешние-приборы)
 
-</div>
+## Управление
+
+| Действие | Клавиши |
+| :--- | :--- |
+| Открыть или закрыть меню бустера | <kbd>F12</kbd> |
+| Переключиться между свободной и штатной камерой | <kbd>Alt</kbd> + <kbd>X</kbd> |
+| Переключить режим «Без привязки к локомотиву» | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>X</kbd> |
+| Перемещаться | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> или стрелки по выбору |
+| Осматриваться | Мышь |
+| Подняться или опуститься в полёте | <kbd>Пробел</kbd> / <kbd>Ctrl</kbd> |
+| Двигаться быстрее | Удерживайте <kbd>Shift</kbd> |
+
+### Что настроить в F12
+
+- **WORLD → Осадки** — дождь, снег, туман и температура. Для сброса нажмите «Убрать осадки».
+- **WORLD → Новая логика неба** — смена панорам в течение суток. В режиме «Мега реализм» время рассвета и заката зависит от выбранного города и даты.
+- **RENDER → Небо и освещение** — положение Солнца, тени, облачность, фазы Луны, лунный свет и цветовая температура.
+- **RENDER → Графич. эффекты** — отдельные переключатели для FXAA, свечения, резкости, SSAO и других эффектов. По умолчанию эффекты выключены.
+- **LOCOMOTIVE → Микрофон RA-3** — выберите устройство и удерживайте кнопку «Микрофон» на пульте, пока говорите.
+
+На совместимых БИЛ‑В и БИЛ‑УТ, а также на РА‑3 доступна **АЛС‑ЕН**. [Как выбрать таблицу и проверить индикацию](docs/guide.md#алс-ен).
+
+## Gizmo
+
+В кабине ЧС4Т‑544 мы собрали экран ЭОР из текстовых виджетов. Каждая строка может содержать и подпись, и показания прибора.
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gizmo-position.jpg"><img src="docs/screenshots/gizmo-position.jpg" alt="Выравнивание показания Рур по осям Gizmo"></a>
+      <br><strong>Размещение строки</strong>
+    </td>
+    <td width="50%" valign="top">
+      <a href="docs/screenshots/gizmo-display.jpg"><img src="docs/screenshots/gizmo-display.jpg" alt="ЭОР в ЧС4Т-544 с временем, скоростью, станцией и давлением Рур и Ртм"></a>
+      <br><strong>Готовый прибор</strong>
+    </td>
+  </tr>
+</table>
+
+1. Откройте <kbd>F12</kbd> → **LOCOMOTIVE → Gizmo режим**.
+2. Нажмите **«+ Текст»**, выберите источник **Свой текст** и введите `Рур={UR}` в поле «Имя / текст». Для второй строки используйте `Ртм={TM}`. Значения давления обновляются во время поездки.
+3. Подгоните положение, поворот и размер текста под экран. Удерживайте <kbd>Ctrl</kbd> для точной подстройки или <kbd>Shift</kbd> для перемещения с шагом. Нажмите **Готово**.
+
+[Все переменные Gizmo и файлы настроек](docs/guide.md#виджеты-gizmo)
+
+## Поддержка
+
+[Сообщить об ошибке](https://github.com/raildriver1/zds-booster/issues/new) · [Сообщество RailDriver](https://vk.com/raildriver) · [Поддержать проект](donate.txt)
+
+Укажите версии симулятора и бустера, маршрут, локомотив и его номер. Опишите, как повторить ошибку, приложите скриншот и нужный фрагмент `DGLEngine_Log.txt`. Перед публикацией уберите из лога личные данные.
 
 ---
 
-## 📖 О проекте
-
-**ZDS-Booster** — модифицированный `DGLEngine.dll` для **ZDSimulator**, который добавляет в симулятор современный графический pipeline, свободную камеру, расширенную информацию в кабине, систему АЛС-ЕН и кучу других возможностей. Никаких внешних зависимостей — просто заменяешь DLL и сразу получаешь всё.
-
-> 🔗 Базовый, не модифицированный движок (для сравнения и backup): [maisvendoo/DGLEngine](https://github.com/maisvendoo/DGLEngine)
-
-<br/>
-
-## ✨ Возможности
-
-<table>
-<tr>
-<td width="50%" valign="top">
-
-### 🎬 Cinematic PostFX render-graph
-
-Современный конвейер пост-эффектов поверх рендера ZDSimulator. Все эффекты переключаются **на лету** из меню `F12` без рестарта.
-
-**Tier 1 — цветовой пост:**
-- 🌟 **HDR Bloom** — мульти-мип pyramid (6 уровней) с soft-knee curve
-- 🎞️ **ACES Filmic Tone Mapping** — киношная кривая, экспозиция настраивается
-- 🔪 **CAS Sharpening** — резкость без halo (AMD FidelityFX)
-- 🎥 **Vignette + Film Grain + Dithering**
-- 🌈 **Хроматическая аберрация** (опционально)
-- 🔲 **FXAA 3.11** — edge-aware антиалиасинг
-
-**Tier 2 — depth-aware:**
-- 🕳️ **SSAO** — объёмные тени в кабине
-- 🌫️ **Атмосферная дымка** — depth-based fog
-- 🎯 **Depth of Field** — bokeh-blur с фокусом
-
-</td>
-<td width="50%" valign="top">
-
-### 🎥 Свободная камера (Freecam)
-- Тоггл: <kbd>Alt</kbd>+<kbd>X</kbd>
-- Полное управление: <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>Space</kbd> <kbd>Shift</kbd>
-- Настраиваемые скорости (base / fast / turn)
-- World-anchor режим: <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> — камера остаётся в мировой точке когда поезд едет
-
-### 📊 Расширенная кабина (только ЧС7)
-- УСАВПП: время / дата / координаты / давление / ускорение
-- САУТ: цифровые скорость и лимиты
-- Ступени тяги (Уровень ступени)
-
-### 🚦 Система АЛС-ЕН на ЧС7
-- Активация: <kbd>1</kbd><kbd>3</kbd><kbd>7</kbd> → <kbd>Enter</kbd> → частота → <kbd>Enter</kbd>
-- Двойная индикация: КЛУБ + БИЛ ПОМЕ
-- Автоматический анализ последовательности сигналов
-
-### 🌅 Карусель неба
-- Авто-смена день/ночь по игровому времени
-- Поддержка зимы/лета с раздельными интервалами
-
-</td>
-</tr>
-</table>
-
-<br/>
-
-## 🛠️ Установка
-
-### Сборка из исходников для ZDSimulator 55.008
-
-В каталоге `Source` откройте PowerShell с доступным в `PATH` компилятором Delphi 2007. Для лаунчера нужен компилятор C# из .NET Framework 4.
-
-```powershell
-New-Item -ItemType Directory -Force ..\build\units | Out-Null
-dcc32 -B -Q "-E..\build" "-N0..\build\units" "-UModules;Modules\Headers;ZDS-Booster\Locomotives\RA3" "-IZDS-Booster\Locomotives\RA3" DGLEngine.dpr
-& "$env:WINDIR\Microsoft.NET\Framework\v4.0.30319\csc.exe" /target:winexe /platform:x86 /out:..\build\RA3Launcher.exe .\ZDS-Booster\RA3Launcher\RA3Launcher.cs
-```
-
-Сохраните резервную копию штатной `DGLEngine.dll`. Скопируйте `DGLEngine.dll` и `RA3Launcher.exe` из `build` в корень симулятора вместе с каталогами `ra3`, `data/ra3`, `data/pass_wags/RA3_018`, `booster` и файлами `logo_ra3.jpg`, `bil_bg.jpg` из репозитория. Сохраните структуру каталогов. Для выбора РА‑3 № 01801 запускайте `RA3Launcher.exe`.
-
-Пути к моделям и шейдерам РА‑3 определяются относительно папки симулятора. Если в `locos.ini` ещё нет строки `RA-3`, добавьте её в конец списка.
-
-Текстуры сумерек и модель неба из `booster` устанавливаются в каталог нужного маршрута по схеме ниже. Для интеграции RailDriver+ отдельно нужны `booster\RailDriverPlus.exe` и `booster\RDSim.dll`. Для БИЛ‑В Pro требуется `BilVServerPro.dll` в корне симулятора.
-
-> 💡 Все настройки в `zdbooster.cfg` сохраняются автоматически из меню `F12`. Файл можно редактировать руками для тонкого тюнинга.
-
-<br/>
-
-## 🎮 Управление
-
-### Глобальные хоткеи
-
-| Действие | Хоткей |
-|---|---|
-| Открыть/закрыть меню | <kbd>F12</kbd> |
-| Включить / выключить фрикам | <kbd>Alt</kbd>+<kbd>X</kbd> |
-| World-anchor для фрикама | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> |
-| АЛС-ЕН (только ЧС7) | <kbd>1</kbd><kbd>3</kbd><kbd>7</kbd> + <kbd>Enter</kbd> |
-
-### В режиме фрикама
-
-| Действие | Клавиша |
-|---|---|
-| Движение | <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> |
-| Подъём / спуск | <kbd>Space</kbd> / <kbd>Ctrl</kbd> |
-| Ускорение (×N) | <kbd>Shift</kbd> |
-| Поворот камеры | мышь |
-
-### Гизмо для редактирования 3D-текстов / картинок (RA-3 кабина)
-
-| Режим | Что делает |
-|---|---|
-| **T** (translate) | стрелки X/Y/Z для перемещения |
-| **R** (rotate) | кольца для вращения по осям |
-| **S** (scale) | кубики для масштабирования |
-| <kbd>Shift</kbd> при drag | snap к шагу (5мм / 5° / 0.05×) |
-| <kbd>Ctrl</kbd> при drag | precision mode (×0.2) |
-| <kbd>Esc</kbd> при drag | отмена и откат к началу drag'а |
-
-<br/>
-
-## 📁 Структура файлов
-
-```
-ZDSimulator/
-├── DGLEngine.dll              # ← Бустер
-├── zdbooster.cfg              # Главный конфиг (autosave из F12)
-│
-├── data/<тип_лок>/<номер>/
-│   ├── loc/                   # Кастомные модели
-│   │   ├── kolpara_*.dmd
-│   │   ├── klub_ls_*.dmd      # АЛС-ЕН блоки
-│   │   ├── strelka_skor.dmd
-│   │   └── pisec*.dmd
-│   └── raildriver/
-│       ├── booster.txt        # Тоггл-флаги (только ЧС7)
-│       ├── custom_texts.cfg   # 3D-тексты в кабине (per-loco)
-│       └── custom_images.cfg  # 3D-картинки в кабине (per-loco)
-│
-└── routes/<маршрут>/
-    ├── textures/
-    │   ├── sky_sunriseDawn.bmp        # Предрассветные сумерки
-    │   ├── sky_sunsetTwilight.bmp     # Закатные сумерки
-    │   ├── sky_sunriseDawn_snow.bmp   # ↳ зима
-    │   └── sky_sunsetTwilight_snow.bmp
-    └── models/
-        └── sky.dmd            # Расширенная сфера неба (для дальности)
-```
-
-<br/>
-
-## ⚙️ Конфигурация
-
-<details>
-<summary><b>📝 <code>raildriver/booster.txt</code> — отображение элементов в кабине ЧС7</b></summary>
-
-```ini
-saut: 0       # Отображение данных САУТ
-bgsd: 1       # Отображение монитора УСАВПП
-stupen: 1    # Отображение уровня ступени
-```
-
-</details>
-
-<details>
-<summary><b>🎬 <code>zdbooster.cfg</code> — PostFX render-graph (autosave)</b></summary>
-
-```ini
-# Master
-postfx: 1     # 0/1 — весь PostFX-chain (если 0 → fallback на старый Bloom + FXAA)
-
-# Tier 1 — цвет
-fxaa: 1       # FXAA 3.11
-bloom: 1      # HDR Bloom
-tonemap: 1    # ACES Filmic
-sharpen: 1    # CAS sharpening
-vignette: 1   # виньетирование
-grain: 1      # film grain
-
-# Tier 2 — depth-aware
-ssao: 1       # SSAO (требует depth)
-fog: 0        # атмосферная дымка
-dof: 0        # depth of field
-```
-
-Каждый toggle живой — переключаешь и сразу видишь результат. Master-toggle `postfx: 0` отрубает весь chain и возвращает старый Bloom + FXAA fallback.
-
-</details>
-
-<details>
-<summary><b>📍 <code>custom_texts.cfg</code> / <code>custom_images.cfg</code> — пользовательские 3D-объекты в кабине (per-loco)</b></summary>
-
-Любой текст из KLUB-данных (скорость / давление / координаты / время / лимиты) или произвольную BMP/JPG/TGA картинку можно разместить **3D в кабине** через DevEditor (`F12` → Locomotive → «Open Full Dev Editor»).
-
-Редактор поддерживает:
-- gizmo translate / rotate / scale
-- ввод чисел руками в ячейки
-- per-loco сохранение (своя конфигурация для каждого `<тип_лок>/<номер>`)
-- magenta-key прозрачность ($FF00FF) для картинок
-
-</details>
-
-> ⚠️ **Важно**: Расширенная информация в кабине и АЛС-ЕН (HookKLUB) работают **только на ЧС7** (тип 822). Все остальные функции (фрикам, PostFX, новое небо, кастомные 3D-объекты, гизмо) работают **на всех локомотивах**.
-
-<br/>
-
-## 🐛 Диагностика
-
-Все сообщения движка пишутся в `DGLEngine_Log.txt` рядом с игрой.
-
-<details>
-<summary><b>HookKLUB не работает</b></summary>
-
-В логе должно быть:
-```
-Hook activated for locomotive type 822 (CS7)
-```
-Если нет — используется не ЧС7, или айди локомотива не 822.
-
-</details>
-
-<details>
-<summary><b>Фрикам не активируется</b></summary>
-
-В `zdbooster.cfg`:
-```ini
-freecam: 1
-```
-В логе:
-```
-Freecam initialized for locomotive type ...
-```
-
-</details>
-
-<details>
-<summary><b>Не загружаются кастомные модели</b></summary>
-
-Проверь структуру:
-```
-data/chs7/<номер>/loc/
-```
-В логе должно быть:
-```
-Модель <название> загружена, ID: <число>
-```
-
-</details>
-
-<details>
-<summary><b>Не меняются текстуры карусели неба</b></summary>
-
-Должны лежать в `routes/<маршрут>/textures/`:
-- `sky_sunriseDawn.bmp`
-- `sky_sunsetTwilight.bmp`
-- `sky_sunriseDawn_snow.bmp` (зима)
-- `sky_sunsetTwilight_snow.bmp` (зима)
-
-И в `zdbooster.cfg`:
-```ini
-newsky: 1
-```
-
-</details>
-
-<br/>
-
-## 🔧 Техническая информация
-
-### Стек
-
-- **IDE:** CodeGear Delphi 2007 (`dcc32.exe`)
-- **Языки:** Object Pascal, GLSL, C# для лаунчера и Python для подготовки звука
-- **API:** OpenGL 1.x + GLSL для PostFX-шейдеров
-- **Целевая платформа:** Windows 10 / 11 (x86)
-
-### Методы патчинга
-
-| Техника | Назначение |
-|---|---|
-| **`VirtualProtect` + Move** | Изменение байтов в `.text` секции `Launcher.exe` |
-| **Перехват CALL** | Переписывание `E8` rel32 на адрес собственной функции в DLL |
-| **Function pointer hooks** | Регистрация Pascal-процедур через `RegProcedure` (game callback) |
-| **`FlushInstructionCache`** | Гарантия видимости новых байт CPU после patching |
-
-### Что делает бустер с памятью игры
-
-- Расширяет дальность видимости (`gluPerspective(zFar)` и `fcomp` distance constants)
-- Подавляет сброс камеры при ЛКМ-в-центре когда мышь над кабинными элементами
-- Подменяет вызов `DrawSky` на собственную карусель текстур
-- Хукает `HookKLUB` (только ЧС7) для отрисовки расширенной информации
-- Перехватывает `SetFog` / `SetCutingPlanes` для тюнинга визуала
-
-> ⚠️ Все патчи делаются с `VirtualProtect(PAGE_EXECUTE_READWRITE)` и автоматически восстанавливаются если соответствующая опция отключена в меню. Для самозащиты — **обязательно делай резервную копию `DGLEngine.dll`** перед заменой.
-
-<br/>
-
-## 📞 Поддержка
-
-При возникновении проблем:
-
-1. 📋 Проверь `DGLEngine_Log.txt`
-2. ⚙️ Убедись что `zdbooster.cfg` содержит нужные тоггл-флаги
-3. 🚂 Для ЧС7 — проверь активацию HookKLUB в логе
-4. 🐛 [Создай Issue](https://github.com/raildriver1/zds-booster/issues/new) с описанием и логом
-5. 💬 Или напиши в группу [VK • RailDriver](https://vk.com/raildriver) с приложенным `DGLEngine_Log.txt`
-
-<br/>
-
-## 📜 Лицензия
-
-[GPL-2.0](LICENSE) — свободное ПО, любой может изучать, изменять и распространять. См. [LICENSE](LICENSE) и [LICENSE-Russian](LICENSE-Russian).
-
-<br/>
-
-<div align="center">
-
-**ZDS-Booster** — для энтузиастов железнодорожного моделирования
-
-[💜 Поддержать проект](donate.txt) • [🚂 VK RailDriver](https://vk.com/raildriver) • [🔧 Базовый DGLEngine](https://github.com/maisvendoo/DGLEngine)
-
-<sub>HookKLUB работает только на ЧС7 • Все остальное — на всех локомотивах • Made with ☕ in Pascal</sub>
-
-</div>
+Основа проекта — [DGLEngine](https://github.com/maisvendoo/DGLEngine). Лицензия [GPL‑2.0](LICENSE) · [Текст на русском](LICENSE-Russian).
