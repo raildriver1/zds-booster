@@ -73,6 +73,8 @@ procedure MarkBefore2D;
 
 implementation
 
+uses WeatherFX;
+
 const
   POSTFX_LOG = 'DGLEngine_Log.txt';
 
@@ -259,7 +261,10 @@ const
     '    float d = texture2D(uDepth, vUV).r;'#10 +
     '    float lz = linearDepth(d);'#10 +
     '    float fogF = 1.0 - exp(-uFogDensity * max(0.0, lz - uFogStart));'#10 +
-    '    fogF = clamp(fogF, 0.0, 1.0);'#10 +
+    // Far-plane pixels contain the panorama and the celestial discs.
+    // Preserve these and attenuate additive haze on luminous sources.
+    '    float peak = max(scene.r,max(scene.g,scene.b));'#10 +
+    '    fogF = (d >= .999998) ? 0.0 : clamp(fogF, 0.0, 1.0) * (1.0 - smoothstep(.55,1.0,peak));'#10 +
     '    scene = mix(scene, uFogColor, fogF);'#10 +
     '  }'#10 +
     '  vec3 c = scene + bloom * uBloomIntensity * uBloomEnable * bloomAtten;'#10 +
@@ -294,41 +299,27 @@ const
     '  float ndc = d * 2.0 - 1.0;'#10 +
     '  return (2.0 * uZNear * uZFar) / (uZFar + uZNear - ndc * (uZFar - uZNear));'#10 +
     '}'#10 +
-    'float hash(vec2 p) {'#10 +
-    '  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);'#10 +
-    '}'#10 +
     'void main() {'#10 +
     '  float dC = texture2D(uDepth, vUV).r;'#10 +
     '  if (dC > 0.999) { gl_FragColor = vec4(1.0); return; }'#10 +
     '  float zC = linearDepth(dC);'#10 +
     '  if (zC > 0.95 * uZFar) { gl_FragColor = vec4(1.0); return; }'#10 +
-    '  float rot = hash(vUV) * 6.2831853;'#10 +
-    '  float cs = cos(rot), sn = sin(rot);'#10 +
-    // Pixel-space radius scales inversely with depth so the apparent
-    // world-space sample radius stays roughly constant.
-    '  vec2 baseR = vec2(uRadius * 100.0 / max(zC, 0.5)) * uInvRes;'#10 +
+    // Opposite taps cancel the local slope. Use smooth, range-limited
+    // contributions and fixed directions to avoid per-pixel rotation noise.
+    '  vec2 stepUV = min(24.0, max(2.0, uRadius*36.0/max(zC,0.5))) * uInvRes;'#10 +
+    '  vec2 axis[4];'#10 +
+    '  axis[0]=vec2(1.,0.); axis[1]=vec2(0.,1.);'#10 +
+    '  axis[2]=vec2(.707,.707); axis[3]=vec2(.707,-.707);'#10 +
     '  float occ = 0.0;'#10 +
-    '  vec2 offsets[8];'#10 +
-    '  offsets[0] = vec2( 1.000,  0.000);'#10 +
-    '  offsets[1] = vec2( 0.707, -0.707);'#10 +
-    '  offsets[2] = vec2( 0.000, -1.000);'#10 +
-    '  offsets[3] = vec2(-0.707, -0.707);'#10 +
-    '  offsets[4] = vec2(-1.000,  0.000);'#10 +
-    '  offsets[5] = vec2(-0.707,  0.707);'#10 +
-    '  offsets[6] = vec2( 0.000,  1.000);'#10 +
-    '  offsets[7] = vec2( 0.707,  0.707);'#10 +
-    '  for (int i = 0; i < 8; i++) {'#10 +
-    '    vec2 o = offsets[i];'#10 +
-    '    vec2 r = vec2(o.x*cs - o.y*sn, o.x*sn + o.y*cs);'#10 +
-    '    float ringScale = 0.25 + 0.75 * float(i) / 7.0;'#10 +
-    '    vec2 sUv = vUV + r * baseR * ringScale;'#10 +
-    '    float zS = linearDepth(texture2D(uDepth, sUv).r);'#10 +
-    '    float dz = zC - zS;'#10 +
-    '    float rangeCheck = smoothstep(0.0, 1.0, uRadius / max(abs(dz), 1e-3));'#10 +
-    '    occ += step(uBias, dz) * rangeCheck;'#10 +
+    '  float radius = max(.001,uRadius);'#10 +
+    '  for(int i=0;i<4;i++) {'#10 +
+    '    vec2 v = stepUV*axis[i]*(i<2 ? .56 : 1.);'#10 +
+    '    float l = zC-linearDepth(texture2D(uDepth,clamp(vUV-v,0.,1.)).r);'#10 +
+    '    float r = zC-linearDepth(texture2D(uDepth,clamp(vUV+v,0.,1.)).r);'#10 +
+    '    float k = 1.-smoothstep(.38*radius,radius,max(abs(l),abs(r)));'#10 +
+    '    occ += k*smoothstep(uBias,uBias+.18*radius,(l+r)*.5);'#10 +
     '  }'#10 +
-    '  occ /= 8.0;'#10 +
-    '  float ao = clamp(1.0 - occ * uIntensity, 0.0, 1.0);'#10 +
+    '  float ao = clamp(1.0 - occ*.14*uIntensity, 0.48, 1.0);'#10 +
     '  gl_FragColor = vec4(ao, ao, ao, 1.0);'#10 +
     '}'#10;
 
@@ -588,6 +579,7 @@ var
   // Per-frame state.
   FullW, FullH: Integer;
   PostFXReady: Boolean;
+  FallbackAAInitialized, FallbackBloomInitialized: Boolean;
   FrameCounter: Cardinal;
 
   // Scene snapshot (full-resolution copy of default backbuffer).
@@ -1038,6 +1030,9 @@ end;
 
 procedure InitPostFX(W, H: Integer);
 begin
+  // EngineCore tries the individual passes before loading the saved settings.
+  FallbackAAInitialized := InitFXAAEnable;
+  FallbackBloomInitialized := InitBloomEnable;
   PostFXReady := False;
   if (W <= 0) or (H <= 0) then Exit;
 
@@ -1281,6 +1276,7 @@ end;
 procedure PassTonemap;
 var
   BloomEn, TonemapEn, SSAOEn, FogEn: Single;
+  density, fogR, fogG, fogB: Single;
 begin
   // Composition + tonemap pass. Reads four textures:
   //   * uScene  (TEX0) = full-res scene snapshot
@@ -1337,10 +1333,16 @@ begin
   glUniform1f(uTM_TonemapEnable, TonemapEn);
   glUniform1f(uTM_SSAOEnable,    SSAOEn);
   glUniform1f(uTM_SSAOIntensity, InitSSAOIntensity);
-  glUniform1f(uTM_FogEnable,     FogEn);
-  glUniform1f(uTM_FogDensity,    InitFogDensity);
-  glUniform1f(uTM_FogStart,      InitFogStart);
-  glUniform3f(uTM_FogColor,      InitFogColorR, InitFogColorG, InitFogColorB);
+  if FogEn>0 then begin
+    density:=InitFogDensity;
+    fogR:=InitFogColorR; fogG:=InitFogColorG; fogB:=InitFogColorB;
+    AdjustPostHaze(density,fogR,fogG,fogB);
+    if density<=0 then FogEn:=0;
+    glUniform1f(uTM_FogDensity,density);
+    glUniform1f(uTM_FogStart,InitFogStart);
+    glUniform3f(uTM_FogColor,fogR,fogG,fogB)
+  end;
+  glUniform1f(uTM_FogEnable,FogEn);
   glUniform1f(uTM_ZNear,         InitZNear);
   glUniform1f(uTM_ZFar,          InitZFar);
 
@@ -1569,12 +1571,19 @@ end;
 
 procedure ApplyPostFX;
 begin
-  // If our pipeline isn't ready, OR the user explicitly disabled PostFX,
-  // fall back to the legacy Bloom + FXAA modules. Each respects its own
-  // Init*Enable flag, so disabling PostFX still leaves the user with the
-  // simple bloom + AA they had before — never a worse picture than v1.x.
-  if (not PostFXReady) or (not InitPostFXEnable) then
+  // Master off is a strict bypass, including the legacy AA and glow.
+  if not InitPostFXEnable then Exit;
+  if not PostFXReady then
   begin
+    // On a failed full pipeline, try each standalone shader once on demand.
+    if InitBloomEnable and not FallbackBloomInitialized then begin
+      FallbackBloomInitialized := True;
+      InitBloom(InitResX, InitResY);
+    end;
+    if InitFXAAEnable and not FallbackAAInitialized then begin
+      FallbackAAInitialized := True;
+      InitFXAA(InitResX, InitResY);
+    end;
     ApplyBloom;
     EndFXAAFrame;
     Exit;

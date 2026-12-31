@@ -9,8 +9,8 @@ var
   BLOCKDisplayModelID: Integer;
   BLOCKTextureID: Integer;
   BLOCKPSSModelID: Integer;
+  BlockKeyboardRequested, BlockKeyboardVisible: Boolean;
   BLOCKInitialized: Boolean = False;
-  BLOCKPatchApplied: Boolean = False;
   BlockKeyboardTexture: Cardinal = 0;
   BlockKeyboardCurrentOffset: Single = 210;
   BlockKeyboardTargetOffset: Single = 210;
@@ -43,7 +43,7 @@ procedure ProcessBlockVKRuntime;
 procedure InitializeBlockButtonPositions;
 procedure UpdateBlockButtonHoverStates(MouseX, MouseY, KeyboardX, KeyboardY: Integer);
 procedure DrawBlockTransparentButtons(KeyboardX, KeyboardY: Integer);
-procedure DrawBlockKeyboard;
+procedure DrawBlockKeyboard(const mousePos:TPoint);
 procedure DrawBLOCKRuntime(x: Single; y: Single; z: Single; AngZ: Single);
 procedure ReinitializeBLOCKRuntime;
 procedure ProcessButtonRMP;
@@ -53,7 +53,7 @@ function HandleBlockKeyboardClickRuntime(mouseX, mouseY: Integer): Boolean;
 
 implementation
 
-uses DrawFunc3D, DrawFunc2D, RA3Air, RA3, CheatMenu, OpenGL, MMSystem, Variables, Textures, KlubData, BoosterMemory, EngineUtils, LocomotiveHookRegistry, SysUtils;
+uses DrawFunc3D, DrawFunc2D, Advanced3D, RA3Air, RA3, CheatMenu, OpenGL, MMSystem, Variables, Textures, KlubData, BoosterMemory, EngineUtils, LocomotiveHookRegistry, SysUtils;
 
 function ApplyBLOKPatchRuntime: Boolean;
 var
@@ -65,10 +65,11 @@ begin
   Result := False;
   try
     CurrentLocType := GetLocomotiveTypeFromMemory;
+    // On early startup LocNum may still be empty. Use the same cached
+    // settings identity as InitBLOCKModels, and only supported call sites.
     PatchAddress := BLOKPatchOffset(CurrentLocType);
-    if (PatchAddress = 0) and ((CurrentLocType = 822) or
-      (CurrentLocType = 812) or (CurrentLocType = 3154)) then Exit;
-    if not CheckBLOKFilesExist(CurrentLocType, LocNum) then
+    if PatchAddress = 0 then Exit;
+    if not CheckBLOKFilesExist(CurrentLocType, GetLocNum) then
     begin
       AddToLogFile(EngineLog, 'BLOK файлы не найдены, патч не применяется');
       Exit;
@@ -96,7 +97,7 @@ begin
   try
     if RA3NumberSelected then LocoPath:='data\ra3\01801\blok\'
     else LocoPath := 'data\' + GetLocomotiveFolder(LocType) + '\' + LocNumber + '\blok\';
-    Result := FileExists(LocoPath + 'BI-BLOK.dmd') and
+    Result := (RA3NumberSelected or FileExists(LocoPath + 'BI-BLOK.dmd')) and
       FileExists(LocoPath + 'blok.bmp') and
       FileExists(LocoPath + 'BI-blok-displ.dmd');
   except
@@ -373,29 +374,9 @@ begin
              NumberValue := StrToIntDef(InputBuffer, 0);
              AddToLogFile(EngineLog, '[К-ВВОД] К137 - введенное число: ' + IntToStr(NumberValue));
              
-             if RA3NumberSelected then begin
-               if (Length(InputBuffer)=1) and (NumberValue<=3) then
-                 SelectRA3EN(NumberValue)
-             end
-             else if NumberValue = 0 then
-             begin
-               // Ввели 0 - отключаем АЛС
-               statek137 := False;
-               als_en_state := False;
-               AddToLogFile(EngineLog, '[К-ВВОД] ? К137(0): statek137=False, als_en_state=False');
-             end
-             else if (NumberValue >= 1) and (NumberValue <= 3) then
-             begin
-               // Ввели 1, 2 или 3 - включаем АЛС
-               statek137 := True;
-               als_en_state := True;
-               AddToLogFile(EngineLog, '[К-ВВОД] ? К137(' + IntToStr(NumberValue) + '): statek137=True, als_en_state=True');
-             end
-             else
-             begin
-               AddToLogFile(EngineLog, '[К-ВВОД] ? К137: неверное число ' + IntToStr(NumberValue) + ', ожидается 0-3');
-             end;
-             
+             if (Length(InputBuffer)=1) and (InputBuffer[1] in ['0'..'3']) then
+               SetAlsEnTable(NumberValue);
+
              // Сбрасываем состояние и буфер в любом случае
              WriteByteToMemory(Pointer($0074988C), 0);
              InputBuffer := '';
@@ -832,64 +813,20 @@ begin
   end;
 end;
 
-procedure DrawBlockKeyboard;
+procedure DrawBlockKeyboard(const mousePos:TPoint);
 var
   keyboardX, keyboardY: Integer;
   isMouseOver: Boolean;
-  mousePos: TPoint;
   texturePath: string;
-  settingsPath: string;
   difference: Single;
   triggerX, triggerY: Integer;
-  settingsFile: TextFile;
-  line: string;
-  equalPos: Integer;
-  paramName, paramValue: string;
 begin
-  // Обновляем таймер К123 при каждой отрисовке
   UpdateK123TimerRuntime;
-  
   if not BlockKeyboardInitialized then
   begin
-    NopMemory(Pointer($00738844), 3);
-
     try
       InitializeBlockButtonPositions;
       FillChar(ButtonHovered, SizeOf(ButtonHovered), 0);
-
-      settingsPath := ExtractFilePath(ParamStr(0)) + 'settings.ini';
-      if FileExists(settingsPath) then
-      begin
-        AssignFile(settingsFile, settingsPath);
-        Reset(settingsFile);
-        try
-          while not Eof(settingsFile) do
-          begin
-            ReadLn(settingsFile, line);
-            line := Trim(line);
-            
-            if (line <> '') and (line[1] <> ';') and (line[1] <> '#') then
-            begin
-              equalPos := Pos('=', line);
-              if equalPos > 0 then
-              begin
-                paramName := Trim(Copy(line, 1, equalPos - 1));
-                paramValue := Trim(Copy(line, equalPos + 1, Length(line)));
-                
-                if paramName = 'ScreenWidth' then
-                  ScreenWidth := StrToIntDef(paramValue, 1920);
-                if paramName = 'ScreenHeight' then
-                  ScreenHeight := StrToIntDef(paramValue, 1080);
-              end;
-            end;
-          end;
-        finally
-          CloseFile(settingsFile);
-        end;
-        
-        AddToLogFile(EngineLog, '[ИНИТ] Парсинг settings.ini: ScreenWidth=' + IntToStr(ScreenWidth) + ', ScreenHeight=' + IntToStr(ScreenHeight));
-      end;
-      
       texturePath := 'booster\blok_buttons.bmp';
       
       if FileExists(texturePath) then
@@ -937,30 +874,15 @@ begin
   end;
   
 
-  if RA3NumberSelected then begin ScreenWidth:=InitResX;ScreenHeight:=InitResY end;
+  ScreenWidth:=InitResX; ScreenHeight:=InitResY;
   if not BlockKeyboardFileExists then
     Exit;
     
   try
-    if GetCursorPos(mousePos) then
-    begin
-      if ScreenToClient(GetActiveWindow(), mousePos) then
-      begin
-        keyboardX := ScreenWidth - 340 + Round(BlockKeyboardCurrentOffset);
-        triggerX := ScreenWidth - 233 + Round(BlockKeyboardCurrentOffset) - 5;
-        triggerY := ScreenHeight - 250;
-        
-        isMouseOver := (mousePos.X >= triggerX) and 
-                       (mousePos.X <= ScreenWidth) and
-                       (mousePos.Y >= triggerY) and 
-                       (mousePos.Y <= triggerY + 136);
-      end
-      else
-        isMouseOver := False;
-    end
-    else
-      isMouseOver := False;
-    
+    triggerX := ScreenWidth - 238 + Round(BlockKeyboardCurrentOffset);
+    triggerY := ScreenHeight - 250;
+    isMouseOver := (mousePos.X >= triggerX) and (mousePos.X < ScreenWidth) and
+                   (mousePos.Y >= triggerY) and (mousePos.Y < triggerY + 136);
     if isMouseOver then
       BlockKeyboardTargetOffset := 0
     else
@@ -975,8 +897,7 @@ begin
     keyboardX := ScreenWidth - 230 + Round(BlockKeyboardCurrentOffset);
     keyboardY := ScreenHeight - 250;
     
-    if GetCursorPos(mousePos) and ScreenToClient(GetActiveWindow(), mousePos) then
-      UpdateBlockButtonHoverStates(mousePos.X, mousePos.Y, keyboardX, keyboardY);
+    UpdateBlockButtonHoverStates(mousePos.X, mousePos.Y, keyboardX, keyboardY);
     
     Begin2D;
     try
@@ -991,6 +912,7 @@ begin
     end;
     
     DrawBlockTransparentButtons(keyboardX, keyboardY);
+    BlockKeyboardVisible:=True;
     
   except
     on E: Exception do
@@ -1013,7 +935,7 @@ var
 
   function CheckBLOCKFiles: Boolean;
   begin
-    Result := CheckBLOKFilesExistRuntime(GetLocomotiveTypeFromMemory, LocNum);
+    Result := CheckBLOKFilesExistRuntime(GetLocomotiveTypeFromMemory, GetLocNum);
   end;
   
   // Внутренняя процедура инициализации моделей
@@ -1048,13 +970,17 @@ var
 
       //NopMemory(Pointer($0073880D), 5);
 
-      BLOCKModelID := LoadModel(blockModelPath, 0, False);
-      if BLOCKModelID > 0 then
-        AddToLogFile(EngineLog, 'BLOCK модель загружена, ID: ' + IntToStr(BLOCKModelID))
-      else
-      begin
-        AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить BLOCK модель: ' + blockModelPath);
-        Exit;
+      // RA3 has its own moulded bezel. Only the BI display and PSS
+      // belong in that aperture; the generic housing clips the desk.
+      if not RA3NumberSelected then begin
+        BLOCKModelID := LoadModel(blockModelPath, 0, False);
+        if BLOCKModelID > 0 then
+          AddToLogFile(EngineLog, 'BLOCK модель загружена, ID: ' + IntToStr(BLOCKModelID))
+        else
+        begin
+          AddToLogFile(EngineLog, 'ОШИБКА: Не удалось загрузить BLOCK модель: ' + blockModelPath);
+          Exit;
+        end;
       end;
 
 
@@ -1090,128 +1016,6 @@ var
         AddToLogFile(EngineLog, 'КРИТИЧЕСКАЯ ОШИБКА инициализации BLOCK: ' + E.Message);
         BLOCKInitialized := False;
       end;
-    end;
-  end;
-
-  // Функция применения NOP патча
-  function ApplyNOPPatch(patchAddress: Cardinal; size: Integer): Boolean;
-  var
-    OldProtect: DWORD;
-    i: Integer;
-  begin
-    Result := False;
-    
-    if VirtualProtect(Pointer(patchAddress), size, PAGE_EXECUTE_READWRITE, OldProtect) then
-    begin
-      try
-        for i := 0 to size - 1 do
-          PByte(patchAddress + i)^ := $90;
-          
-        VirtualProtect(Pointer(patchAddress), size, OldProtect, OldProtect);
-        Result := True;
-        AddToLogFile(EngineLog, 'NOP патч применен успешно');
-      except
-        on E: Exception do
-        begin
-          AddToLogFile(EngineLog, 'ОШИБКА применения NOP патча: ' + E.Message);
-          Result := False;
-        end;
-      end;
-    end
-    else
-      AddToLogFile(EngineLog, 'ОШИБКА: Не удалось изменить защиту памяти для NOP патча');
-  end;
-
-  // Процедура применения патча
-  procedure ApplyBLOCKPatch;
-  var
-    currentLocType: Integer;
-    patchAddress: Cardinal;
-    OldProtect: DWORD;
-  begin
-    if BLOCKPatchApplied then Exit;
-    
-    try
-      currentLocType := GetLocomotiveTypeFromMemory;
-
-      ApplyNOPPatch($00738588, 3);
-
-  VirtualProtect(Pointer($00484AF5 + 2), 1, PAGE_EXECUTE_READWRITE, OldProtect);
-  PByte($00484AF5 + 2)^ := $02;
-  FlushInstructionCache(GetCurrentProcess, Pointer($00484AF5 + 2), 1);
-  VirtualProtect(Pointer($00484AF5 + 2), 1, OldProtect, OldProtect);
-
-//      case currentLocType of
-//        822: // ЧС7
-//        begin
-//          patchAddress := $00677AB3;
-//          AddToLogFile(EngineLog, '=== ПРИМЕНЕНИЕ BLOCK ПАТЧА ===');
-//          AddToLogFile(EngineLog, 'Тип локомотива: ЧС7 (822)');
-//          AddToLogFile(EngineLog, 'Адрес патча: $' + IntToHex(patchAddress, 8));
-//          
-//          if ApplyNOPPatch(patchAddress, 5) then
-//          begin
-//            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK патч для ЧС7 применен успешно');
-//          end
-//          else
-//            AddToLogFile(EngineLog, 'ОШИБКА применения BLOCK патча для ЧС7');
-//        end;
-//        812: // ЧС8
-//        begin
-//          if ApplyNOPPatch($4D835F, 5) then
-//          begin
-//            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK патч для ЧС8 применен успешно');
-//          end;
-//        end;
-//        3154: // ЭД4М
-//        begin
-//          if ApplyNOPPatch($6297EF, 5) then
-//          begin
-//            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
-//          end;
-//        end;
-//        621: // ЧС4Т
-//        begin
-//          if ApplyNOPPatch($5DF68A, 5) then
-//          begin
-//            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
-//          end;
-//        end;
-//        880:
-//        begin // ВЛ80Т
-//          if ApplyNOPPatch($58E8D2, 5) then
-//          begin
-//            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
-//          end;
-//        end;
-//        2070: // ТЭП70
-//        begin
-//          if ApplyNOPPatch($681B04, 5) then
-//          begin
-//            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
-//          end;
-//        end;
-//        885: // ВЛ85
-//        begin
-//          if ApplyNOPPatch($6C41FE, 5) then
-//          begin
-//            BLOCKPatchApplied := True;
-//            AddToLogFile(EngineLog, 'BLOCK патч для ЭД4М применен успешно');
-//          end;
-//        end;
-//        else
-//          AddToLogFile(EngineLog, 'BLOCK патч не поддерживается для типа локомотива: ' + IntToStr(currentLocType));
-//      end;
-      
-    except
-      on E: Exception do
-        AddToLogFile(EngineLog, 'ИСКЛЮЧЕНИЕ при применении BLOCK патча: ' + E.Message);
     end;
   end;
 
@@ -1333,6 +1137,33 @@ var
   end;
 
   // Процедура отрисовки всех информационных полей
+  // The display texture defines the cells. Measure the same WGL outline
+  // advances as Write3D, since a kilometre field can have 1..4 digits.
+  procedure TopCell(const value:string; legacyX,cellLeft,cellRight:Single);
+  type
+    TMetrics=array[0..255] of TGlyphMetricsFloat;
+    PMetrics=^TMetrics;
+  var i:Integer; metrics:PMetrics; width,advance,scale:Single;
+  begin
+    if value='' then Exit;
+    if not RA3NumberSelected then begin
+      DrawTextSimple(legacyX,0,0.247,0.007,value);
+      Exit
+    end;
+    width:=0;
+    if Length(Fonts3D)>0 then begin
+      metrics:=PMetrics(@Fonts3D[0].gFontSizes);
+      for i:=1 to Length(value) do begin
+        advance:=metrics^[Ord(value[i])].gmfCellIncX;
+        if advance<=0 then advance:=0.75;
+        width:=width+advance
+      end
+    end else width:=Length(value)*0.75;
+    scale:=(cellRight-cellLeft-0.0030)/width;
+    if scale>0.0065 then scale:=0.0065;
+    DrawTextSimple((cellLeft+cellRight-scale*width)*0.5,0,0.2475,scale,value)
+  end;
+
   procedure DrawAllInfoFields;
   var
     inputText: string;
@@ -1340,9 +1171,9 @@ var
     patchValue: Byte;
   begin
     // Основная информация
-    DrawTextSimple(-0.11, 0, 0.247, 0.007, GetCoordinatesFormatted);
-    DrawTextSimple(-0.07, 0, 0.247, 0.007, Copy(GetCurrentStation, 1, 8));
-    DrawTextSimple(-0.022, 0, 0.247, 0.007, GetCurrentTime);
+    TopCell(GetCoordinatesFormatted,-0.11,-0.1132,-0.0741);
+    TopCell(Copy(GetCurrentStation, 1, 8),-0.07,-0.0719,-0.0328);
+    TopCell(GetCurrentTime,-0.022,-0.0317,0.0072);
     DrawTextSimple(0.01, 0, 0.247, 0.007, GetRezim);
     if GetTrackNumberInt > 0 then
       DrawTextSimple(-0.11, 0, 0.233, 0.007, 'ЭК')
@@ -1358,8 +1189,7 @@ var
       DrawTextSimple(-0.105, 0, 0.199, 0.007, GetDistance);
     if not RA3NumberSelected or not HasRA3BlockText(ksBrakeFactor) then
       DrawTextSimple(-0.105, 0, 0.182, 0.007, '0.67');
-    if RA3NumberSelected and (RA3ENLabel<>'') then
-      DrawTextSimple(-0.065,0,0.233,0.007,RA3ENLabel);
+
     DrawTextSimple(-0.110, 0, 0.092, 0.0055, GetTargetType);
     if GetTrackNumberInt > 0 then
     begin
@@ -1435,10 +1265,6 @@ end;
   end;
 
 begin
-  // Применяем патч при первом вызове
-  if not BLOCKInitialized and not RA3NumberSelected then
-    ApplyBLOCKPatch;
-
   // Инициализируем модели
   if not BLOCKInitialized then
   begin
@@ -1450,6 +1276,7 @@ begin
     end;
   end;
 
+  RefreshAlsEn;
   // Настройка параметров в зависимости от режима давления
   pressureMode := PByte($0538D95F)^;
   if pressureMode = 1 then
@@ -1474,47 +1301,44 @@ begin
   // Основная отрисовка
   try
     BeginObj3D();
-    //Position3D(AngZ, z, y);
-    //RotateZ(x);
+    try
+      // RA3 block
+      if IsRA3Active then
+        ApplyRA3BlockTransform(x, y, z, AngZ)
+      else
+      begin
+        Position3D(AngZ, z, y);
+        RotateZ(x);
+      end;
+      SetTexture(BLOCKTextureID);
 
-    // RA3 block
-    if IsRA3Active then
-      ApplyRA3BlockTransform(x, y, z, AngZ)
-    else
-    begin
-      Position3D(AngZ, z, y);
-      RotateZ(x);
+      // Отрисовываем модели
+      if not RA3NumberSelected then DrawModel(BLOCKModelID, 0, True);
+
+      glDisable(GL_LIGHTING);
+      DrawModel(BLOCKDisplayModelID, 0, True);
+      glEnable(GL_LIGHTING);
+
+      // Отрисовываем все информационные поля
+      DrawAllInfoFields;
+
+      // Отрисовываем барграфы давления
+      if RA3NumberSelected then begin
+      DrawCompletePressureBar(0.0676, 'ТЦ', CylinderMax * scaleFactor);
+      DrawCompletePressureBar(0.0896, 'ТМ', Air.Pipe * scaleFactor);
+      DrawCompletePressureBar(0.111, 'УР', Air.Equalizer * scaleFactor);
+      end else begin
+      DrawCompletePressureBar(0.0676, 'ТЦ', GetPressureTCf * scaleFactor);
+      DrawCompletePressureBar(0.0896, 'ТМ', GetPressureTMf * scaleFactor);
+      DrawCompletePressureBar(0.111, 'УР', GetPressureURf * scaleFactor);
+      end;
+
+      // Дополнительные элементы
+      DrawSpeedometer3D;
+      BlockKeyboardRequested:=True;
+    finally
+      EndObj3D();
     end;
-    SetTexture(BLOCKTextureID);
-
-
-
-    // Отрисовываем модели
-    DrawModel(BLOCKModelID, 0, True);
-    
-    glDisable(GL_LIGHTING);
-    DrawModel(BLOCKDisplayModelID, 0, True);
-    glEnable(GL_LIGHTING);
-
-    // Отрисовываем все информационные поля
-    DrawAllInfoFields;
-    
-    // Отрисовываем барграфы давления
-    if RA3NumberSelected then begin
-    DrawCompletePressureBar(0.0676, 'ТЦ', CylinderMax * scaleFactor);
-    DrawCompletePressureBar(0.0896, 'ТМ', Air.Pipe * scaleFactor);
-    DrawCompletePressureBar(0.111, 'УР', Air.Equalizer * scaleFactor);
-    end else begin
-    DrawCompletePressureBar(0.0676, 'ТЦ', GetPressureTCf * scaleFactor);
-    DrawCompletePressureBar(0.0896, 'ТМ', GetPressureTMf * scaleFactor);
-    DrawCompletePressureBar(0.111, 'УР', GetPressureURf * scaleFactor);
-    end;
-    
-    // Дополнительные элементы
-    DrawSpeedometer3D;
-    if not RA3NumberSelected then DrawBlockKeyboard;
-
-    EndObj3D();
   except
     on E: Exception do
       AddToLogFile(EngineLog, 'Ошибка отрисовки BLOCK: ' + E.Message);
@@ -1529,7 +1353,8 @@ end;
 procedure ReinitializeBLOCKRuntime;
 begin
   BLOCKInitialized := False;
-  BLOCKPatchApplied := False;
+  BlockKeyboardRequested:=False; BlockKeyboardVisible:=False;
+  BlockKeyboardCurrentOffset:=210; BlockKeyboardTargetOffset:=210;
   BLOCKModelID := 0;
   BLOCKTextureID := 0;
   AddToLogFile(EngineLog, 'BLOCK система сброшена для переинициализации');
@@ -1666,11 +1491,12 @@ var
   i: Integer;
 begin
   Result := False;
+  if not BlockKeyboardVisible then Exit;
   
   AddToLogFile(EngineLog, '[КЛИК] Обработка клика: X=' + IntToStr(mouseX) + ', Y=' + IntToStr(mouseY));
   
 
-  if RA3NumberSelected then begin ScreenWidth:=InitResX;ScreenHeight:=InitResY end;
+  ScreenWidth:=InitResX; ScreenHeight:=InitResY;
   if not BlockKeyboardFileExists then
   begin
     AddToLogFile(EngineLog, '[КЛИК] Файл клавиатуры отсутствует');
@@ -1731,7 +1557,7 @@ case i of
        else
          ProcessBlockPCycleRuntime(1, i);  // Кнопка "К"
      end;
-  4: begin if RA3NumberSelected then ButtonPState:=0; ProcessBlockPCycleRuntime(0) end;  // Кнопка К
+  4: begin ButtonPState:=0; ProcessBlockPCycleRuntime(0) end;  // Кнопка К
   6: ProcessBlockVKRuntime;  // Кнопка ВК
   12: ProcessButtonRMP;  // Кнопка РМП
   21: begin

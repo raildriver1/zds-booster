@@ -3,7 +3,12 @@ interface
 uses Windows,SysUtils,Classes,OpenGL,Variables,DMD_MultyMesh,EngineUtils,Math;
 type TWeatherChannel=(wcRain,wcSnow,wcFog,wcTemp);
 const WeatherMinC=-45; WeatherMaxC=50;
+procedure ResetCabWater;
 var RainAmount,SnowAmount,WeatherSeconds:Single;
+    RainClock:Double;
+procedure BindRunoff(slot:Integer;wet,feed:Single);
+procedure BindParallelWipers(slot,cab:Integer;heelX,heelZ,tipX,tipZ,spacing:Single;wet:Boolean);
+function WindowWaterShader:AnsiString;
 function WeatherValue(Channel:TWeatherChannel):Integer;
 procedure SetWeatherValue(Channel:TWeatherChannel;Value:Integer);
 function WeatherAutomatic(Channel:TWeatherChannel):Boolean;
@@ -11,26 +16,37 @@ procedure ToggleWeatherAuto(Channel:TWeatherChannel);
 procedure ClearWeather;
 function LiquidFraction(GlassC:Single):Single;
 procedure WeatherStart(paused:Boolean);
+procedure AdjustPostHaze(var Density,R,G,B:Single);
+function WorldAmbientScale:Single;
 procedure WeatherWorld;
-type TGlassLayout=(glSeparate,glCab,glChS4,glTEM18);
+type TGlassLayout=(glSeparate,glCab,glChS4,glTEM18,glChS7);
 procedure WeatherWiperKey(pressed:Boolean);
+procedure SmoothBlade(mesh:TGLMultyMesh;x,y,z,angle:Single);
 procedure WeatherBlade(Mesh:TGLMultyMesh);
 procedure WeatherGlass(Mesh:TGLMultyMesh;layout:TGlassLayout);
-procedure WeatherOutside(speed:Single);
+procedure SetWeatherHeadlight(mountY,mountZ,slope,strength:Single);
+procedure WeatherOutside(speed:Single;sharedDepth:GLuint=0);
 procedure WeatherLabel(font:Cardinal;x,y:Integer;const s:string);
 procedure WeatherEnd;
+function MainSceneTarget:Boolean;
+function SolarNight:Boolean;
 function InstructorOpen:Boolean;
 implementation
-uses DrawFunc2D, DrawFunc3D, RA3Physics, BoosterMegaRealism;
-var snap,drawn:Boolean;lines:TStringList;tick,last,visible:Cardinal;folder:string;
+uses DrawFunc2D, DrawFunc3D, RA3Physics, BoosterMegaRealism, KlubData, BoosterWorld;
+const BaseParticleCount=8192;
+      ExtraSnowCount=BaseParticleCount div 5;
+var snap,drawn:Boolean;lines:TStringList;tick,visible:Cardinal;folder:string;
     oldNative,rain,snow,seasonAir,glassAir:Integer;
     nativeSeen,menuRain,manualTemp,climateReady:Boolean;
     travel,dt,FogAmount,glassWater:Single;
+    weatherTime:Double;
+    clockHz,clockPrev:Int64;
     wetCopied:Boolean;
     manualFog:Boolean;
     fogLevel:Integer;
     seed:Cardinal=31377;
-    drops:array[0..8191] of record x,y,z,f:Single end;
+    snowPeak:Single;
+    drops:array[0..BaseParticleCount+ExtraSnowCount-1] of record x,y,z,f,sinPhase,cosPhase:Single end;
     ready,frameOpen:Boolean;
     frameViewport:array[0..3] of GLint;
     frameTarget:GLint;
@@ -110,23 +126,73 @@ begin
 end;
 
 {$I WindowWipers.inc}
+{$I WindowRunoff.inc}
+
+function SolarNight:Boolean;
+begin
+ Result:=frameOpen and (dusk>=0.999)
+end;
+
+function MainSceneTarget:Boolean;
+var target:GLint;vp:array[0..3] of GLint;
+begin
+ glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@target);
+ Result:=target=frameTarget;
+ if not Result then Exit;
+ glGetIntegerv(GL_VIEWPORT,@vp[0]);
+ Result:=(vp[2]>0) and (vp[3]>0) and CompareMem(@vp[0],@frameViewport[0],SizeOf(vp))
+end;
+
+function WorldAmbientScale:Single;
+begin
+ Result:=1-0.40*dusk
+end;
+
+var lampOrigin,lampDir:array[0..2] of Single;
+    lampPower:Single;
+procedure SetWeatherHeadlight(mountY,mountZ,slope,strength:Single);
+var m:array[0..15] of Single;i:Integer;k:Single;
+begin
+ glGetFloatv(GL_MODELVIEW_MATRIX,@m[0]);
+ k:=1/Sqrt(1+Sqr(slope));
+ for i:=0 to 2 do begin
+   lampOrigin[i]:=m[12+i]+mountY*m[4+i]+mountZ*m[8+i];
+   lampDir[i]:=(m[4+i]+slope*m[8+i])*k
+ end;
+ lampPower:=EnsureRange(strength,0.0,1.0)
+end;
 
 procedure WeatherStart(paused:Boolean);
-var now:Cardinal;liquid,target:Single;
+var now:Cardinal;liquid,target:Single;clockNow:Int64;
 begin
+ lampPower:=0;
+ SyncWorldSkyFrame;
+ BeginRouteLights;
  Inc(wipeFrame);bladeCount:=0;paneCount:=0;
  frameOpen:=False;wetCopied:=False;
+ // Record the actual target after BeginFXAAFrame even on a dry, clear day.
+ glGetIntegerv(GL_VIEWPORT,@frameViewport[0]);
+ glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@frameTarget);
  dusk:=0; extras:=0; AstroReady:=False;
- if Config_MegaRealism and Config_NewSky and BoosterTexturesLoaded then extras:=AstroFlags;
- if Config_MegaRealism and Config_NewSky and BoosterTexturesLoaded then
-   dusk:=EnsureRange((3-CurrentSolarState.Elevation)/9,0.0,1.0);
+ if SolarSkyActive then begin
+   extras:=AstroFlags;
+   dusk:=EnsureRange((3-CurrentSolarState.Elevation)/9,0.0,1.0)
+ end;
  drawn:=False;now:=GetTickCount;
- dt:=Min(0.08,Cardinal(now-last)*0.001);last:=now;
+ // One high resolution time base for the glass, particles and native blades.
+ if clockHz=0 then QueryPerformanceFrequency(clockHz);
+ QueryPerformanceCounter(clockNow);
+ if clockPrev=0 then dt:=0
+ else dt:=EnsureRange((clockNow-clockPrev)/clockHz,0.0,0.08);
+ clockPrev:=clockNow;
  if paused then dt:=0;
- WeatherSeconds:=WeatherSeconds+dt;
+ weatherTime:=weatherTime+dt;WeatherSeconds:=weatherTime;
  AdvanceShunterWiper;
  RainAmount:=RainAmount+(rain*0.01-RainAmount)*Min(1.0,dt*2);
  SnowAmount:=SnowAmount+(snow*0.01-SnowAmount)*Min(1.0,dt*2);
+ RainClock:=RainClock+dt*Min(1.0,RainAmount+0.18*SnowAmount);
+ // Fade in the extra flakes only at 100%. Keep the weather and glass inputs normalized.
+ snowPeak:=snowPeak+(Ord(snow=100)-snowPeak)*Min(1.0,dt*2);
  FogAmount:=FogAmount+(WeatherValue(wcFog)*0.01-FogAmount)*(1-Exp(-dt*2.7));
  if not RA3NumberSelected then begin
    liquid:=LiquidFraction(WeatherValue(wcTemp));
@@ -137,8 +203,6 @@ begin
  end else glassWater:=0;
  if shuntSeen or (glassWater>=0.006) or (RainAmount>=0.001) or (SnowAmount>=0.001) or ((FogAmount>=0.001) or ((dusk>=0.001) or (extras<>0))) then begin
    frameOpen:=True;
-   glGetIntegerv(GL_VIEWPORT,@frameViewport[0]);
-   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@frameTarget);
    glGetFloatv(GL_PROJECTION_MATRIX,@frameProjection[0]);
    if frameTextures=0 then glGetIntegerv(GL_MAX_TEXTURE_UNITS,@frameTextures);
  end;
@@ -187,13 +251,38 @@ begin
 end;
 
 var hazeProgram,hazeDepth,sceneColor:GLuint; sceneW,sceneH:Integer;hazeW,hazeH:Integer;hazeFailed:Boolean;
-procedure Atmosphere(day,haze,snowfall:Single);
+function SceneDaylight:Single;
+var hour:Double;
+begin
+  if SolarSkyActive then Result:=CurrentSolarState.Light
+  else begin
+    hour:=KlubData.SimulatorSecondsOfDay/3600.0;
+    Result:=EnsureRange((Sin((hour-6)*Pi/12)+0.14)*1.8,0.0,1.0)
+  end
+end;
+
+// Atmospheric haze is the clear-weather layer. The weather pass already
+// applies its own depth fog, including automatic fog in rain and snow.
+procedure AdjustPostHaze(var Density,R,G,B:Single);
+var light,weight:Single;
+begin
+  light:=SceneDaylight;
+  R:=0.009+(R-0.009)*light;
+  G:=0.021+(G-0.021)*light;
+  B:=0.039+(B-0.039)*light;
+  if drawn and not hazeFailed and (FogAmount>0) then begin
+    weight:=Min(1.0,FogAmount/0.60);
+    Density:=Density*(1-weight*weight*(3-2*weight))
+  end
+end;
+
+procedure Atmosphere(day,haze,snowfall:Single;sharedDepth:GLuint);
 const vertex:AnsiString='#version 330 compatibility'#10+
  'out vec2 uv;void main(){uv=gl_Vertex.xy;gl_Position=vec4(uv*2.-1.,0.,1.);}';
  fragment:AnsiString=
  '#version 330 compatibility'#10+
  'uniform sampler2D depths,scene;'#10+
- 'uniform float dusk;'#10+
+ 'uniform float dusk, twilight, daylightGap;'#10+
  'uniform vec3 weather, sunDir, moonDir, skyUp, lighting, shade;'#10+
  'uniform int flags,fast;'#10+
  'in vec2 uv;'#10+
@@ -208,14 +297,22 @@ const vertex:AnsiString='#version 330 compatibility'#10+
  '  float facing=smoothstep(.025,.20,dot(normal,sunDir));'#10+
  '  if(facing<=0.) return 0.;'#10+
  '  float occ=0.;'#10+
- '  float len=min(8.,distanceToEye*.31);'#10+
+ '  float len=min(6.,distanceToEye*.31);'#10+
  '  vec4 a=gl_ProjectionMatrix*vec4(p,1.);'#10+
- '  vec4 b=gl_ProjectionMatrix*vec4(sunDir*len,0.);'#10+
- '  float bias=.018+distanceToEye*.0018;'#10+
- '  for(int i=1;i<=12;++i){'#10+
- '    if(i>int(shade.x)) break;'#10+
- '    float t=float(i)/shade.x;'#10+
- '    vec4 clip=a+b*t*t;'#10+
+ '  vec4 b=gl_ProjectionMatrix*vec4(sunDir,0.);'#10+
+ '  vec2 slope=.5*(b.xy-a.xy*(b.w/a.w));'#10+
+ '  float rate=length(slope*vec2(textureSize(depths,0)))/a.w;'#10+
+ '  float count=shade.x;'#10+
+ '  // Limit sparse rays in the foreground. Preserve the contact edge when'#10+
+ '  // a pole or roof detail is only a few pixels wide.'#10+
+ '  len=min(len,3.8*count/max(rate,1.));'#10+
+ '  float bias=.012+distanceToEye*.0014;'#10+
+ '  float previous=0.;'#10+
+ '  for(int i=1;i<=24;++i){'#10+
+ '    if(i>int(count)) break;'#10+
+ '    float t=float(i)/count;'#10+
+ '    float travel=len*t*(.46+.54*t);'#10+
+ '    vec4 clip=a+b*travel;'#10+
  '    if(clip.w<=0.) break;'#10+
  '    vec2 st=clip.xy/clip.w*.5+.5;'#10+
  '    vec2 side=min(st,1.-st);'#10+
@@ -224,13 +321,19 @@ const vertex:AnsiString='#version 330 compatibility'#10+
  '    float z=textureLod(depths,st,0.).x;'#10+
  '    float depth=gl_ProjectionMatrix[3].z/(2.*z-1.+gl_ProjectionMatrix[2].z);'#10+
  '    float gap=clip.w-depth;'#10+
- '    float thickness=.21+len*.095*t;'#10+
+ '    float thickness=.21+travel*.14;'#10+
+ '    float hit=0.;'#10+
  '    if(depth>3. && gap>bias && gap<thickness){'#10+
- '      vec3 blocker=(p+sunDir*(len*t*t))*(depth/clip.w);'#10+
+ '      vec3 blocker=(p+sunDir*travel)*(depth/clip.w);'#10+
  '      float separated=smoothstep(bias,2.4*bias,dot(blocker-p,normal));'#10+
- '      float hit=smoothstep(bias,2.*bias,gap)*(1.-smoothstep(.48*thickness,thickness,gap));'#10+
- '      occ=max(occ,separated*hit*smoothstep(.001,.065,edge)*(1.-.7*t));'#10+
+ '      hit=smoothstep(bias,2.*bias,gap)*(1.-smoothstep(.42*thickness,thickness,gap));'#10+
+ '      hit*=separated*smoothstep(.001,.065,edge);'#10+
  '    }'#10+
+ '    // A crossing needs support from neighbouring depths. Fade isolated'#10+
+ '    // samples away from the contact point instead of copying their outline.'#10+
+ '    float supported=mix(min(previous,hit),hit,1.-smoothstep(.0,.28,t));'#10+
+ '    occ=max(occ,supported*(1.-smoothstep(.06,1.,t)));'#10+
+ '    previous=hit;'#10+
  '  }'#10+
  '  return occ*facing*(1.-smoothstep(limit*.72,limit,distanceToEye));'#10+
  '}'#10+
@@ -246,7 +349,7 @@ const vertex:AnsiString='#version 330 compatibility'#10+
  ' float l=weather.x*(.54+.12*weather.z), k=weather.y*weather.y;'#10+
  ' float a=smoothstep(0.,.60,weather.y)*.96*(1.-exp(-d*(.001+.018*k*k)));'#10+
  ' vec3 fog=vec3(.009,.021,.039)+l;'#10+
- ' if(flags==0 && (dusk<=.001 || sky || d<=0.)){gl_FragColor=vec4(fog,a);return;}'#10+
+ ' if(flags==0 && dusk<=.001){gl_FragColor=vec4(fog,a);return;}'#10+
  ' if(!sky && d<=0.){gl_FragColor=vec4(0.);return;}'#10+
  ' if(fast!=0){'#10+
  '   if(!sky){'#10+
@@ -276,18 +379,37 @@ const vertex:AnsiString='#version 330 compatibility'#10+
  ' vec3 c=texture(scene,uv).rgb;'#10+
  ' float v=max(c.r,max(c.g,c.b));'#10+
  ' float cover=lighting.x, warm=lighting.y, lunar=lighting.z;'#10+
- ' // Scale diffuse surfaces continuously. A light stripe is not an emitter.'#10+
+ ' // Only diffuse daylight responds to clouds. Night lighting is applied'#10+
+ ' // in the route draw, before the artificial lights and the headlight.'#10+
  ' float lo=min(c.r,min(c.g,c.b));'#10+
  ' float signal=smoothstep(.35,.68,v-lo)*smoothstep(.45,.86,v);'#10+
  ' float lamp=.60*smoothstep(.91,1.,lo);'#10+
  ' float mask=sky?1.:smoothstep(0.,3.,d)*(1.-max(signal,lamp));'#10+
  ' if(!sky){'#10+
- '   float w=dusk*(.775-.43/(1.+12.*v));'#10+
  '   float shadow=occlusion(viewPos,eye,receiver)*shade.z;'#10+
- '   c*=1.-mask*(w+(1.-w)*shadow);'#10+
+ '   c*=1.-mask*shadow;'#10+
+ '   // The legacy daylight pass can still be active after local sunset.'#10+
+ '   // Only diffuse distant surfaces. Preserve nearby instruments, the'#10+
+ '   // high-luminance sources and strongly coloured signals.'#10+
+ '   if(daylightGap>0.){'#10+
+ '     float surface=smoothstep(3.,11.,eye);'#10+
+ '     // Compact bright points survive, broad sunlit facades and paint do not.'#10+
+ '     float retain=0.;'#10+
+ '     if(v>.44 && surface>0.){'#10+
+ '       vec2 px=2.5/vec2(textureSize(scene,0));'#10+
+ '       vec3 side=max(texture(scene,uv+vec2(px.x,0.)).rgb,texture(scene,uv-vec2(px.x,0.)).rgb);'#10+
+ '       vec3 top=max(texture(scene,uv+vec2(0.,px.y)).rgb,texture(scene,uv-vec2(0.,px.y)).rgb);'#10+
+ '       vec3 nearMax=max(side,top);'#10+
+ '       float contrast=v-max(nearMax.r,max(nearMax.g,nearMax.b));'#10+
+ '       retain=smoothstep(.44,.8,v)*smoothstep(.16,.48,contrast);'#10+
+ '     }'#10+
+ '     c*=mix(vec3(1.),vec3(.31,.38,.48),daylightGap*surface*(1.-retain));'#10+
+ '   }'#10+
+ '   mask*=1.-dusk*smoothstep(.035,.20,v);'#10+
  '   c+=vec3(.034,.052,.082)*lunar*mask*smoothstep(.008,.095,v);'#10+
  ' }'#10+
- ' c*=mix(vec3(1.),vec3(.71,.75,.81),cover*mask);'#10+
+ ' float cloudMask=sky ? 1.-smoothstep(.32,.83,v) : (1.-dusk);'#10+
+ ' c*=mix(vec3(1.),vec3(.71,.75,.81),cover*mask*cloudMask);'#10+
  ' c*=mix(vec3(1.),vec3(1.11,.965,.79),warm*mask);'#10+
  ' if(sky){'#10+
  '   vec3 ray=normalize(p.xyz);'#10+
@@ -310,10 +432,15 @@ const vertex:AnsiString='#version 330 compatibility'#10+
  '     }'#10+
  '   }'#10+
  ' }'#10+
+ ' if(sky && twilight>0.){'#10+
+ '   float alt=clamp(dot(normalize(p.xyz),skyUp),0.,1.);'#10+
+ '   vec3 blue=mix(vec3(.073,.112,.166),vec3(.016,.039,.084),smoothstep(.0,.48,alt));'#10+
+ '   c=max(c,blue*twilight);'#10+
+ ' }'#10+
  ' gl_FragColor=vec4(mix(c,fog,a),1.);'#10+
  '}';
 var state:TSunState;sun,moon,up:TAstroVec;
-    cover,warm,lunar,power,steps:Single;bits:Integer;fast:Boolean;
+    cover,warm,lunar,power,steps,twilight,daylightGap,hour:Single;bits:Integer;fast:Boolean;
     vs,fs:GLuint;ok,rf,df:GLint;vp:array[0..3] of GLint;
  function ViewVec(const V:TAstroVec):TAstroVec;
  var n:Single;
@@ -341,24 +468,17 @@ begin
    glGenTextures(1,@hazeDepth)
  end;
  glGetIntegerv(GL_VIEWPORT,@vp[0]);
- glBindTexture(GL_TEXTURE_2D,hazeDepth);
- if (vp[2]<>hazeW) or (vp[3]<>hazeH) then begin
-   hazeW:=vp[2];hazeH:=vp[3];
-   glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,hazeW,hazeH,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nil);
-   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST)
- end;
+
  glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,@rf);glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@df);
  if rf<>df then glBindFramebuffer(GL_READ_FRAMEBUFFER,df);
- glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,vp[0],vp[1],hazeW,hazeH);
  fast:=(extras<>0) and AstroReady and (dusk<0.001) and (haze<0.001) and
    (RainAmount<0.001) and (SnowAmount<0.001) and (CurrentSolarState.Elevation>=12);
  if not fast and ((dusk>=0.001) or (extras<>0)) then begin
    glActiveTexture(GL_TEXTURE0+1);
    if sceneColor=0 then glGenTextures(1,@sceneColor);
    glBindTexture(GL_TEXTURE_2D,sceneColor);
-   if (sceneW<>hazeW) or (sceneH<>hazeH) then begin
-     sceneW:=hazeW;sceneH:=hazeH;
+   if (sceneW<>vp[2]) or (sceneH<>vp[3]) then begin
+     sceneW:=vp[2];sceneH:=vp[3];
      glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,sceneW,sceneH,0,GL_RGBA,GL_UNSIGNED_BYTE,nil);
      glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
      glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST)
@@ -366,13 +486,29 @@ begin
    glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,vp[0],vp[1],sceneW,sceneH);
    glActiveTexture(GL_TEXTURE0)
  end;
+ // A beam pass writes colour only. Its full-resolution depth snapshot
+ // still matches the route here. Other passes take their own snapshot.
+ if sharedDepth<>0 then glBindTexture(GL_TEXTURE_2D,sharedDepth)
+ else begin
+   glBindTexture(GL_TEXTURE_2D,hazeDepth);
+   if (vp[2]<>hazeW) or (vp[3]<>hazeH) then begin
+     hazeW:=vp[2];hazeH:=vp[3];
+     glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,hazeW,hazeH,0,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nil);
+     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST)
+   end;
+   glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,vp[0],vp[1],hazeW,hazeH)
+ end;
  if rf<>df then glBindFramebuffer(GL_READ_FRAMEBUFFER,rf);
  if snap then lines.Add(Format('fog=%.3f frame=%d/%d',[haze,rf,df]));
  glUseProgram(hazeProgram);glUniform1i(glGetUniformLocation(hazeProgram,'depths'),0);
  glUniform1i(glGetUniformLocation(hazeProgram,'scene'),1);
  bits:=extras;
  if not AstroReady then bits:=0;
- if bits<>0 then begin
+ // Twilight remains part of the city sky, even with all six effects off.
+ // Always upload neutral light/shadow parameters for that pass. Uniforms
+ // persist between frames, including a previous storm or warm sunset.
+ if (bits<>0) or (dusk>=0.001) then begin
    state:=CurrentSolarState;
    sun:=ViewVec(state.SunDir);moon:=ViewVec(state.MoonDir);
    up.X:=0;up.Y:=0;up.Z:=1;up:=ViewVec(up);
@@ -380,8 +516,11 @@ begin
    if bits and 4<>0 then cover:=Min(1.0,Max(Max(RainAmount,SnowAmount)*1.25,FogAmount*0.88));
    if bits and 32<>0 then warm:=Max(0.0,1.0-Abs(state.Elevation-1)/11)*(1-cover);
    if bits and 16<>0 then lunar:=Sqr(state.Illum)*Sqrt(Max(0.0,state.MoonDir.Z))*(1-state.Light)*(1-cover);
-   power:=0.42*(1-cover)*EnsureRange(state.Elevation/8,0.0,1.0);
-   if (bits and 2<>0) and (power>0.001) then steps:=3 shl AstroQuality;
+   power:=0;
+   if bits and 2<>0 then begin
+     power:=0.42*(1-cover)*EnsureRange(state.Elevation/8,0.0,1.0);
+     if power>0.001 then steps:=6 shl AstroQuality
+   end;
    glUniform3f(glGetUniformLocation(hazeProgram,'sunDir'),sun.X,sun.Y,sun.Z);
    glUniform3f(glGetUniformLocation(hazeProgram,'moonDir'),moon.X,moon.Y,moon.Z);
    glUniform3f(glGetUniformLocation(hazeProgram,'skyUp'),up.X,up.Y,up.Z);
@@ -390,6 +529,16 @@ begin
  end;
  glUniform1i(glGetUniformLocation(hazeProgram,'fast'),Ord(fast));
  glUniform1i(glGetUniformLocation(hazeProgram,'flags'),bits);
+ twilight:=0;daylightGap:=0;
+ if (dusk>0) and AstroReady then begin
+   state:=CurrentSolarState;
+   twilight:=EnsureRange((state.Elevation+12)/5,0.0,1.0)*EnsureRange((-state.Elevation-2)/4,0.0,1.0);
+   hour:=KlubData.SimulatorSecondsOfDay/3600.0;
+   daylightGap:=EnsureRange(Min(hour-5,19-hour)/2,0.0,1.0)*
+     Sqr(EnsureRange((dusk-0.42)/0.58,0.0,1.0))
+ end;
+ glUniform1f(glGetUniformLocation(hazeProgram,'twilight'),twilight);
+ glUniform1f(glGetUniformLocation(hazeProgram,'daylightGap'),daylightGap);
  glUniform1f(glGetUniformLocation(hazeProgram,'dusk'),dusk);
  glUniform3f(glGetUniformLocation(hazeProgram,'weather'),day,haze,snowfall);
  glDisable(GL_DEPTH_TEST);
@@ -397,12 +546,70 @@ begin
  glUseProgram(0);glEnable(GL_DEPTH_TEST)
 end;
 
-procedure Precipitation(speed:Single;rail:Boolean);
+function ParticleCount(isSnow:Boolean):Integer;
+begin
+ if isSnow then Result:=Round(BaseParticleCount*SnowAmount+ExtraSnowCount*snowPeak)
+ else Result:=Round(BaseParticleCount*RainAmount)
+end;
+
+function NextLightCell(const m:array of Single;useBasis:Boolean):Single;
+var axis:Single;
+begin
+ Result:=0;
+ if lampPower<=0 then Exit;
+ if useBasis then axis:=lampDir[0]*m[4]+lampDir[1]*m[5]+lampDir[2]*m[6]
+ else axis:=-lampDir[2];
+ if axis>0.85 then Result:=34 else if axis< -0.85 then Result:=-34
+end;
+
+{$I WeatherParticles.inc}
+
+// ZDS route shaders read slot 1 even when fixed-function lights are
+// disabled. Query it in eye space before drawing any cab geometry.
+procedure ReadRouteHeadlight;
+var rgb,pos,aim:array[0..3] of GLfloat;len2,peak:Single;i:Integer;
+begin
+ lampPower:=0;
+ glGetLightfv(GL_LIGHT1,GL_DIFFUSE,@rgb[0]);
+ peak:=Max(rgb[0],Max(rgb[1],rgb[2]));
+ if not ((peak>0.001) and (peak<16)) then Exit;
+ glGetLightfv(GL_LIGHT1,GL_POSITION,@pos[0]);
+ if Abs(pos[3]-1)>0.001 then Exit;
+ glGetLightfv(GL_LIGHT1,GL_SPOT_DIRECTION,@aim[0]);
+ len2:=Sqr(aim[0])+Sqr(aim[1])+Sqr(aim[2]);
+ if not ((len2>0.0001) and (len2<1E8)) then Exit;
+ len2:=1/Sqrt(len2);
+ for i:=0 to 2 do begin
+   lampOrigin[i]:=pos[i];
+   lampDir[i]:=aim[i]*len2
+ end;
+ // Stock warm white has peak components of 62 and 127 (dim / high).
+ lampPower:=Min(1.0,peak*(255/127))
+end;
+
+// Same eye-space cone as WeatherParticles.inc on non-instancing drivers.
+function ParticleLight(x,y,z,day:Single):Single;
+var d,w,k:Single;
+begin
+ Result:=0;
+ if lampPower<=0 then Exit;
+ x:=x-lampOrigin[0];y:=y-lampOrigin[1];z:=z-lampOrigin[2];
+ d:=x*lampDir[0]+y*lampDir[1]+z*lampDir[2];
+ if (d<=0.35) or (d>=130) then Exit;
+ w:=0.46+0.15*d;
+ k:=(Sqr(x-d*lampDir[0])+Sqr(y-d*lampDir[1])+Sqr(z-d*lampDir[2]))/Sqr(w);
+ if k>8 then Exit;
+ d:=Min(1.0,Min((d-0.35)/1.45,(130-d)/88));
+ Result:=lampPower*(1-0.8*day)*Sqr(d)*(3-2*d)*Exp(-1.55*k)
+end;
+
+procedure Precipitation(speed:Single;rail:Boolean;sharedDepth:GLuint=0);
 
 var m,p:array[0..15] of Single;pr,active,i,j,n,target,mode:Integer;
     vp:array[0..3] of GLint;
     mask:array[0..3] of GLboolean;
-    a,b,c,x,y,z,f,intensity,u,v,w,l,dx,dy,dz,r,t,day,haze:Single;
+    a,b,c,x,y,z,f,intensity,u,v,w,l,dx,dy,dz,r,t,day,haze,sx,cx,sy,cy,lit:Single;
+    useBasis:Boolean;cell:Integer;offset:Single;
 begin
  if drawn or not frameOpen then Exit;
  if (RainAmount<0.001) and (SnowAmount<0.001) and (FogAmount<0.001) and (extras=0) and (dusk<0.001) then Exit;
@@ -419,7 +626,8 @@ begin
  glGetIntegerv(GL_MATRIX_MODE,@mode);
  if not ready then begin
    for i:=0 to High(drops) do with drops[i] do begin
-     x:=Noise;y:=Noise;z:=Noise;f:=Noise
+     x:=Noise;y:=Noise;z:=Noise;f:=Noise;
+     sinPhase:=Sin(i);cosPhase:=Cos(i)
    end;
    ready:=True
  end;
@@ -440,39 +648,59 @@ begin
    glDisable(GL_SCISSOR_TEST);glDisable(GL_STENCIL_TEST);glDisable(GL_CULL_FACE);glEnable(GL_DEPTH_TEST);glDepthMask(False);
    glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
    glLineWidth(1);glEnable(GL_LINE_SMOOTH);
-   if Config_MegaRealism and Config_NewSky then day:=CurrentSolarState.Light
-   else day:=EnsureRange((Sin((GetCurrentHour-6)*Pi/12)+0.14)*1.8,0.0,1.0);
+   day:=SceneDaylight;
    haze:=FogAmount;
    if not rail then speed:=ReadSpeedKPH/3.6;
-   Atmosphere(day,haze,SnowAmount);
+   // Native cabs supply the same train-local axes as the RA3 renderer.
+   // Ignore a reset (2D) modelview or a scaled accessory transform.
+   useBasis:=rail or ((Abs(m[8])<0.05) and
+     (Abs(Sqr(m[0])+Sqr(m[1])+Sqr(m[2])-1)<0.01) and
+     (Abs(Sqr(m[4])+Sqr(m[5])+Sqr(m[6])-1)<0.01) and
+     (Abs(Sqr(m[8])+Sqr(m[9])+Sqr(m[10])-1)<0.01) and
+     ((Abs(m[9])>0.001) or (m[10]<0)));
+   Atmosphere(day,haze,SnowAmount,sharedDepth);
    travel:=Wrap(travel+speed*dt/34);t:=WeatherSeconds;
+   if (RainAmount<0.001) and (SnowAmount<0.001) then begin drawn:=True;Exit end;
+   if not rail then ReadRouteHeadlight;
+   if DrawParticleField(m,useBasis,speed,day,t) then begin drawn:=True;Exit end;
+   // Compatibility path for older drivers. Use the same seeds and optics.
+   // Factor the common time term out of the per-flake wind oscillation.
+   sx:=0.38*Sin(t*1.6);cx:=0.38*Cos(t*1.6);
+   sy:=0.25*Sin(t*1.3);cy:=0.25*Cos(t*1.3);
+   offset:=NextLightCell(m,useBasis);
    for j:=0 to 1 do begin
      intensity:=RainAmount;if j=1 then intensity:=SnowAmount;
      if intensity<0.001 then Continue;
-     n:=Round(8192*intensity);
+     n:=ParticleCount(j=1);
      if j=0 then glBegin(GL_LINES) else begin SnowTexture;glBegin(GL_QUADS) end;
-     for i:=0 to n-1 do begin
+     for cell:=0 to Ord(offset<>0) do for i:=0 to n-1 do begin
        f:=drops[i].f;
        if j=0 then begin l:=7+3*f;dx:=0.75;dy:=-speed;dz:=-l end
        else begin l:=0.72+1.4*f;dx:=1.15;dy:=-speed;dz:=-l end;
        a:=(Wrap(drops[i].x+t*dx/26)-0.5)*26;
-       b:=(Wrap(drops[i].y-travel)-0.5)*34;
+       b:=(Wrap(drops[i].y-travel)-0.5)*34+cell*offset;
        c:=(Wrap(drops[i].z-t*l/14)-0.5)*14;
-       if j=1 then begin a:=a+0.38*Sin(t*1.6+i);b:=b+0.25*Cos(t*1.3+i) end;
-       if rail then begin
+       if j=1 then begin
+         a:=a+sx*drops[i].cosPhase+cx*drops[i].sinPhase;
+         b:=b+cy*drops[i].cosPhase-sy*drops[i].sinPhase
+       end;
+       if useBasis then begin
          x:=a*m[0]+b*m[4]+c*m[8];y:=a*m[1]+b*m[5]+c*m[9];z:=a*m[2]+b*m[6]+c*m[10]
        end else begin x:=a;y:=c;z:=-b end;
        if (z> -1.95) or (Abs(x*p[0])>0.3-z) or (Abs(y*p[5])>0.3-z) then Continue;
-       r:=Min(1.0,(-z-1.95)*1.6)*Max(0.0,1+z/19)*(0.55+0.45*f)*(0.32+0.68*day);
+       lit:=ParticleLight(x,y,z,day);
+       if cell=0 then r:=Max(0.0,1+z/19) else r:=0;
+       r:=Min(1.0,(-z-1.95)*1.6)*(0.55+0.45*f)*(r*(0.32+0.68*day)+1.14*lit*Max(0.0,1+z/34));
+       if r<0.0005 then Continue;
        if j=0 then begin
-         if rail then begin
+         if useBasis then begin
            u:=dx*m[0]+dy*m[4]+dz*m[8];v:=dx*m[1]+dy*m[5]+dz*m[9];w:=dx*m[2]+dy*m[6]+dz*m[10]
          end else begin u:=dx;v:=dz;w:=-dy end;
-         glColor4f(0.77,0.86,0.94,0.018*r);glVertex3f(x,y,z);
-         glColor4f(0.84,0.91,1,0.59*r);glVertex3f(x+u*0.014,y+v*0.014,z+w*0.014)
+         glColor4f(0.77+0.23*lit,0.86+0.095*lit,0.94-0.085*lit,0.018*r);glVertex3f(x,y,z);
+         glColor4f(0.84+0.16*lit,0.91+0.045*lit,1-0.145*lit,0.59*r);glVertex3f(x+u*0.014,y+v*0.014,z+w*0.014)
        end else begin
          l:=0.012+0.018*f;
-         glColor4f(0.95,0.97,1,Min(1.0,1.55*r));
+         glColor4f(0.95+0.05*lit,0.97-0.015*lit,1-0.145*lit,Min(1.0,1.55*r));
          glTexCoord2f(0,0);glVertex3f(x-l,y-l,z);
          glTexCoord2f(1,0);glVertex3f(x+l,y-l,z);
          glTexCoord2f(1,1);glVertex3f(x+l,y+l,z);
@@ -491,8 +719,8 @@ procedure WeatherWorld;
 begin
  if frameOpen and not drawn and not RA3NumberSelected then Precipitation(0,False)
 end;
-procedure WeatherOutside(speed:Single);
-begin Precipitation(speed,True) end;
+procedure WeatherOutside(speed:Single;sharedDepth:GLuint);
+begin Precipitation(speed,True,sharedDepth) end;
 
 {$I WetWindows.inc}
 

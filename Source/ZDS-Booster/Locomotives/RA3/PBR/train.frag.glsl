@@ -92,10 +92,13 @@ void main(){
  // The windscreen pillars share a mesh with the painted shell.
  if(zone==8 && local.y>8.38 && local.y<11.26 && local.z>1.68 && local.z<3.96 && abs(local.x)<1.49){
   vec3 inward=vec3(0.,9.67,2.88)-local;
-  lining=dot(worldN,inward)>.28;
+  // Use the cabin-space face plane. Bump detail must never switch a
+  // fragment between the exterior and interior lighting models.
+  vec3 face=normalize(transpose(mat3(cabView))*cross(dx,dy));
+  lining=dot(face,inward)>.06;
  }
  bool inside=zone==1 || zone==6 || zone==7 || lining;
- vec3 env=environment(R,rough);
+ vec3 env;
  if(inside){
   vec3 b=mix(vec3(-1.5,8.5,1.65),vec3(1.5,11.35,3.8),step(vec3(0),R));
   vec3 t=(b-local)/(R+vec3(.000001));
@@ -105,10 +108,9 @@ void main(){
   vec3 room=vec3(.008,.009,.011)+vec3(.18,.19,.21)*skyLevel+vec3(.15,.14,.12)*lamps.y;
   vec3 reflectedRoom=room*(1.-hit.a)+linearRGB(hit.rgb)*(.012+.60*skyLevel+.38*lamps.y);
   env=mix(reflectedRoom,room,smoothstep(.22,.62,rough)*.82);
- }
- if(zone==2 && !inside){
+ }else if(zone==2){
   env=vec3(.004,.006,.009)+vec3(.22,.23,.25)*skyLevel+vec3(.32,.30,.26)*lamps.w;
- }
+ }else env=environment(R,rough);
  float day=skyLevel;
  vec3 sunColor=mix(vec3(1.,.58,.33),vec3(1.,.968,.91),day);
  vec3 direct=((1.-F)*(1.-metal)*c/pi+D*vis*F)*nl*day*day*1.35*sunColor;

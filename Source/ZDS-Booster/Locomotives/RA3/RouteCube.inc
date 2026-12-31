@@ -54,12 +54,24 @@ begin
   except on e:Exception do PLog('route probe '+e.Message) end
  finally row.Free;settings.Free;names.Free end
 end;
-procedure RouteFaces;
+var worldStamp:array[0..5] of record
+   x,y,z,azimuth:Double;
+   ready,night:Boolean
+ end;
+function RouteFaces:Boolean;
 var i,j,k,face:Integer;p:Cardinal;px,py,pz,heading:Double;nowTick:Cardinal;
 begin
+ Result:=False;
  p:=PCardinal(_addrLocSecPtrSlot)^;if p=0 then Exit;
  px:=PDouble(p+24)^;py:=PDouble(p+32)^;pz:=PDouble(p+40)^;
  heading:=PDouble(_addrLocoAngZ)^;
+ // Static route props depend on the train pose and the day/night palette.
+ // Moving the observer alone does not move this train-local reflection.
+ with worldStamp[nextFace] do
+   if (pFrame>2) and ready and (night=IsBoosterRenderNight) and
+      (Abs(x-px)<0.002) and (Abs(y-py)<0.002) and (Abs(z-pz)<0.002) and
+      (Abs(azimuth-heading)<0.001) then Exit;
+ Result:=True;
  nowTick:=GetTickCount;
  if (lastScan=0) or (nowTick-lastScan>350) then begin
   nearCount:=0;lastScan:=nowTick;
@@ -86,6 +98,9 @@ begin
  PU(captureProg,'night',Ord(IsBoosterRenderNight));
  for face:=0 to 5 do begin
   if (pFrame>2) and (face<>nextFace) then Continue;
+  worldStamp[face].x:=px;worldStamp[face].y:=py;worldStamp[face].z:=pz;
+  worldStamp[face].azimuth:=heading;worldStamp[face].night:=IsBoosterRenderNight;
+  worldStamp[face].ready:=True;
   glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_CUBE_MAP_POSITIVE_X+face,worldCube,0);
   glClear(GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT);
   PU(captureProg,'face',face);

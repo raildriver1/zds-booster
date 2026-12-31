@@ -13,11 +13,17 @@ var
 procedure PLog(const msg:AnsiString);
 begin NewCabLog('PBR '+msg) end;
 
-function PShader(const path:string;kind:GLenum):GLuint;
+function PShader(const path:string;kind:GLenum;clearPane:Boolean=False):GLuint;
 var data:TStringList; s:AnsiString; p:PAnsiChar; ok:GLint; buf:array[0..2047] of AnsiChar;
 begin
  data:=TStringList.Create;
  try data.LoadFromFile(PRoot+path);s:=data.Text finally data.Free end;
+ if path='glass.frag.glsl' then begin
+   if clearPane then begin
+     if Pos('#ifdef CLEAR_PANE',s)=0 then raise Exception.Create('No direct glass variant');
+     Insert('#define CLEAR_PANE'+#10,s,Pos(#10,s)+1)
+   end else s:=StringReplace(s,'#include "WindowWater"',WindowWaterShader,[])
+ end;
  p:=PAnsiChar(s); Result:=glCreateShader(kind);
  glShaderSource(Result,1,@p,nil);glCompileShader(Result);
  glGetShaderiv(Result,GL_COMPILE_STATUS,@ok);
@@ -26,11 +32,11 @@ begin
    raise Exception.Create(path+' '+string(PAnsiChar(@buf[0])));
  end
 end;
-function PProgram(const name:string):GLuint;
+function PProgram(const name:string;clearPane:Boolean=False):GLuint;
 var vs,fs:GLuint;ok:GLint;buf:array[0..2047] of AnsiChar;
 begin
  vs:=PShader(name+'.vert.glsl',GL_VERTEX_SHADER);
- try fs:=PShader(name+'.frag.glsl',GL_FRAGMENT_SHADER);
+ try fs:=PShader(name+'.frag.glsl',GL_FRAGMENT_SHADER,clearPane);
  try
   Result:=glCreateProgram();glAttachShader(Result,vs);glAttachShader(Result,fs);
   glLinkProgram(Result);glGetProgramiv(Result,GL_LINK_STATUS,@ok);
@@ -65,7 +71,7 @@ var captureProg,beamProg,glowProg,cubeFB,cubeMap,shadowFB,shadowMap,depthRB,scen
     previousView:TViewMatrix;
     parts:array[0..255] of TProbePart;
     partCount,oldCube,depthW,depthH:Integer;
-    recordParts,cabPass,tailPass,middlePass,InnerHead:Boolean;
+    recordParts,cabPass,tailPass,middlePass,InnerHead,cabView:Boolean;
     bufferMode,bufferPattern,frontFlags,rearFlags:Integer;
     sunX,sunY,skyLevel:Single;
     zoneLocation,shakeLocation:GLint;
@@ -81,7 +87,9 @@ begin
  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE)
 end;
-var nextFace:Integer;
+var nextFace,dirtyFaces,previousCount:Integer;
+    shadowDirty:Boolean;
+    shadowSunX,shadowSunY:Single;
     reflectionTick,shadowTick:Cardinal;
 {$I RouteCube.inc}
 procedure LightingInit;
@@ -128,7 +136,7 @@ procedure SunState;
 var m,rise,fall:Integer;phase,az,tilt:Double;
 begin
  m:=GetCurrentHour*60+PInteger(Pointer($00400000+$8C08038))^;
- if Config_MegaRealism then begin rise:=GetMegaRealismSunrise;fall:=GetMegaRealismSunset end
+ if SolarSkyActive then begin rise:=GetMegaRealismSunrise;fall:=GetMegaRealismSunset end
  else if PByte(Pointer($00400000+$349968))^=1 then begin rise:=465;fall:=1080 end
  else begin rise:=330;fall:=1215 end;
  if fall<=rise then begin rise:=360;fall:=1200 end;
@@ -138,21 +146,28 @@ begin
  skyLevel:=(Sin(phase*Pi)+0.19)/0.67;
  if skyLevel<0 then skyLevel:=0 else if skyLevel>1 then skyLevel:=1;
  skyLevel:=skyLevel*skyLevel*(3-2*skyLevel);
- if Config_MegaRealism then skyLevel:=CurrentSolarState.Light;
+ if SolarSkyActive then skyLevel:=CurrentSolarState.Light;
  az:=PDouble(_addrLocoAngZ)^*Pi/180-phase*Pi;
  tilt:=2.2-1.55*Sin(phase*Pi);
  sunX:=Cos(az)*tilt;sunY:=Sin(az)*tilt
 end;
 procedure RenderParts;
-var face,i,mode:Integer; tick:Cardinal; refreshCube,refreshShadow:Boolean;
+var face,i,mode:Integer; tick:Cardinal; refreshCube,refreshShadow,refreshWorld:Boolean;
 begin
  // Reflections and cab shadows can be reused between frames. Advance faces
  // independently of frame number to avoid starving some at steady FPS.
  tick:=GetTickCount;
+ refreshWorld:=False;
  refreshCube:=(pFrame<=2) or (Cardinal(tick-reflectionTick)>=24);
- refreshShadow:=(pFrame<=2) or (Cardinal(tick-shadowTick)>=33);
+ if (partCount<>previousCount) or (pFrame<=2) then begin
+   dirtyFaces:=6;shadowDirty:=True;previousCount:=partCount
+ end;
+ refreshShadow:=(pFrame<=2) or ((Cardinal(tick-shadowTick)>=33) and
+   (shadowDirty or (sunX<>shadowSunX) or (sunY<>shadowSunY)));
  if refreshCube then reflectionTick:=tick;
- if refreshShadow then shadowTick:=tick;
+ if refreshShadow then begin
+   shadowTick:=tick;shadowSunX:=sunX;shadowSunY:=sunY;shadowDirty:=False
+ end;
  if refreshCube or refreshShadow then begin
  glGetIntegerv(GL_MATRIX_MODE,@mode);glMatrixMode(GL_MODELVIEW);glPushMatrix;
  try
@@ -161,7 +176,7 @@ begin
   glClearColor(0,0,0,0);
   glActiveTexture(GL_TEXTURE0);
   for face:=0 to 6 do begin
-   if (face<6) and (not refreshCube or ((pFrame>2) and (nextFace<>face))) then Continue;
+   if (face<6) and (not refreshCube or (dirtyFaces=0) or ((pFrame>2) and (nextFace<>face))) then Continue;
    if (face=6) and not refreshShadow then Continue;
    if face=6 then begin
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,shadowFB);
@@ -178,7 +193,7 @@ begin
     DrawModel(parts[i].id,0,False)
    end
   end;
-  if refreshCube then begin RouteFaces;nextFace:=(nextFace+1) mod 6 end;
+  if refreshCube then begin refreshWorld:=RouteFaces;nextFace:=(nextFace+1) mod 6 end;
   if (pFrame=90) or (pFrame=450) then PLog(Format('cab cube + shadow parts=%d beam=%.1f light=%.1f',[partCount,lighting[0],lighting[1]]));
  finally glPopMatrix;glMatrixMode(mode) end;
  end;
@@ -186,14 +201,20 @@ begin
  // PEnd restores the host bindings after every frame. Reuse the two maps
  // between captures, but always bind both for the train shader.
  glActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_CUBE_MAP,worldCube);
- if refreshCube then glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+ if refreshWorld then glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
  glActiveTexture(GL_TEXTURE6);glBindTexture(GL_TEXTURE_CUBE_MAP,cubeMap);
- if refreshCube then glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+ if refreshCube and (dirtyFaces>0) then begin
+   glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+   if pFrame<=2 then dirtyFaces:=0 else Dec(dirtyFaces)
+ end;
  PBind(5,shadowMap)
 end;
-procedure ProjectBeam;
+procedure ProjectBeam(var weatherDepth:GLuint);
+var vp:array[0..3] of GLint;rf,df:GLint;
 begin
- if lighting[0]<=0 then Exit;
+ if (lighting[0]<=0) or not MainSceneTarget then Exit;
+ // The current modelview belongs to the active head, including reverse cabs.
+ SetWeatherHeadlight(9.73,4.28,-0.073,lighting[0]);
  if (depthW<>sceneW) or (depthH<>sceneH) then begin
   depthW:=sceneW;depthH:=sceneH;DepthBuffer(sceneDepth,depthW,depthH);
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
@@ -201,15 +222,22 @@ begin
   PAlloc(sceneTex,depthW,depthH);
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR)
  end;
+ glGetIntegerv(GL_VIEWPORT,@vp[0]);
+ glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,@rf);
+ glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,@df);
+ if rf<>df then glBindFramebuffer(GL_READ_FRAMEBUFFER,df);
  PBind(4,sceneTex);
- glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,depthW,depthH);
+ glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,vp[0],vp[1],depthW,depthH);
  PBind(5,sceneDepth);
- glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,depthW,depthH);
+ glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,vp[0],vp[1],depthW,depthH);
+ if rf<>df then glBindFramebuffer(GL_READ_FRAMEBUFFER,rf);
+ weatherDepth:=sceneDepth;
  glPushAttrib(GL_ENABLE_BIT or GL_COLOR_BUFFER_BIT or GL_DEPTH_BUFFER_BIT);
  try
   glDisable(GL_DEPTH_TEST);glDisable(GL_CULL_FACE);glDisable(GL_ALPHA_TEST);
   glDepthMask(False);glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE);
   glUseProgram(beamProg);glUniform1f(glGetUniformLocation(beamProg,'daylight'),skyLevel);glUniform1f(glGetUniformLocation(beamProg,'strength'),lighting[0]);
+  glUniform1f(glGetUniformLocation(beamProg,'moisture'),Max(RainAmount,SnowAmount));
   glBegin(GL_QUADS);glVertex2f(0,0);glVertex2f(1,0);glVertex2f(1,1);glVertex2f(0,1);glEnd;
  finally glPopAttrib end
 end;
@@ -310,7 +338,7 @@ begin
  Position3D(TailX,TailY,TailZ);RotateZ(TailHeading);RotateX(TailGrade);RotateZ(180)
 end;
 procedure PBegin;
-var vp:array[0..3] of GLint;fbo:GLint;i:Integer;swap,nowTick:Cardinal;dt,powerSaved:Single;mv:array[0..15] of Single;
+var weatherDepth:GLuint;vp:array[0..3] of GLint;fbo:GLint;i:Integer;swap,nowTick:Cardinal;dt,powerSaved:Single;mv:array[0..15] of Single;
 begin
  if not renderPBR then Exit;
  Inc(pFrame);pDraws:=0;SunState;powerSaved:=lighting[0];
@@ -328,16 +356,20 @@ begin
  end;
  if diagnose and (pFrame=1800) then lighting[0]:=1;
  if lighting[0]>0 then PCapture(0,sceneW,sceneH,'prebeam');
- if Network.CabIndex=0 then ProjectBeam
+ weatherDepth:=0;
+ if Network.CabIndex=0 then ProjectBeam(weatherDepth)
  else if TailKnown and (lighting[0]>0) then begin
    glPushMatrix;
    try
      LocateActiveHead;
-     ProjectBeam
+     ProjectBeam(weatherDepth)
    finally glPopMatrix end
  end;
  if diagnose then PCapture(0,sceneW,sceneH,'scene');
  lighting[0]:=powerSaved;
+ // The road colour used for the beam must not contain alpha-blended
+ // precipitation. Its depth belongs to the route, not to the drops.
+ WeatherOutside(ReadSpeedKPH/3.6,weatherDepth);
  glPushAttrib(GL_ENABLE_BIT or GL_DEPTH_BUFFER_BIT or GL_VIEWPORT_BIT or GL_COLOR_BUFFER_BIT or GL_POLYGON_BIT);
  try
   glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);glDisable(GL_CULL_FACE);
@@ -352,6 +384,9 @@ begin
    glPushMatrix;
    try LocateActiveHead;glGetFloatv(GL_MODELVIEW_MATRIX,@mv[0]) finally glPopMatrix end
  end;
+ cabView:=(Abs(mv[0]*mv[12]+mv[1]*mv[13]+mv[2]*mv[14])<1.6) and
+   (Abs(9.8+mv[4]*mv[12]+mv[5]*mv[13]+mv[6]*mv[14])<1.8) and
+   (Abs(2.9+mv[8]*mv[12]+mv[9]*mv[13]+mv[10]*mv[14])<1.4);
  glUniformMatrix4fv(glGetUniformLocation(trainProg,'activeCab'),1,False,@mv[0]);
  glUniform2f(glGetUniformLocation(trainProg,'serviceLamps'),AssistLamp,TruckLamp);
  glUniform1f(glGetUniformLocation(trainProg,'mirrorMist'),MirrorMist);
@@ -404,15 +439,25 @@ begin
 end;
 
 procedure PDraw(modelID,frame:Integer;smooth:Boolean);
-var i:Integer;tex,prev:GLint;localControl:Boolean;
+var i:Integer;tex,prev:GLint;localControl:Boolean;pose:TViewMatrix;
 begin
  if renderPBR and (pFrame>0) then begin
   glGetIntegerv(GL_TEXTURE_BINDING_2D,@tex);
   for i:=1 to 14 do if (tex<>0) and (GLuint(tex)=mats[i].base) then begin
    if recordParts and (partCount<Length(parts)) then begin
-    parts[partCount].id:=modelID;parts[partCount].texture:=tex;
-    glGetFloatv(GL_MODELVIEW_MATRIX,@parts[partCount].matrix[0]);Inc(partCount)
+    glGetFloatv(GL_MODELVIEW_MATRIX,@pose[0]);
+    with parts[partCount] do begin
+     if (id<>modelID) or (texture<>GLuint(tex)) or
+        not CompareMem(@pose[0],@matrix[0],SizeOf(pose)) then begin
+       dirtyFaces:=6;shadowDirty:=True;
+       id:=modelID;texture:=tex;matrix:=pose
+     end
+    end;
+    Inc(partCount)
    end;
+   // Keep every part for the reflection and shadow views, including
+   // controls outside the driver's view. Only skip their main material pass.
+   if cabView and (frame=0) and not smooth and ModelOutsideView(modelID) then Exit;
    glGetIntegerv(GL_CURRENT_PROGRAM,@prev);
    PBind(1,mats[i].normal);PBind(2,mats[i].orm);glActiveTexture(GL_TEXTURE0);
    glUseProgram(trainProg);
@@ -433,6 +478,7 @@ begin
    localControl:=cabPass and (recordParts or (modelID=ControllerModelID)
      or (modelID=ControllerBrakingModelID) or (modelID=ButtonRBModelID)
      or (modelID=ButtonRBPModelID) or (modelID=ButtonRBSModelID));
+   localControl:=localControl and ((CabShakeX<>0) or (CabShakeY<>0));
    if localControl then glUniform2f(shakeLocation,0,0);
    try DrawModel(modelID,frame,smooth);Inc(pDraws)
    finally

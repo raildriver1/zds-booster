@@ -528,6 +528,7 @@ end;
 
 var
   NewCabItems:           array of TNewCabItem;
+  CabAnimation:          array of TNewCabAnimSpec;
   NewCabFolderTex:       array of TFolderTexCache;  // кэш текстур по имени папки
   RA3_NewCabInitialized: Boolean = False;
   HoveredNewCabIdx:      Integer = -1;
@@ -1159,6 +1160,28 @@ begin
  end
 end;
 
+function CarOutsideView:Boolean;
+const radius=16.0;
+var m,p:array[0..15] of Single;
+    x,y,z:Single;
+begin
+ Result:=False;
+ if not renderPBR or (RenderCar=Network.CabIndex) then Exit;
+ glGetFloatv(GL_PROJECTION_MATRIX,@p[0]);
+ if (p[11]<>-1) or (p[15]<>0) or (p[8]<>0) or (p[9]<>0) or
+    (p[1]<>0) or (p[4]<>0) or (p[3]<>0) or (p[7]<>0) or
+    (p[12]<>0) or (p[13]<>0) then Exit;
+ glGetFloatv(GL_MODELVIEW_MATRIX,@m[0]);
+ // Rigid car transform, including host pitch and track curvature.
+ // Keep a generous sphere around the body, running gear and lamp halos.
+ if (m[15]<>1) or (Abs(Sqr(m[0])+Sqr(m[1])+Sqr(m[2])-1)>0.001) or
+    (Abs(Sqr(m[4])+Sqr(m[5])+Sqr(m[6])-1)>0.001) or
+    (Abs(Sqr(m[8])+Sqr(m[9])+Sqr(m[10])-1)>0.001) then Exit;
+ x:=m[12]+2*m[8];y:=m[13]+2*m[9];z:=m[14]+2*m[10];
+ Result:=(z>radius) or (Abs(x*p[0])+z>radius*Sqrt(1+Sqr(p[0]))) or
+         (Abs(y*p[5])+z>radius*Sqrt(1+Sqr(p[5])))
+end;
+
 procedure DrawWagonRA3;
 var
   w, i, cars: Integer;
@@ -1297,6 +1320,7 @@ begin
         InnerHead:=True;
         if RailFit[0].Valid and RailFit[RenderCar].Valid then glRotatef(RA3ParentPitch,1,0,0);
         Position3D(localX,localY,relZ);RotateZ(wagonAngZ);RotateX(wagPitch);
+        if CarOutsideView then Continue;
         if MotorIndex(RenderCar,cars)=3 then begin RotateZ(180);DrawTailCab end
         else begin
           glPushMatrix;try BodyPose;DrawLocoRA3 finally glPopMatrix end;
@@ -1314,7 +1338,7 @@ begin
         if (cars<=64) and RailFit[0].Valid and RailFit[RenderCar].Valid then
          glRotatef(RA3ParentPitch,1,0,0);
        Position3D(localX,localY,relZ);RotateZ(wagonAngZ);RotateX(wagPitch);RotateZ(180);
-        DrawTailCab
+        if not CarOutsideView then DrawTailCab
       finally EndObj3D end;
       Continue
     end;
@@ -1335,7 +1359,7 @@ begin
        if (cars<=64) and RailFit[0].Valid and RailFit[RenderCar].Valid then
          glRotatef(RA3ParentPitch,1,0,0);
        Position3D(localX,localY,relZ);RotateZ(wagonAngZ);RotateX(wagPitch);
-       middlePass:=True;DrawMiddle01803
+       if not CarOutsideView then begin middlePass:=True;DrawMiddle01803 end
       finally middlePass:=False;EndObj3D end;
       Continue
     end;
@@ -1900,9 +1924,12 @@ begin
               + AnsiString('" texID=') + AnsiString(IntToStr(NewCabFolderTex[i].TexID)));
 
   // Инициализируем массив состояний 3-позиционных тумблеров
+  // The XML animation definition is immutable for a loaded cab.
+  SetLength(CabAnimation, Length(NewCabItems));
   SetLength(Toggle3State, Length(NewCabItems));
   for i := 0 to High(Toggle3State) do
   begin
+    CabAnimation[i]:=NewCabAnimSpec(NewCabItems[i].Name,NewCabItems[i].ItemType);
     Toggle3State[i] := 0;
     if NewCabItems[i].ItemType = nciAzv then NewCabItems[i].Toggled := True;
     if NewCabItems[i].ItemType = nciDimmer then Toggle3State[i] := 100;
@@ -2553,7 +2580,7 @@ begin
           end;
         nciToggle, nciKey, nciAzv:
           begin
-            spec := NewCabAnimSpec(N, NewCabItems[i].ItemType);
+            spec := CabAnimation[i];
             count := spec.ValueCount;
             if Abs(MoveXcoord-LastKnobX)>Abs(MoveYcoord-LastKnobY) then
               k := Trunc((MoveXcoord-LastKnobX)/22)
@@ -2638,73 +2665,37 @@ begin
 end;
 
 var LastSwitchTick: Cardinal;
-var
-  ENTable, ENCount: Integer;
-  ENStamp: Cardinal;
-  ENRoute, ENSequence: string;
-  ENFresh: Boolean;
+var ENTable,ENCount:Integer;
 
-procedure SelectRA3EN(Table: Integer);
+procedure SelectRA3EN(Table:Integer);
 begin
-  if (Table<0) or (Table>3) then Exit;
-  ENTable:=Table;
-  ENFresh:=False;
-  ENCount:=0;
-  ENSequence:='';
-  ENRoute:='';
-  als_en_state:=Table<>0;
-  statek137:=False;
+  SetAlsEnTable(Table);
+  ENTable:=AlsEnTable;
+  ENCount:=0
 end;
 
-function RA3ENLabel: string;
+function RA3ENLabel:string;
 begin
   Result:='';
-  if (ENTable=0) or not BoardOn or not Breakers[15] then Exit;
-  Result:=IntToStr(ENTable)+'ЕН';
-  if GetALS=5 then begin
-    if ENCount>0 then Result:=Result+'  '+IntToStr(ENCount)
-    else Result:=Result+'  -'
-  end
-end;
-
-function CountRA3EN(const Seq:string):Integer;
-var i:Integer;
-begin
-  Result:=0;
-  for i:=1 to Length(Seq) do begin
-    if not (Seq[i] in [#$C7,#$C6]) then Break;
-    Inc(Result);
-    if (Seq[i]=#$C6) or (Result=4) then Break
+  if (AlsEnTable<>0) and BoardOn and Breakers[15] then begin
+    Result:=AlsEnCaption;
+    if GetALS=5 then begin
+      if ENCount>0 then Result:=Result+'  '+IntToStr(ENCount)
+      else Result:=Result+'  -'
+    end
   end
 end;
 
 procedure UpdateRA3EN;
-var tick:Cardinal;
 begin
-  if (ENTable=0) or not BoardOn or not Breakers[15] then begin
-    ENCount:=0;ENFresh:=False;ENSequence:='';Exit
-  end;
-  tick:=GetTickCount;
-  if ENFresh and (Cardinal(tick-ENStamp)<150) then Exit;
-  ENStamp:=tick;ENFresh:=True;
-  ENSequence:='';ENCount:=0;
-  try
-    if ENRoute='' then begin
-      ENRoute:=GetRouteName;
-      if (ENRoute='') or not DirectoryExists('routes\'+ENRoute) then ENRoute:=GetRoutePathFromSettings;
-      if ENRoute='' then Exit;
-      BoosterTrafficRuntime.InitializeTrafficLightSystemRuntime(ENRoute)
-    end;
-    ENSequence:=BoosterTrafficRuntime.GetSignalSequenceRuntime(_dlgAls);
-    ENCount:=CountRA3EN(ENSequence);
-  except
-    ENRoute:='';ENCount:=0;ENSequence:=''
-  end
+  ENTable:=AlsEnTable;
+  ENCount:=0;
+  if not BoardOn or not Breakers[15] then Exit;
+  RefreshAlsEn;
+  ENCount:=GetAlsEnVisibleSignalCount
 end;
 
-// Display order is top to bottom. Y has its own slot directly below G1.
 function LampCode:string;
-var i:Integer;
 begin
   Result:='';
   if not BoardOn or not Breakers[15] then Exit;
@@ -2714,17 +2705,7 @@ begin
     2: Result:='R';
     3: Result:='RY';
     4: Result:='Y';
-    5: begin
-      Result:='G';
-      if (ENTable=0) or (ENCount<2) or (Length(ENSequence)<ENCount) then Exit;
-      if ENSequence[1]<>#$C7 then Exit;
-      for i:=2 to ENCount do
-        case ENSequence[i] of
-          #$C7: Result:=Result+'G';
-          #$C6: begin Result:=Result+'Y';Break end;
-          else Break
-        end
-    end
+    5: if AlsEnCode<>'' then Result:=AlsEnCode else Result:='G'
   end
 end;
 
@@ -2820,7 +2801,7 @@ begin
 
     if (pFrame mod 600=0) and renderPBR and (Pos('indicator_LS_',NewCabItems[i].Name)=1) and diagnose then
       NewCabLog('ALS draw '+NewCabItems[i].Name);
-    animSpec := NewCabAnimSpec(NewCabItems[i].Name, NewCabItems[i].ItemType);
+    animSpec := CabAnimation[i];
     FillChar(itemTransform,SizeOf(itemTransform),0);
     animValue := NewCabAnimValue(animSpec, NewCabItems[i], i);
     if (NewCabItems[i].ItemType in [nciToggle,nciAzv,nciKey,nciDimmer]) or
@@ -3922,6 +3903,36 @@ end;
 
 // Inactive end: draw physical parts only. Do not tick controls, duplicate
 // the active instruments or replace the projection used by pointer picking.
+// The BI front is a separate model. With power off, close the same
+// aperture without drawing the powered keypad, labels or indicators.
+procedure DrawRA3DarkBlock;
+const
+  left=-0.117728; right=0.117226; face=0.00131841;
+  top=0.260002; bottom=0.076778;
+var oldProgram,oldUnit:GLint;
+begin
+  glGetIntegerv(GL_CURRENT_PROGRAM,@oldProgram);
+  glGetIntegerv(GL_ACTIVE_TEXTURE,@oldUnit);
+  glPushAttrib(GL_ENABLE_BIT or GL_TEXTURE_BIT or GL_CURRENT_BIT or GL_DEPTH_BUFFER_BIT);
+  glPushMatrix;
+  try
+    ApplyRA3BlockTransform(0,0,0,0);
+    glUseProgram(0);
+    glActiveTexture(GL_TEXTURE0);
+    glDisable(GL_TEXTURE_2D);glDisable(GL_LIGHTING);glDisable(GL_FOG);
+    glDisable(GL_BLEND);glDisable(GL_ALPHA_TEST);glDisable(GL_CULL_FACE);
+    glEnable(GL_DEPTH_TEST);glDepthMask(True);glDepthFunc(GL_LEQUAL);
+    glColor3f(0,0,0);
+    glBegin(GL_QUADS);
+    glVertex3f(right,face,top);glVertex3f(left,face,top);
+    glVertex3f(left,face,bottom);glVertex3f(right,face,bottom);
+    glEnd;
+  finally
+    glPopMatrix;glPopAttrib;
+    glActiveTexture(oldUnit);glUseProgram(oldProgram)
+  end
+end;
+
 procedure DrawParkedDesk;
 var m:array[0..15] of Single; i:Integer; dx,dy,dz:Single;
 begin
@@ -3944,6 +3955,7 @@ begin
         glColor4f(1,1,1,1);
         EndObj3D
       end;
+    if RA3NumberSelected then DrawRA3DarkBlock;
     SetTexture(ControllerTextureID);
     if ControllerModelID<>0 then begin
       BeginObj3D;Position3D(CONTROLLER_POS_X,CONTROLLER_POS_Y,CONTROLLER_POS_Z);
@@ -3999,7 +4011,7 @@ begin
   begin
       FillChar(PaneReady,SizeOf(PaneReady),0);
       FillChar(IcePane,SizeOf(IcePane),0);FillChar(FogPane,SizeOf(FogPane),0);
-      FillChar(GlassDust,SizeOf(GlassDust),0);FillChar(film,SizeOf(film),0);
+      FillChar(GlassDust,SizeOf(GlassDust),0);ResetCabWater;
       filmTime:=WeatherSeconds;water:=0;LastIceReport:=0;
       InitRA3Physics;
     LastPanelStatus := -1;
@@ -4079,7 +4091,8 @@ begin
   frontFlags:=MarkerFlags(CabSign*CabDir,CabSign<0);rearFlags:=MarkerFlags(-CabSign*CabDir,CabSign>0);
   lighting[3]:=AnalogSignal[SIGNAL_SALON_LIGHT]*Ord(BoardOn);
   GlazingCount:=0;
-  WeatherOutside(ReadSpeedKPH/3.6);ActivePulse:=Sin(DieselPhase[1+Ord(Network.CabIndex>0)]); PBegin;
+  if not renderPBR then WeatherOutside(ReadSpeedKPH/3.6);
+  ActivePulse:=Sin(DieselPhase[1+Ord(Network.CabIndex>0)]); PBegin;
   try
   cabPass:=True;
   RenderCar:=0;
@@ -4090,7 +4103,10 @@ begin
   CheckSignalModels;
   try DrawNewCabRA3 finally recordParts:=False;cabPass:=False end;
   RenderCar:=0;
-  if RA3NumberSelected and BoardOn and Breakers[15] then DrawBLOCK(0,0,0,0);
+  if RA3NumberSelected then begin
+    if BoardOn and Breakers[15] then DrawBLOCK(0,0,0,0)
+    else DrawRA3DarkBlock
+  end;
   finally glPopMatrix end;
   glPushMatrix;
   try
@@ -4120,10 +4136,6 @@ begin
   CabGlass; InspectConsist;
   InspectLight;
   finally cabPass:=False;PEnd end;
-  if RA3NumberSelected and BoardOn and Breakers[15] then begin
-    glPushMatrix;try CabPose;DrawBlockKeyboard finally glPopMatrix end;
-    if diagnose then PCapture(0,sceneW,sceneH,'keys')
-  end;
   // Пользовательские 3D-тексты + гизмо. Используем общую процедуру с
   // per-frame дедуплексом — её же зовут хуки для других локомотивов
   // (HookKLUB / DrawKPD3 / DrawBLOCK), и за кадр случится только один рендер.

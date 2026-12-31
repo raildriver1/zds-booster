@@ -22,7 +22,7 @@ unit DMD_MultyMesh;
 
 interface
 uses
-  Classes, OpenGL, Math, Variables;
+  Classes, OpenGL, Math, Variables, SysUtils;
 
 var
     MeshCalls,MeshSkipped:Cardinal;
@@ -72,6 +72,7 @@ Type
       Width,Height,Depth : GLFloat;
       BoxCenter, BoxHalf:TGLVertex;
       BoundsReady:Boolean;
+      DisplayFacePlusOne:Integer;
       VertexCount : Integer;
       FacesCount : Integer;
       fExtent,fExtentX,fExtentY,fExtentZ : GLFloat;
@@ -88,10 +89,13 @@ Type
 
       public
       procedure CacheBounds;
+      procedure LocateDisplay;
+      procedure DrawBoundFaces(Textured:Boolean);
       function OutsideClip:Boolean;
       procedure CalcNormals(Inverted : boolean);
       procedure CalcSmoothNormals;
       procedure Draw(Smooth,Textured : Boolean);
+      procedure DrawVisible(Smooth,Textured:Boolean);
       procedure CalcTangents;
       destructor Destroy; override;
     end;
@@ -99,6 +103,7 @@ Type
     TGLMultyMesh = class
       Meshes : TList;
       CurrentFrame : Integer;
+      RouteSurface:Boolean;
       fExtent,fExtentX,fExtentY,fExtentZ : GLFloat;
       ScaleType : byte;
       fSmooth : Boolean;
@@ -176,7 +181,8 @@ function Normalize(v : Tvertex) : TVertex; inline;
 var len : single;
 begin
  len := sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z);
- Result.X:=v.X/len;
+  if len<1e-12 then begin Result:=v;Exit end;
+  Result.X:=v.X/len;
  Result.Y:=v.Y/len;
  Result.Z:=v.Z/len;
 end;
@@ -207,7 +213,8 @@ begin
  for i:=0 to VertexCount - 1 do
   begin
    length:=sqrt(sqr(SmoothNormals[i].X) + sqr(SmoothNormals[i].Y) + sqr(SmoothNormals[i].Z));
-   SmoothNormals[i].X:=SmoothNormals[i].X/length;
+    if length<1e-12 then begin SmoothNormals[i].Z:=1;Continue end;
+    SmoothNormals[i].X:=SmoothNormals[i].X/length;
    SmoothNormals[i].Y:=SmoothNormals[i].Y/length;
    SmoothNormals[i].Z:=SmoothNormals[i].Z/length;
   end;
@@ -242,10 +249,14 @@ for i := 0 to FacesCount - 1 do
   v3 := vertex(Vertices[wrkFace[2]].x,Vertices[wrkFace[2]].y,Vertices[wrkFace[2]].z);
 
   
-  w1 := vertex(Parent.TexVertices[wrkFace[0]].x,Parent.TexVertices[wrkFace[0]].y,Parent.TexVertices[wrkFace[0]].z);
-  w2 := vertex(Parent.TexVertices[wrkFace[1]].x,Parent.TexVertices[wrkFace[1]].y,Parent.TexVertices[wrkFace[1]].z);
-  w3 := vertex(Parent.TexVertices[wrkFace[2]].x,Parent.TexVertices[wrkFace[2]].y,Parent.TexVertices[wrkFace[2]].z);
-
+  // The number of texture vertices need not match the number of positions.
+  if i>=Parent.TexFCount then Continue;
+  if (Parent.TexFaces[i][0]>=Cardinal(Parent.TexVCount)) or
+     (Parent.TexFaces[i][1]>=Cardinal(Parent.TexVCount)) or
+     (Parent.TexFaces[i][2]>=Cardinal(Parent.TexVCount)) then Continue;
+  with Parent.TexVertices[Parent.TexFaces[i][0]] do w1:=vertex(x,y,z);
+  with Parent.TexVertices[Parent.TexFaces[i][1]] do w2:=vertex(x,y,z);
+  with Parent.TexVertices[Parent.TexFaces[i][2]] do w3:=vertex(x,y,z);
 
   x1 := v2.x - v1.x;
   x2 := v3.x - v1.x;
@@ -409,7 +420,63 @@ begin
   end;
 end;
 
+// ChS7 and ChS8 share the USAVP panel with the cab texture atlas. Identify
+// both screen triangles by their UV corners once, before VBO expansion.
+// A missing or changed mapping must leave the whole cab on normal lighting.
+procedure TGLMesh.LocateDisplay;
+var i,j,count,first,corners,corner:Integer;uv:TGLVertex;
+begin
+  if not Parent.TexturePresent or (Parent.TexFCount<FacesCount) then Exit;
+  first:=-1;count:=0;corners:=0;corner:=0;
+  for i:=0 to FacesCount-1 do begin
+    for j:=0 to 2 do begin
+      uv:=Parent.TexVertices[Parent.TexFaces[i][j]];
+      if Abs(uv.x-0.818350)<0.0001 then corner:=0
+      else if Abs(uv.x-0.937348)<0.0001 then corner:=1 else Break;
+      if Abs(uv.y-0.986249)<0.0001 then Inc(corner,2)
+      else if Abs(uv.y-0.894494)>=0.0001 then Break;
+      if first<0 then first:=i;
+      if i>first+1 then Exit;
+      corners:=corners or (1 shl corner);
+      Inc(count)
+    end
+  end;
+  if (count=6) and (corners=15) then DisplayFacePlusOne:=first+1
+end;
+
+procedure BeginDisplayLight;
+begin
+  glPushAttrib(GL_LIGHTING_BIT or GL_ENABLE_BIT or GL_CURRENT_BIT);
+  glDisable(GL_LIGHTING);
+  glDisable(GL_FOG);
+  glColor4f(0.88,0.94,0.98,1)
+end;
+
+procedure TGLMesh.DrawBoundFaces(Textured:Boolean);
+var start:Integer;
+begin
+  if (DisplayFacePlusOne=0) or not Textured or bump_active then begin
+    glDrawArrays(GL_TRIANGLES,0,FacesCount*3);
+    Exit
+  end;
+  start:=(DisplayFacePlusOne-1)*3;
+  glDrawArrays(GL_TRIANGLES,0,start);
+  BeginDisplayLight;
+  try glDrawArrays(GL_TRIANGLES,start,6) finally glPopAttrib end;
+  glDrawArrays(GL_TRIANGLES,start+6,FacesCount*3-start-6)
+end;
+
 procedure TGLMesh.Draw(Smooth, Textured: Boolean);
+begin
+Inc(MeshCalls);
+if BoundsReady and not bump_active and OutsideClip then begin Inc(MeshSkipped);Exit end;
+
+if Parent.RouteSurface and not bump_active and SetRouteLighting(Parent) then begin
+  try DrawVisible(Smooth,Textured) finally glPopAttrib end
+end else DrawVisible(Smooth,Textured)
+end;
+
+procedure TGLMesh.DrawVisible(Smooth,Textured:Boolean);
 var
    i : Integer;
    Face,TexFace : TGLFace;
@@ -417,9 +484,6 @@ var
    cacheVAO:Boolean;
    slot:Integer;
 begin
-
-Inc(MeshCalls);
-if BoundsReady and not bump_active and OutsideClip then begin Inc(MeshSkipped);Exit end;
 
 if bump_active then
  begin
@@ -435,7 +499,7 @@ begin
     slot:=Ord(Smooth);
     if VAOs[slot]<>0 then begin
       glBindVertexArray(VAOs[slot]);
-      glDrawArrays(GL_TRIANGLES,0,FacesCount*3);
+      DrawBoundFaces(Textured);
       glBindVertexArray(0);
       Exit;
     end;
@@ -478,7 +542,7 @@ begin
   end;
   end;
 
-  glDrawArrays(GL_TRIANGLES,0,FacesCount*3);
+  DrawBoundFaces(Textured);
   if cacheVAO then begin
     glBindVertexArray(0);
     glBindBufferARB(GL_ARRAY_BUFFER_ARB,0);
@@ -508,6 +572,10 @@ end else
 begin
 glBegin(GL_TRIANGLES);
   for i := 0 to FacesCount - 1 do begin
+      if (DisplayFacePlusOne>0) and Textured and not bump_active then begin
+        if i=DisplayFacePlusOne-1 then begin glEnd;BeginDisplayLight;glBegin(GL_TRIANGLES) end;
+        if i=DisplayFacePlusOne+1 then begin glEnd;glPopAttrib;glBegin(GL_TRIANGLES) end
+      end;
       Face := Faces[i];
       if Smooth then begin
         glNormal3fv(@SmoothNormals[Face[0]]);
@@ -578,7 +646,8 @@ glBegin(GL_TRIANGLES);
       end;
   end;
 glEnd;
-
+if (DisplayFacePlusOne>0) and (DisplayFacePlusOne+1=FacesCount)
+   and Textured and not bump_active then glPopAttrib;
 end;
 end;
 {------------------------------------------------------------------}
@@ -627,12 +696,35 @@ var
         NextMesh : TGLMesh;
 
     MinX,MinY,MinZ,MaxX,MaxY,MaxZ :GLFloat;
+    invalid:array of Boolean;
+    kept:Integer;
+    function WagonVertex(var p:TGLVertex):Boolean;
+    var at:Integer;
+      function Component:Single;
+      var start,err:Integer;
+      begin
+        while (at<=Length(S)) and (S[at]<=' ') do Inc(at);
+        start:=at;
+        while (at<=Length(S)) and (S[at]>' ') do Inc(at);
+        Val(Copy(S,start,at-start),Result,err);
+        if err<>0 then raise EConvertError.Create('Invalid DMD vertex in '+FileName)
+      end;
+    begin
+      ReadLn(f,S);
+      Result:=Pos('#QNAN',S)=0;
+      if not Result then begin FillChar(p,SizeOf(p),0);Exit end;
+      at:=1;
+      p.x:=Component;p.y:=Component;p.z:=Component
+    end;
      begin
         NextMesh := TGLMesh.Create;
         repeat
           ReadLn(f, S);
         until (S = 'numverts numfaces') or eof(f);
         Readln(f,NextMesh.VertexCount,NextMesh.FacesCount);
+        if (Pos('wag_gon',LowerCase(ExtractFileName(FileName)))=1) and
+           (AParent.Meshes.Count=0) and (NextMesh.VertexCount>0) then
+          SetLength(invalid,NextMesh.VertexCount);
         GetMem(NextMesh.Vertices,NextMesh.VertexCount*SizeOf(TGLVertex));
         GetMem(NextMesh.SmoothNormals,NextMesh.VertexCount*SizeOf(TGLVector));
         GetMem(NextMesh.Faces,NextMesh.FacesCount*SizeOf(TGLFace));
@@ -642,21 +734,40 @@ var
 
         for i := 0 to NextMesh.VertexCount - 1 do
           begin
-            Readln(f,Vertex.x,Vertex.y,Vertex.z);
+            if Length(invalid)>0 then invalid[i]:=not WagonVertex(Vertex)
+            else Readln(f,Vertex.x,Vertex.y,Vertex.z);
             NextMesh.Vertices[i] := Vertex;
           end;
 
         ReadLn(f,S);
         ReadLn(f,S);
 
+        kept:=0;
         for i := 0 to NextMesh.FacesCount - 1 do
           begin
             Readln(f,Face[0],Face[1],Face[2]);
             Face[0] := Face[0] - 1;
             Face[1] := Face[1] - 1;
             Face[2] := Face[2] - 1;
-            NextMesh.Faces[i] := Face;
+            if Length(invalid)>0 then begin
+              for j:=0 to 2 do if Cardinal(Face[j])>=Cardinal(Length(invalid)) then
+                raise EConvertError.Create('Invalid DMD index in '+FileName);
+              if invalid[Face[0]] or invalid[Face[1]] or invalid[Face[2]] then Continue;
+              if AParent.TexturePresent and (kept<>i) then begin
+                if i>=AParent.TexFCount then raise EConvertError.Create('Invalid UV index in '+FileName);
+                AParent.TexFaces[kept]:=AParent.TexFaces[i]
+              end
+            end;
+            NextMesh.Faces[kept] := Face;
+            Inc(kept)
           end;
+        if kept<>NextMesh.FacesCount then begin
+          if kept=0 then raise EConvertError.Create('Empty DMD mesh in '+FileName);
+          NextMesh.FacesCount:=kept;
+          ReallocMem(NextMesh.Faces,kept*SizeOf(TGLFace));
+          ReallocMem(NextMesh.FasetNormals,kept*SizeOf(TGLVector));
+          if AParent.TexturePresent then AParent.TexFCount:=kept
+        end;
 
           NextMesh.CalcNormals(Inverted);
           ReadLn(f,S);
@@ -724,6 +835,12 @@ var
    NextMesh.fExtentX := 1/MaxVertexX; NextMesh.fExtentY := 1/MaxVertexY; NextMesh.fExtentZ := 1/MaxVertexZ;
 
    NextMesh.CacheBounds;
+   // The current ChS7 and ChS8 cabs share the same screen atlas.
+   // LocateDisplay also checks both triangles, so an older cab is left alone.
+   if SameText(ExtractFileName(FileName),'cab.dmd') and
+      ((Pos('data\chs7\',LowerCase(StringReplace(FileName,'/','\',[rfReplaceAll])))>0) or
+       (Pos('data\chs8\',LowerCase(StringReplace(FileName,'/','\',[rfReplaceAll])))>0)) then
+     NextMesh.LocateDisplay;
    if not AParent.TexturePresent then SetLength(NextMesh.Tangent,0) else
     NextMesh.CalcTangents;
 
@@ -812,11 +929,25 @@ var
 
    procedure ReadMaterial;
    var
-   r,g,b : single;
-   begin
-    MaterialPresented := true;
+    r,g,b : single;
+    at:Integer;
+    function Channel:Single;
+    var start,err:Integer;
+    begin
+      while (at<=Length(S)) and (S[at]<=' ') do Inc(at);
+      start:=at;
+      while (at<=Length(S)) and (S[at]>' ') do Inc(at);
+      Val(Copy(S,start,at-start),Result,err);
+      if err<>0 then raise EConvertError.Create('Invalid DMD material in '+FileName)
+    end;
+    begin
     Readln(f,S);
-    Readln(f,r,g,b);
+    // The DMD 2.0 exporter writes "None" for an absent material.
+    // Preserve the host texture and leave the outer reader at the next block.
+    Readln(f,S);
+    if SameText(Trim(S),'None') then begin MaterialPresented:=False;Exit end;
+    MaterialPresented := true;
+    at:=1;r:=Channel;g:=Channel;b:=Channel;
     Material.diffuse[0]:=trunc(r);
     Material.diffuse[1]:=trunc(g);
     Material.diffuse[2]:=trunc(b);
@@ -885,6 +1016,7 @@ begin
    Meshes := TList.Create;
    AssignFile(f,FileName);
    Reset(f);
+   try
    While not Eof(f) do begin
      Readln(f,S);
      if S = 'New Texture:' then ReadTextureBlock;
@@ -895,7 +1027,7 @@ begin
      if S = 'New object' then ReadNextMesh(Self);
      if S = 'Material:' then ReadMaterial;
    end;
-   CloseFile(f);
+   finally CloseFile(f) end;
    fAllScale:=1/OverallMaxVertex;
 end;
 {------------------------------------------------------------------}

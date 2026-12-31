@@ -65,14 +65,20 @@ end;
 
 // Both pins on the blade carrier make the same translation. Interpolate
 // along the linkage from the two fixed pivots to the two moving pins.
-procedure WiperLink(x:Double;carrier:Boolean);
+procedure WiperOffset(out dx,dy,dz:Double);
 const cy=0.857492926; cz=0.514495755;
-var a,c,s,q,d,dx,dy,dz,nx,nz:Double; m:array[0..15] of Single;
+var a,c,s,q,d:Double;
 begin
   a:=BladeAngle*Pi/180;c:=Cos(a);s:=Sin(a);
   q:=cy*0.501+cz*0.264;
   dx:=0.47*(1-c)+q*s;
   d:=0.47*s+q*(c-1);dy:=-cz*d;dz:=cy*d;
+end;
+
+procedure WiperLink(x:Double;carrier:Boolean);
+var dx,dy,dz,nx,nz:Double;m:array[0..15] of Single;
+begin
+  WiperOffset(dx,dy,dz);
   if carrier then begin glTranslatef(dx,dy,dz);Exit end;
   nz:=1/(0.4995+0.45*0.477);nx:=-0.45*nz;
   FillChar(m,SizeOf(m),0);
@@ -193,7 +199,7 @@ begin
    glDisable(GL_LIGHTING);glDisable(GL_TEXTURE_2D);glDisable(GL_CULL_FACE);
    glDisable(GL_BLEND);glDisable(GL_ALPHA_TEST);
    light:=1;
-   if Config_MegaRealism then light:=0.15+0.85*CurrentSolarState.Light
+   if SolarSkyActive then light:=0.15+0.85*CurrentSolarState.Light
    else if (GetCurrentHour>=21) or (GetCurrentHour<5) then light:=0.15;
    for i:=0 to 1 do begin
      if middle then y:=(2*i-1)*10.0665 else y:=IfThen(i=0,-10.4085,5.4195);

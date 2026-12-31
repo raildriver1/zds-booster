@@ -124,7 +124,7 @@ type
     SSAOEnable: Boolean;       // screen-space ambient occlusion
     FogEnable: Boolean;        // depth-based atmospheric fog
     DOFEnable: Boolean;        // depth of field
-    PostFXSection: TExpandableSection;
+    PostFXSection,SkyFXSection: TExpandableSection;
     SavedLighting: Integer;
 
     // Locomotive
@@ -1884,12 +1884,15 @@ begin
   Cur := GetCurrentLocoIdent;
   if Cur = '' then Exit; // не смогли определить — пропускаем
   if Cur = LastLocoIdent then Exit;
+  if LastLocoIdent<>'' then begin
+    SetLength(CustomTexts,0);
+    SetLength(CustomTextGroups,0);
+    PendingText:=-1;
+  end;
   LastLocoIdent := Cur;
   // Сначала сбрасываем выбор — индексы старых объектов невалидны для нового
   // загруженного списка, и GizmoTargetKind должен начинаться с gtkNone.
   GT_DeselectAll;
-  // Пытаемся загрузить per-loco файл. Если его нет — оставим то, что было,
-  // и при следующем сохранении создадим файл для этой кабины.
   LoadCustomTextsForCurrentLoco;
   // Параллельно подгружаем 3D-картинки для этой кабины. Если файла нет —
   // CustomImages3D просто очистит свой список (старые картинки не должны
@@ -2020,6 +2023,13 @@ begin
   for i := 0 to Length(CustomTexts) - 1 do
   begin
     if not CustomTexts[i].Visible then Continue;
+    // Legacy, unplaced Add Text template. Keep it editable in Gizmo.
+    with CustomTexts[i] do
+      if (CustomTextSelectedIdx<>i) and (GroupIdx=-1) and (Name='') and
+         (Source=ksSpeed) and (Color=$FFFFFF) and
+         (Abs(X)<1E-6) and (Abs(Y)<1E-6) and (Abs(Z-0.2)<1E-6) and
+         (Abs(RX+90)<1E-6) and (Abs(RY)<1E-6) and (Abs(RZ)<1E-6) and
+         (Abs(Scale-CUSTOM_TEXT_DEFAULT_SCALE)<1E-6) then Continue;
     S := WidgetValue(CustomTexts[i]);
     if S = '' then Continue;
     g := CustomTexts[i].GroupIdx;
@@ -3384,6 +3394,7 @@ var
   ColonPos: Integer;
   OldFreecamState: Boolean;
   LangValue: Integer;
+  FXProfile:Boolean;
   CTCount, CTIdx, SrcVal: Integer;
   CTPrefix: string;
   GrpCount, GrpIdx: Integer;
@@ -3436,6 +3447,7 @@ var
     Result := True;
   end;
 begin
+  FXProfile:=False;
   ConfigFileStamp := BoosterFileStamp('zdbooster.cfg');
   if ConfigFileStamp = 0 then Exit;
 
@@ -3525,6 +3537,7 @@ begin
           Settings.BloomFogSuppress := (Value = '1');
           InitBloomFogSuppress := Settings.BloomFogSuppress;
         end;
+        if Key = 'fx_profile' then FXProfile:=Value='1';
         if Key = 'postfx' then begin
           Settings.PostFXEnable := (Value = '1');
           InitPostFXEnable := Settings.PostFXEnable;
@@ -3672,6 +3685,24 @@ begin
     end;
     CloseFile(F);
 
+    // Older builds auto-saved seven active effects with no visible controls.
+    // Migrate that preset once. Keep custom active configurations intact.
+    if not FXProfile and (not Settings.PostFXEnable or
+       (Settings.FXAAEnable and Settings.BloomEnable and Settings.TonemapEnable and
+        Settings.SharpenEnable and Settings.VignetteEnable and Settings.GrainEnable and
+        Settings.SSAOEnable and not Settings.FogEnable and not Settings.DOFEnable)) then begin
+      Settings.PostFXEnable:=False;InitPostFXEnable:=False;
+      Settings.FXAAEnable:=False;InitFXAAEnable:=False;
+      Settings.BloomEnable:=False;InitBloomEnable:=False;
+      Settings.TonemapEnable:=False;InitTonemapEnable:=False;
+      Settings.SharpenEnable:=False;InitSharpenEnable:=False;
+      Settings.VignetteEnable:=False;InitVignetteEnable:=False;
+      Settings.GrainEnable:=False;InitGrainEnable:=False;
+      Settings.SSAOEnable:=False;InitSSAOEnable:=False;
+      Settings.FogEnable:=False;InitFogEnable:=False;
+      Settings.DOFEnable:=False;InitDOFEnable:=False;
+    end;
+
     // Валидируем GroupIdx текстов
     for CTIdx := 0 to Length(CustomTexts) - 1 do
       if CustomTexts[CTIdx].GroupIdx >= Length(CustomTextGroups) then
@@ -3783,6 +3814,7 @@ begin
 
     // Keep legacy post-processing preferences separate from the lighting panel.
 
+    WriteLn(F,'fx_profile: 1');
     if Settings.PostFXEnable    then WriteLn(F, 'postfx: 1')      else WriteLn(F, 'postfx: 0');
     if Settings.FXAAEnable      then WriteLn(F, 'fxaa: 1')        else WriteLn(F, 'fxaa: 0');
     if Settings.BloomEnable     then WriteLn(F, 'bloom: 1')       else WriteLn(F, 'bloom: 0');
@@ -4264,6 +4296,7 @@ begin
   AnimateSection(Settings.MainCameraSection, DeltaTime);
   AnimateSection(Settings.MaxVisibleDistanceSection, DeltaTime);
   AnimateSection(Settings.PostFXSection, DeltaTime);
+  AnimateSection(Settings.SkyFXSection, DeltaTime);
   AnimateSection(Settings.DeveloperSection, DeltaTime);
   AnimateSection(Settings.FreeWalkSection, DeltaTime);
   AnimateSection(Settings.NewSkySection, DeltaTime);
@@ -5008,20 +5041,40 @@ const
 
 function GetPostFXContentHeight: Integer;
 begin
+  Result:=2*FX_PAD+9*FX_STEP-6
+end;
+
+function LightingEnabled:Boolean;
+begin
+  Result:=Settings.NewSky and Settings.MegaRealism and (AstroFlags<>0)
+end;
+
+procedure EnableSolarSky;
+begin
+  if Settings.NewSky and Settings.MegaRealism then Exit;
+  Settings.NewSky:=True;
+  Settings.MegaRealism:=True;
+  SyncConfigFromMenu(Settings.Freecam,Settings.MainCamera,Settings.MaxVisibleDistance,Settings.NewSky);
+  SyncMegaRealismConfig(Settings.MegaRealism,Settings.MegaRealismCityIndex)
+end;
+
+function GetLightingHeight: Integer;
+begin
   Result:=2*FX_PAD+6*FX_STEP-6;
-  if AstroFlags and 2<>0 then Inc(Result,56);
+  if LightingEnabled and (AstroFlags and 2<>0) then Inc(Result,56);
   if not (Settings.NewSky and Settings.MegaRealism) then Inc(Result,24)
 end;
 
 procedure ToggleLighting;
 begin
-  if AstroFlags<>0 then begin
+  if LightingEnabled then begin
     Settings.SavedLighting:=AstroFlags;
     AstroFlags:=0
   end else begin
-    AstroFlags:=Settings.SavedLighting;
+    EnableSolarSky;
+    if AstroFlags=0 then AstroFlags:=Settings.SavedLighting;
     if AstroFlags=0 then AstroFlags:=63;
-    Settings.PostFXSection.Expanded:=True
+    Settings.SkyFXSection.Expanded:=True
   end
 end;
 
@@ -5385,6 +5438,103 @@ begin
  langUkrainian:Result:=AstroUA[I];
  else Result:=AstroRU[I] end
 end;
+procedure CollapseGraphics;
+begin
+  Settings.PostFXSection.Expanded:=False;
+  Settings.SkyFXSection.Expanded:=False
+end;
+
+function EffectValue(I:Integer):Boolean;
+begin
+  case I of
+    0:Result:=Settings.FXAAEnable;
+    1:Result:=Settings.BloomEnable;
+    2:Result:=Settings.TonemapEnable;
+    3:Result:=Settings.SharpenEnable;
+    4:Result:=Settings.VignetteEnable;
+    5:Result:=Settings.GrainEnable;
+    6:Result:=Settings.SSAOEnable;
+    7:Result:=Settings.FogEnable;
+    8:Result:=Settings.DOFEnable;
+  else Result:=False end
+end;
+
+function EffectLabel(I:Integer):string;
+begin
+  with LanguageTexts[CurrentLanguage] do
+    case I of
+      0:Result:=FXAAText;
+      1:Result:=BloomText;
+      2:Result:=TonemapText;
+      3:Result:=SharpenText;
+      4:Result:=VignetteText;
+      5:Result:=GrainText;
+      6:Result:=SSAOText;
+      7:Result:=FogText;
+      8:Result:=DOFText;
+    else Result:='' end
+end;
+
+procedure SelectEffect(I:Integer);
+var J:Integer;Enable:Boolean;
+begin
+  Enable:=not EffectValue(I);
+  case I of
+    0:begin Settings.FXAAEnable:=Enable;InitFXAAEnable:=Enable end;
+    1:begin Settings.BloomEnable:=Enable;InitBloomEnable:=Enable end;
+    2:begin Settings.TonemapEnable:=Enable;InitTonemapEnable:=Enable end;
+    3:begin Settings.SharpenEnable:=Enable;InitSharpenEnable:=Enable end;
+    4:begin Settings.VignetteEnable:=Enable;InitVignetteEnable:=Enable end;
+    5:begin Settings.GrainEnable:=Enable;InitGrainEnable:=Enable end;
+    6:begin Settings.SSAOEnable:=Enable;InitSSAOEnable:=Enable end;
+    7:begin Settings.FogEnable:=Enable;InitFogEnable:=Enable end;
+    8:begin Settings.DOFEnable:=Enable;InitDOFEnable:=Enable end;
+  end;
+  if Enable or Settings.PostFXEnable then begin
+    Settings.PostFXEnable:=False;
+    for J:=0 to 8 do if EffectValue(J) then Settings.PostFXEnable:=True
+  end;
+  InitPostFXEnable:=Settings.PostFXEnable;
+  SaveConfig
+end;
+
+function LightingCaption:string;
+begin
+  case CurrentLanguage of
+    langEnglish: Result:='Sky and lighting';
+    langUkrainian: Result:='Небо та освітлення';
+    else Result:='Небо и освещение'
+  end
+end;
+
+var EffectsShown:Boolean;
+    EffectsX,EffectsY:Integer;
+
+procedure EffectsDraw(Left,Top,Alpha:Integer);
+var I,Y:Integer;
+begin
+  EffectsShown:=True;
+  EffectsX:=Left;EffectsY:=Top;
+  for I:=0 to 8 do begin
+    Y:=Top+I*FX_STEP;
+    DrawModernCheckbox(Left,Y,EffectLabel(I),EffectValue(I),Alpha,
+      HoverFor(Left,Y,258,23))
+  end
+end;
+
+function EffectsClick(X,Y:Integer):Boolean;
+var I:Integer;
+begin
+  Result:=False;
+  if not (EffectsShown and Settings.PostFXSection.Expanded) then Exit;
+  for I:=0 to 8 do
+    if InRect(X,Y,EffectsX,EffectsY+I*FX_STEP,258,23) then begin
+      SelectEffect(I);
+      Result:=True;
+      Exit
+    end
+end;
+
 procedure AstroDraw(Left,Top,Alpha:Integer);
 var I,X,Y:Integer;T:string;
 begin
@@ -5392,9 +5542,9 @@ begin
  FXLeft:=Left; FXTop:=Top;
  if not (Settings.NewSky and Settings.MegaRealism) then begin
    case CurrentLanguage of
-     langEnglish:T:='Requires New Sky and Mega Realism';
-     langUkrainian:T:='Потрібні нове небо та мегареалізм';
-     else T:='Нужны новое небо и мегареализм'
+     langEnglish:T:='Enables New Sky and Mega Realism';
+     langUkrainian:T:='Увімкне нове небо та мегареалізм';
+     else T:='Включит новое небо и мегареализм'
    end;
    DrawText2D(0,FXLeft,FXTop-3,T,COLOR_SECONDARY_LABEL,Alpha,0.58);
    Inc(FXTop,24)
@@ -5402,10 +5552,10 @@ begin
 
  for I:=0 to 5 do begin
    Y:=FXTop+I*FX_STEP;
-   DrawModernCheckbox(FXLeft,Y,AstroText(I),AstroFlags and (1 shl I)<>0,Alpha,
+   DrawModernCheckbox(FXLeft,Y,AstroText(I),LightingEnabled and (AstroFlags and (1 shl I)<>0),Alpha,
        HoverFor(FXLeft,Y,255,23))
  end;
- if AstroFlags and 2=0 then Exit;
+ if not LightingEnabled or (AstroFlags and 2=0) then Exit;
  for I:=0 to 1 do begin
    X:=FXLeft+I*136; Y:=FXTop+6*FX_STEP+2;
    if I=0 then case CurrentLanguage of
@@ -5427,13 +5577,19 @@ function AstroClick(X,Y:Integer):Boolean;
 var I:Integer;
 begin
  Result:=False;
- if not AstroShown or not Settings.PostFXSection.Expanded then Exit;
+ if not AstroShown or not Settings.SkyFXSection.Expanded then Exit;
  for I:=0 to 5 do
    if InRect(X,Y,FXLeft,FXTop+I*FX_STEP,255,23) then begin
-     AstroFlags:=AstroFlags xor (1 shl I);
+     if not LightingEnabled then begin
+       EnableSolarSky;
+       AstroFlags:=1 shl I
+     end else begin
+       Settings.SavedLighting:=AstroFlags;
+       AstroFlags:=AstroFlags xor (1 shl I)
+     end;
      Result:=True; Break
    end;
- if AstroFlags and 2<>0 then begin
+ if LightingEnabled and (AstroFlags and 2<>0) then begin
    if InRect(X,Y,FXLeft,FXTop+6*FX_STEP+22,122,26) then begin
      AstroQuality:=(AstroQuality+1) mod 3; Result:=True end;
    if InRect(X,Y,FXLeft+136,FXTop+6*FX_STEP+22,122,26) then begin
@@ -5492,6 +5648,9 @@ begin
       TotalHeight := TotalHeight + MARGIN + ITEM_HEIGHT;
       if Settings.PostFXSection.AnimProgress > 0.01 then
         TotalHeight := TotalHeight + Round(GetPostFXContentHeight * Settings.PostFXSection.AnimProgress) + MARGIN;
+      TotalHeight := TotalHeight + ITEM_HEIGHT + MARGIN;
+      if Settings.SkyFXSection.AnimProgress > 0.01 then
+        TotalHeight := TotalHeight + Round(GetLightingHeight * Settings.SkyFXSection.AnimProgress) + MARGIN;
 
       // Free Walk (раскрывающийся toggle)
       TotalHeight := TotalHeight + ITEM_HEIGHT + MARGIN;
@@ -5709,11 +5868,9 @@ begin
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
       end;
 
-      // Graphics effects: toggle the saved lighting selection or expand the list.
-
       ExpandButtonX := ScaledX + Round(250 * Win.Scale);
       DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY,
-        LanguageTexts[CurrentLanguage].PostFXText, AstroFlags<>0, Alpha,
+        LanguageTexts[CurrentLanguage].PostFXText, Settings.PostFXEnable, Alpha,
         True, ExpandButtonX,
         Settings.PostFXSection.Expanded,
         HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
@@ -5727,6 +5884,27 @@ begin
           Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
 
         if (Win.Scale>0.97) and (SectionHeight>=GetPostFXContentHeight-6) then
+          EffectsDraw(ScaledX+POSTFX_BG_X+FX_PAD,ContentY+FX_PAD,Alpha);
+
+        Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
+      end;
+
+      ExpandButtonX := ScaledX + Round(250 * Win.Scale);
+      DrawModernToggle(ScaledX + Round(MARGIN * Win.Scale), ContentY,
+        LightingCaption, LightingEnabled, Alpha,
+        True, ExpandButtonX,
+        Settings.SkyFXSection.Expanded,
+        HoverFor(ScaledX + Round(MARGIN * Win.Scale), ContentY, Round(270 * Win.Scale), Round(ITEM_HEIGHT * Win.Scale)));
+      Inc(ContentY, Round((ITEM_HEIGHT + MARGIN) * Win.Scale));
+
+      if Settings.SkyFXSection.AnimProgress > 0.01 then
+      begin
+        SectionHeight := Round(GetLightingHeight * Settings.SkyFXSection.AnimProgress * Win.Scale);
+
+        DrawSectionPanel(ScaledX + Round(POSTFX_BG_X * Win.Scale), ContentY,
+          Round(POSTFX_BG_W * Win.Scale), SectionHeight, Alpha);
+
+        if (Win.Scale>0.97) and (SectionHeight>=GetLightingHeight-6) then
           AstroDraw(ScaledX+POSTFX_BG_X+FX_PAD,ContentY+FX_PAD,Alpha);
 
         Inc(ContentY, SectionHeight + Round(MARGIN * Win.Scale));
@@ -6017,7 +6195,7 @@ begin
       DrawRectangle2D(0, 0, InitResX, InitResY, OverlayColor, BackgroundAlpha, True);
     end;
     
-    MicShown:=False;CityVisible:=False; AstroShown:=False;
+    MicShown:=False;CityVisible:=False; AstroShown:=False;EffectsShown:=False;
     if RDTab then begin RDPanel;RDTabs;Exit end;
     // Отрисовка окон с transform эффектами
     DrawTransformWindow(RenderWindow, 0);      // RENDER окно
@@ -6401,7 +6579,7 @@ begin
   if MicOpen and MicClick(X,Y) then Exit;
   if CityClick(X,Y) then Exit;
   if MicClick(X,Y) then Exit;
-  if AstroClick(X,Y) then Exit;
+  if EffectsClick(X,Y) or AstroClick(X,Y) then Exit;
 
   if (RenderWindow.Alpha < 0.1) and (WorldWindow.Alpha < 0.1) and (LocomotiveWindow.Alpha < 0.1) and (MenuWindow.Alpha < 0.1) then Exit;
 
@@ -6476,6 +6654,7 @@ begin
     if InRect(X, Y, RenderWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
     begin
       Settings.FreecamSection.Expanded := not Settings.FreecamSection.Expanded;
+      if Settings.FreecamSection.Expanded then CollapseGraphics;
       Exit;
     end;
     
@@ -6483,7 +6662,7 @@ begin
     if InRect(X, Y, RenderWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
       Settings.Freecam := not Settings.Freecam;
-      if Settings.Freecam then Settings.FreecamSection.Expanded := True;
+      if Settings.Freecam then begin CollapseGraphics;Settings.FreecamSection.Expanded := True end;
   
       SaveConfig;
       SyncConfigFromMenu(Settings.Freecam, Settings.MainCamera, Settings.MaxVisibleDistance, Settings.NewSky);
@@ -6534,6 +6713,7 @@ begin
     if InRect(X, Y, RenderWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
     begin
       Settings.MainCameraSection.Expanded := not Settings.MainCameraSection.Expanded;
+      if Settings.MainCameraSection.Expanded then CollapseGraphics;
       Exit;
     end;
     
@@ -6542,7 +6722,10 @@ begin
     begin
       Settings.MainCamera := not Settings.MainCamera;
       if Settings.MainCamera then 
+      begin
+        CollapseGraphics;
         Settings.MainCameraSection.Expanded := True
+      end
       else
       begin
         if ViewAnglePatched then
@@ -6640,12 +6823,26 @@ begin
     if InRect(X, Y, RenderWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
     begin
       Settings.PostFXSection.Expanded := not Settings.PostFXSection.Expanded;
+      if Settings.PostFXSection.Expanded then begin
+        Settings.SkyFXSection.Expanded:=False;
+        Settings.MainCameraSection.Expanded:=False;
+        Settings.FreecamSection.Expanded:=False;
+        Settings.FreeWalkSection.Expanded:=False
+      end;
       Exit;
     end;
 
     if InRect(X, Y, RenderWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
     begin
-      ToggleLighting;
+      Settings.PostFXEnable:=not Settings.PostFXEnable;
+      InitPostFXEnable:=Settings.PostFXEnable;
+      if Settings.PostFXEnable then Settings.PostFXSection.Expanded:=True;
+      if Settings.PostFXSection.Expanded then begin
+        Settings.SkyFXSection.Expanded:=False;
+        Settings.MainCameraSection.Expanded:=False;
+        Settings.FreecamSection.Expanded:=False;
+        Settings.FreeWalkSection.Expanded:=False
+      end;
 
       SaveConfig;
       Exit;
@@ -6659,10 +6856,45 @@ begin
       Inc(ContentY, SectionHeight + MARGIN);
     end;
 
+    if InRect(X, Y, RenderWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
+    begin
+      Settings.SkyFXSection.Expanded := not Settings.SkyFXSection.Expanded;
+      if Settings.SkyFXSection.Expanded then begin
+        Settings.PostFXSection.Expanded:=False;
+        Settings.MainCameraSection.Expanded:=False;
+        Settings.FreecamSection.Expanded:=False;
+        Settings.FreeWalkSection.Expanded:=False
+      end;
+      Exit;
+    end;
+
+    if InRect(X, Y, RenderWindow.X + MARGIN, ContentY, 250, ITEM_HEIGHT) then
+    begin
+      ToggleLighting;
+      if Settings.SkyFXSection.Expanded then begin
+        Settings.PostFXSection.Expanded:=False;
+        Settings.MainCameraSection.Expanded:=False;
+        Settings.FreecamSection.Expanded:=False;
+        Settings.FreeWalkSection.Expanded:=False
+      end;
+
+      SaveConfig;
+      Exit;
+    end;
+    Inc(ContentY, ITEM_HEIGHT + MARGIN);
+
+    if Settings.SkyFXSection.AnimProgress > 0.01 then
+    begin
+      SectionHeight := Round(GetLightingHeight * Settings.SkyFXSection.AnimProgress);
+
+      Inc(ContentY, SectionHeight + MARGIN);
+    end;
+
     // Free Walk expand button
     if InRect(X, Y, RenderWindow.X + 250, ContentY + 6, BUTTON_SIZE, BUTTON_SIZE) then
     begin
       Settings.FreeWalkSection.Expanded := not Settings.FreeWalkSection.Expanded;
+      if Settings.FreeWalkSection.Expanded then CollapseGraphics;
       Exit;
     end;
 
@@ -6671,7 +6903,7 @@ begin
     begin
       Settings.FreecamWalkEnabled := not Settings.FreecamWalkEnabled;
       FreecamWalkMode := Settings.FreecamWalkEnabled;
-      if Settings.FreecamWalkEnabled then Settings.FreeWalkSection.Expanded := True;
+      if Settings.FreecamWalkEnabled then begin CollapseGraphics;Settings.FreeWalkSection.Expanded := True end;
       SaveConfig;
       Exit;
     end;
@@ -7022,7 +7254,7 @@ procedure ToggleMenu; stdcall;
 var
   CenterX, CenterY: Integer;
 begin
-  MicOpen:=False;MicShown:=False;CityOpen:=False; CityVisible:=False; AstroShown:=False;
+  MicOpen:=False;MicShown:=False;CityOpen:=False; CityVisible:=False; AstroShown:=False;EffectsShown:=False;
   WeatherDragging:=False;
   // === F12-toggle ===
   // Closing with F12 should always return to the standard menu next time.

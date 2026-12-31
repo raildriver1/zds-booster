@@ -12,37 +12,16 @@ float hash(vec2 p){
  q+=dot(q,q.yzx+19.19);
  return fract((q.x+q.y)*q.z);
 }
-float rivulets(vec2 uv,float t){
- vec2 p=uv*vec2(23.,5.2);
- float seed=hash(vec2(floor(p.x),24.));
- p.y+=t*(.33+.28*seed)+seed*4.;
- float head=fract(p.y);
- float line=fract(p.x)-.5+.09*sin(p.y*6.+seed*40.)+.035*cos(p.y*12.);
- return (1.-smoothstep(.0,.044,abs(line)))*(1.-smoothstep(.08,.72,head))*smoothstep(.16,.43,seed);
-}
-vec3 beads(vec2 uv,float freq,float t,float wet,float flow){
- vec2 p=uv*freq;
- float column=hash(vec2(floor(p.x),11.2));
- p.y+=column*19.+t*flow*(.32+column);
- vec2 id=floor(p);
- float seed=hash(id);
- float cycle=t*(.095+seed*.12)+hash(id+8.)*13.;
- float age=fract(cycle);
- float a=hash(id+floor(cycle));
- float gate=smoothstep(.0,.11,age)*(1.-smoothstep(.72,1.,age))*smoothstep(a,a+.12,wet*1.12);
- vec2 q=fract(p)-.5;
- q.x+=(seed-.5)*.49+.043*sin(6.*p.y+column*16.)*flow;
- q.y+=(hash(id+5.)-.5)*.34;
- float radius=mix(.064,.225,hash(id+3.))*sqrt(gate);
- q.y/=1.+.64*flow;
- float dist=length(q);
- float aa=max(.008,.66*freq*length(fwidth(uv)));
- float mask=(1.-smoothstep(radius-aa,radius+aa,dist))*gate;
- vec2 slope=q/max(.025,radius);
- return vec3(slope*mask,mask);
-}
+#ifdef CLEAR_PANE
+layout(location=0,index=0) out vec4 reflection;
+layout(location=0,index=1) out vec4 transmission;
+#else
+#include "WindowWater"
+#endif
 void main(){
+#ifndef CLEAR_PANE
  vec2 res=vec2(textureSize(background,0)),st=gl_FragCoord.xy/res;
+#endif
  vec3 N=normalize(normal),V=normalize(-eye);
  bool outside=dot(N,V)>0.;
  if(!outside)N=-N;
@@ -51,20 +30,29 @@ void main(){
  vec4 env=outside?textureLod(outsideEnv,R,1.4):textureLod(insideEnv,R,1.8);
  vec3 fallback=mix(vec3(.09,.12,.15),vec3(.57,.69,.8),smoothstep(-.2,.6,R.z))*light.x;
  vec3 refl=outside?mix(fallback,env.rgb,env.a):env.rgb*(.02+.5*light.x+.48*light.y);
- float wet=side==0?texture(film,vec2(pane.x/2.36+.5,pane.y/1.26)).r:climate.y;
+ float edge=side==0?smoothstep(.55,1.13,max(abs(pane.x),abs(pane.y-.63)*1.8)):smoothstep(.2,.48,abs(pane.y-.42));
+ float grain=hash(floor(pane*370.));
+ float dust=surfaceState.z*(.08+.36*step(.91,grain)+.22*edge);
+ vec3 dirt=vec3(.38,.31,.23)*light.x;
+ float specular=(outside?.15:.045)+fr*.49;
+ vec3 tintGlass=vec3(.964,.986,.989);
+#ifdef CLEAR_PANE
+ // For a single intact pane the result is linear in the unshifted
+ // background colour. Blend it directly at the original sample count.
+ reflection=vec4(mix(refl*specular,dirt,dust),1.);
+ transmission=vec4(tintGlass*(1.-specular)*(1.-dust),0.);
+#else
+ float wet=climate.y;
+ float rim=0.;
  vec3 drops=vec3(0.);
- if(wet>.003){
-   vec2 xy=pane; float t=climate.x;
-   drops=beads(xy,51.,t,wet,0.)+.65*beads(xy+6.32,104.,t,wet*.87,0.);
-   xy.x+=side==2?climate.z:(side==0?0.:t*.00095*climate.w);
-   drops+=beads(xy,25.,t,wet*wet,1.);
-   float run=rivulets(xy,t)*wet*wet;
-   drops.xy+=vec2(.26*run,-.10*run);
-   drops.z+=.34*run;
+ // Same dry threshold as paneWater. Preserve any residual water after rain.
+ if(wet>=.005){
+   float age=side==0?sinceBlade(film,pane,climate.z):100.;
+   drops=paneWater(pane,climate.x,wet,.66*length(fwidth(pane)),age,rim);
  }
  vec2 bend=drops.xy*vec2(.009,.015);
  vec3 base=texture(background,clamp(st+bend,vec2(.001),vec2(.999))).rgb;
- vec3 result=mix(base*vec3(.964,.986,.989),refl,(outside?.15:.045)+fr*.49);
+ vec3 result=mix(base*tintGlass,refl,specular);
  if(side==2){
    // Neutral green laminated glazing. The driver's cab cube is not a saloon.
    float sky=smoothstep(-.18,.48,R.z+.055*drops.y);
@@ -74,12 +62,14 @@ void main(){
    result=mix(base*vec3(.79,.894,.939),reflected,weight);
    result+=drops.z*vec3(.054,.081,.099)*(.37+.63*light.x);
  }
+ result+=rim*vec3(.83,.93,1.)*(.06+.94*light.x+.20*light.y);
  float glint=pow(max(0.,1.-length(drops.xy-vec2(-.24,.46))*2.2),4.);
  result+=drops.z*(glint*.65+(.11*drops.y-.014))*(.13+.87*light.x+.25*light.y);
- float edge=side==0?smoothstep(.55,1.13,max(abs(pane.x),abs(pane.y-.63)*1.8)):smoothstep(.2,.48,abs(pane.y-.42));
- float grain=hash(floor(pane*370.));
- float crystal=.5+.24*sin(pane.x*147.+sin(pane.y*69.))+.26*sin((pane.y+pane.x)*227.);
- float frost=surfaceState.y*clamp(.24+.63*edge+.24*crystal+.18*grain,0.,1.);
+ float frost=0.;
+ if(surfaceState.y>0.){
+   float crystal=.5+.24*sin(pane.x*147.+sin(pane.y*69.))+.26*sin((pane.y+pane.x)*227.);
+   frost=surfaceState.y*clamp(.24+.63*edge+.24*crystal+.18*grain,0.,1.);
+ }
  float mist=surfaceState.x*(.52+.44*edge);
  if(mist+frost>.003){
    vec2 r=vec2(2.+5.*frost)/res;
@@ -87,6 +77,7 @@ void main(){
    result=mix(result,blur,min(.8,mist+frost));
    result=mix(result,vec3(.75,.82,.86)*(.05+.78*light.x+.17*light.y),min(.91,.42*mist+frost));
  }
- result=mix(result,vec3(.38,.31,.23)*light.x,surfaceState.z*(.08+.36*step(.91,grain)+.22*edge));
+ result=mix(result,dirt,dust);
  gl_FragColor=vec4(result,1.);
+#endif
 }

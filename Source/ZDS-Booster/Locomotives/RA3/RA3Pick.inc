@@ -139,7 +139,7 @@ begin
    scale:=0.5*vp[3]*Abs(proj[5])*centre.z;
    dx:=centre.x-px;dy:=centre.y-py;
    if dx*dx+dy*dy>Sqr(1.7*scale*radius+10) then Continue;
-   spec:=NewCabAnimSpec(Name,ItemType);
+   spec:=CabAnimation[i];
    if spec.Mode=ncamRotation then value:=SwitchAngle else value:=NewCabAnimValue(spec,NewCabItems[i],i);
    glPushMatrix;
    glTranslatef(X,Y,BaseZ);OrientCabPart(Name);ApplyNewCabAnim(spec,value,tr);

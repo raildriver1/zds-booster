@@ -5,6 +5,7 @@ var
   wetProgram,wetImage:GLuint;
   wetW,wetH:Integer;
   wetUnavailable:Boolean;
+  locationClock,locationRunoff:GLint;
   locationImage,locationGlass,locationWet,locationOrigin:GLint;
   locationEnds,locationMask,locationWiping,locationLayout:GLint;
 
@@ -35,36 +36,8 @@ const
     'vec3 q=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));'#10+
     'q+=dot(q,q.yzx+19.19);'#10+
     'return fract((q.x+q.y)*q.z);'#10+
-    '}'#10+
-    'float rivulets(vec2 uv,float t){'#10+
-    'vec2 p=uv*vec2(23.,5.2);'#10+
-    'float seed=hash(vec2(floor(p.x),24.));'#10+
-    'p.y+=t*(.33+.28*seed)+seed*4.;'#10+
-    'float head=fract(p.y);'#10+
-    'float line=fract(p.x)-.5+.09*sin(p.y*6.+seed*40.)+.035*cos(p.y*12.);'#10+
-    'return (1.-smoothstep(.0,.044,abs(line)))*(1.-smoothstep(.08,.72,head))*smoothstep(.16,.43,seed);'#10+
-    '}'#10+
-    'vec3 beads(vec2 uv,float freq,float t,float wet,float flow){'#10+
-    'vec2 p=uv*freq;'#10+
-    'float column=hash(vec2(floor(p.x),11.2));'#10+
-    'p.y+=column*19.+t*flow*(.32+column);'#10+
-    'vec2 id=floor(p);'#10+
-    'float seed=hash(id);'#10+
-    'float cycle=t*(.095+seed*.12)+hash(id+8.)*13.;'#10+
-    'float age=fract(cycle);'#10+
-    'float a=hash(id+floor(cycle));'#10+
-    'float gate=smoothstep(.0,.11,age)*(1.-smoothstep(.72,1.,age))*smoothstep(a,a+.12,wet*1.12);'#10+
-    'vec2 q=fract(p)-.5;'#10+
-    'q.x+=(seed-.5)*.49+.043*sin(6.*p.y+column*16.)*flow;'#10+
-    'q.y+=(hash(id+5.)-.5)*.34;'#10+
-    'float radius=mix(.064,.225,hash(id+3.))*sqrt(gate);'#10+
-    'q.y/=1.+.64*flow;'#10+
-    'float dist=length(q);'#10+
-    'float aa=max(.008,.66*freq*length(fwidth(uv)));'#10+
-    'float mask=(1.-smoothstep(radius-aa,radius+aa,dist))*gate;'#10+
-    'vec2 slope=q/max(.025,radius);'#10+
-    'return vec3(slope*mask,mask);'#10+
-    '}'#10+
+    '}'#10;
+  GlassMain:AnsiString=
     'void main(){'#10+
     'vec3 n=abs(cross(dFdx(localPos),dFdy(localPos)));'#10+
     'float materialAlpha=layoutID==2 ? 0. : texture(glassTex,glassUV).a;'#10+
@@ -79,29 +52,26 @@ const
     // Combined cab models have a transparent rear wall and cab equipment.
     'if(layoutID==1 && (localPos.z<2.75 || localPos.z>4.13 || (side ? abs(localPos.x)<1.36 : edge.y>.56)))discard;'#10+
     'if(layoutID==3 && (localPos.z<3.15 || localPos.z>4.14 || (!side && abs(localPos.x)<.94)))discard;'#10+
+    // ChS7/8 gauge stamp decals rise to 3.20 m. Front glass starts at 3.25 m.
+    // Keep low side windows on the engine-room outer skin.
+    'if(layoutID==4 && (localPos.z>4.10 || (side ? abs(localPos.x)<1.34 :'#10+
+    ' (localPos.z<3.22 || abs(localPos.y)<7.35 || abs(localPos.x)>1.12))))discard;'#10+
     'vec2 pane=vec2(side?localPos.y:localPos.x,localPos.z);'#10+
     'float nearWeight=1.-smoothstep(4.,20.,eyeDepth);'#10+
+    'float footprint=.66*length(fwidth(pane));'#10+
     'float wet=wetState.y;'#10+
-    'float t=wetState.x;'#10+
-    'if(!side && wiping){'#10+
-    'vec2 uv=(pane-vec2(0.,2.25))*64./vec2(textureSize(wipeTex,0));'#10+
-    'if(uv.y>0. && uv.y<.5){'#10+
-    'uv+=vec2(.5,edge.x<edge.y?0.:.5);'#10+
-    'float stamp=texture(wipeTex,uv).r;'#10+
-    'if(stamp>0.)wet*=smoothstep(.14,mix(4.5,2.1,wet),t+1.-stamp);'#10+
-    '}'#10+
-    '}'#10+
-    'vec3 d=beads(pane,48.,t,wet,0.)+.50*beads(pane+6.32,91.,t,wet*.87,0.);'#10+
-    'd+=beads(pane,24.,t,wet*wet,1.);'#10+
-    'float run=rivulets(pane,t)*wet*wet;'#10+
-    'd+=vec3(.26,-.1,.42)*run;'#10+
+    'if(wet<.005 || nearWeight<=0.)discard;'#10+
+    'float age=100.;'#10+
+    'if(!side && wiping)age=sinceBlade(wipeTex,pane-vec2(0.,2.25),edge.x<edge.y?0.:.5);'#10+
+    'vec2 xy=pane+vec2(side?(localPos.x<0.?1.31:0.):(edge.x<edge.y?.79:0.),-3.04);'#10+
+    'float rim; vec3 d=paneWater(xy,wetState.x,wet,footprint,age,rim);'#10+
     'if(nearWeight*d.z<.004)discard;'#10+
     'vec2 st=(gl_FragCoord.xy-origin)/vec2(textureSize(imageRGB,0));'#10+
     'vec3 c=texture(imageRGB,st+vec2(.008,.013)*d.xy*nearWeight).rgb;'#10+
     'float l=dot(c,vec3(.21,.72,.07));'#10+
-    'float glint=pow(max(0.,1.-length(d.xy-vec2(-.24,.46))*2.2),4.);'#10+
+    'float glint=max(0.,1.-length(d.xy-vec2(-.24,.46))*2.2);glint*=glint;glint*=glint;'#10+
     'vec3 tint=vec3(.78,.89,1.)*(.06+.94*sqrt(l));'#10+
-    'c+=d.z*nearWeight*((.64*glint+.13*d.y+.014)*tint-.031*c);'#10+
+    'c+=nearWeight*rim*tint+d.z*nearWeight*((.64*glint+.13*d.y+.014)*tint-.031*c);'#10+
     'gl_FragColor=vec4(c,1.);'#10+
     '}'#10;
 var vs,fs:GLuint;ok:GLint;
@@ -115,7 +85,7 @@ begin
   Result:=False;
   if wetUnavailable or not Assigned(glCreateShader) then Exit;
   if wetProgram=0 then begin
-    vs:=Stage(GL_VERTEX_SHADER,GlassVertex);fs:=Stage(GL_FRAGMENT_SHADER,GlassFragment);
+    vs:=Stage(GL_VERTEX_SHADER,GlassVertex);fs:=Stage(GL_FRAGMENT_SHADER,GlassFragment+WindowWaterShader+GlassMain);
     wetProgram:=glCreateProgram();glAttachShader(wetProgram,vs);glAttachShader(wetProgram,fs);
     glLinkProgram(wetProgram);glDeleteShader(vs);glDeleteShader(fs);
     glGetProgramiv(wetProgram,GL_LINK_STATUS,@ok);
@@ -124,6 +94,8 @@ begin
       AddToLogFile(EngineLog,'Weather: native glass shader unavailable');
       Exit
     end;
+    locationClock:=glGetUniformLocation(wetProgram,'rainClock');
+    locationRunoff:=glGetUniformLocation(wetProgram,'runoffMap');
     locationImage:=glGetUniformLocation(wetProgram,'imageRGB');
     locationGlass:=glGetUniformLocation(wetProgram,'glassTex');
     locationWet:=glGetUniformLocation(wetProgram,'wetState');
@@ -203,6 +175,9 @@ begin
     glUniform1i(locationLayout,Ord(layout));
     glUniform1i(locationMask,2);
     glUniform1i(locationWiping,Ord(BindWipers(Mesh,mv,lowY,highY)));
+    BindRunoff(3,glassWater,RainAmount+0.18*SnowAmount);
+    glUniform1i(locationRunoff,3);glUniform1f(locationClock,RainClock);
+    glActiveTexture(GL_TEXTURE0+1);
     glUniform2f(locationWet,WeatherSeconds,glassWater);
     glUniform2f(locationOrigin,vp[0],vp[1]);
     if layout=glChS4 then LegacyFrontGlass else Mesh.Draw

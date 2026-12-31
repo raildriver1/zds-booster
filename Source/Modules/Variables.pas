@@ -130,8 +130,8 @@ var
   // ZDS-Booster: modern GL / quality settings
   InitMSAASamples : integer = 2;        // 0 = off, 2/4/8/16 = MSAA level requested at context creation
   InitAnisoLevel  : integer = 4;       // 0 = off, else anisotropic filtering level requested
-  InitFXAAEnable  : boolean = true;     // post-process FXAA antialiasing
-  InitBloomEnable : boolean = true;     // post-process bloom
+  InitFXAAEnable  : boolean = false;     // post-process FXAA antialiasing
+  InitBloomEnable : boolean = false;     // post-process bloom
   InitBloomStrength : single = 0.85;    // legacy: bloom additive gain (Bloom.pas)
   InitBloomThreshold : single = 0.75;   // luma threshold to contribute to bloom
   InitLODBias     : single = -0.5;      // negative = sharper mips at distance
@@ -147,7 +147,7 @@ var
   // Replaces the older Bloom.pas + FXAA.pas chain with a single render-graph
   // covering bloom -> tonemap -> sharpen -> chromAb -> finishing -> FXAA.
   // Each toggle is read every frame so CheatMenu can flip it live.
-  InitPostFXEnable    : boolean = true;     // master switch for the whole PostFX chain
+  InitPostFXEnable    : boolean = false;     // master switch for the whole PostFX chain
   PostFXActive        : boolean = false;    // true after successful PostFX init
 
   // HDR-style bloom (PostFX) — much wider dynamic range than legacy Bloom.pas.
@@ -164,18 +164,18 @@ var
   InitBloomFogSuppress: boolean = true;
 
   // ACES Filmic tonemapping + manual exposure
-  InitTonemapEnable   : boolean = true;     // ACES Filmic curve + sRGB roundtrip
+  InitTonemapEnable   : boolean = false;     // ACES Filmic curve + sRGB roundtrip
   InitExposure        : single  = 1.0;      // EV gain before tonemap; 1.0 = neutral
 
   // Finishing pass (PostFX): vignette + film grain + ordered dither
-  InitVignetteEnable  : boolean = true;
+  InitVignetteEnable  : boolean = false;
   InitVignetteAmount  : single  = 0.35;     // 0..1 — corner falloff strength
-  InitGrainEnable     : boolean = true;
+  InitGrainEnable     : boolean = false;
   InitGrainAmount     : single  = 0.04;     // 0..0.2 — luminance noise amplitude
   InitDitherEnable    : boolean = false;     // ordered dither breaks 8-bit banding
 
   // CAS sharpening (PostFX)
-  InitSharpenEnable   : boolean = true;
+  InitSharpenEnable   : boolean = false;
   InitSharpenAmount   : single  = 0.46;     // 0..1 — over-sharpening starts ~0.6
 
   // Chromatic aberration (PostFX) — off by default; sim-style accents only.
@@ -204,7 +204,7 @@ var
 
   // SSAO — screen-space ambient occlusion. Multiplies AO factor into the
   // scene during the tonemap composite. Half-resolution for performance.
-  InitSSAOEnable      : boolean = true;
+  InitSSAOEnable      : boolean = false;
   InitSSAORadius      : single  = 0.6;      // sample radius in linear-depth units
   InitSSAOIntensity   : single  = 1.0;      // 0..2 — how strongly AO darkens
   InitSSAOBias        : single  = 0.025;    // small bias to avoid self-occlusion

@@ -61,7 +61,7 @@ begin
   end;
 end;
 
-// Р—Р°РіСЂСѓР·РєР° СЃС‚Р°РЅС†РёР№ РёР· РїР°РјСЏС‚Рё РёРіСЂС‹ (РёСЃРїСЂР°РІР»РµРЅРЅР°СЏ РІРµСЂСЃРёСЏ)
+// Загрузка станций из памяти игры (исправленная версия)
 procedure LoadStations;
 var
   baseStationAddress: Cardinal;
@@ -70,7 +70,7 @@ var
   nameAddress, piketAddress: Cardinal;
   stationName: string;
   stationPiket: Integer;
-  buffer: array[0..63] of Char; // РЈРІРµР»РёС‡РёР»Рё Р±СѓС„РµСЂ РґРѕ 64 СЃРёРјРІРѕР»РѕРІ
+  buffer: array[0..63] of Char; // Увеличили буфер до 64 символов
   nameLength: Byte;
 begin
   if StationsLoaded then Exit;
@@ -79,63 +79,63 @@ begin
     StationsList := TStringList.Create;
   
   try
-    // РџРѕР»СѓС‡Р°РµРј Р±Р°Р·РѕРІС‹Р№ Р°РґСЂРµСЃ СЃС‚Р°РЅС†РёР№ (РєР°Рє РІ Python)
+    // Получаем базовый адрес станций (как в Python)
     baseStationAddress := PCardinal(Pointer($00400000 + $403AEC))^ - $04;
     stationsCount := PByte(Pointer(baseStationAddress))^;
     
-    //AddToLogFile(EngineLog, 'РќР°Р№РґРµРЅРѕ СЃС‚Р°РЅС†РёР№: ' + IntToStr(stationsCount));
+    //AddToLogFile(EngineLog, 'Найдено станций: ' + IntToStr(stationsCount));
     
-    // Р§РёС‚Р°РµРј РІСЃРµ СЃС‚Р°РЅС†РёРё
+    // Читаем все станции
     for i := 0 to stationsCount - 1 do
     begin
       try
-        // Р§РёС‚Р°РµРј РёРјСЏ СЃС‚Р°РЅС†РёРё
+        // Читаем имя станции
         nameAddress := PCardinal(Pointer($00400000 + $403AEC))^ + $70 + i * $48;
         
-        // РЎРЅР°С‡Р°Р»Р° С‡РёС‚Р°РµРј РґР»РёРЅСѓ СЃС‚СЂРѕРєРё
+        // Сначала читаем длину строки
         nameLength := PByte(Pointer(nameAddress))^;
-        if nameLength > 63 then nameLength := 63; // РћРіСЂР°РЅРёС‡РёРІР°РµРј РґР»СЏ Р±РµР·РѕРїР°СЃРЅРѕСЃС‚Рё
+        if nameLength > 63 then nameLength := 63; // Ограничиваем для безопасности
         
-        // РћС‡РёС‰Р°РµРј Р±СѓС„РµСЂ
+        // Очищаем буфер
         FillChar(buffer, SizeOf(buffer), 0);
         
-        // Р§РёС‚Р°РµРј СЃС‚СЂРѕРєСѓ РїРѕР»РЅРѕСЃС‚СЊСЋ РїРѕ РµС‘ РґР»РёРЅРµ
+        // Читаем строку полностью по её длине
         if nameLength > 0 then
           Move(Pointer(nameAddress + 1)^, buffer, nameLength);
         
-        stationName := Trim(UpperCase(string(buffer))); // Р’Р•Р РҐРќРР™ Р Р•Р“РРЎРўР 
+        stationName := Trim(UpperCase(string(buffer))); // ВЕРХНИЙ РЕГИСТР
         
-        // Р§РёС‚Р°РµРј РїРёРєРµС‚ СЃС‚Р°РЅС†РёРё
+        // Читаем пикет станции
         piketAddress := PCardinal(Pointer($00400000 + $403AEC))^ + $48 + i * $48;
         stationPiket := PInteger(Pointer(piketAddress))^;
         
-        // РЎРѕС…СЂР°РЅСЏРµРј РєР°Рє "РЅР°Р·РІР°РЅРёРµ|РїРёРєРµС‚"
+        // Сохраняем как "название|пикет"
         if stationName <> '' then
         begin
           StationsList.Add(stationName + '|' + IntToStr(stationPiket));
-          //AddToLogFile(EngineLog, 'РЎС‚Р°РЅС†РёСЏ: ' + stationName + ' РїРёРєРµС‚: ' + IntToStr(stationPiket));
+          //AddToLogFile(EngineLog, 'Станция: ' + stationName + ' пикет: ' + IntToStr(stationPiket));
         end;
         
       except
-        // РџСЂРѕРїСѓСЃРєР°РµРј РѕС€РёР±РєРё С‡С‚РµРЅРёСЏ РѕС‚РґРµР»СЊРЅС‹С… СЃС‚Р°РЅС†РёР№
+        // Пропускаем ошибки чтения отдельных станций
         Continue;
       end;
     end;
     
     StationsLoaded := True;
-    //AddToLogFile(EngineLog, 'РЎС‚Р°РЅС†РёРё Р·Р°РіСЂСѓР¶РµРЅС‹ РёР· РїР°РјСЏС‚Рё РёРіСЂС‹');
+    //AddToLogFile(EngineLog, 'Станции загружены из памяти игры');
     
   except
     on E: Exception do
     begin
-      //AddToLogFile(EngineLog, 'РћС€РёР±РєР° Р·Р°РіСЂСѓР·РєРё СЃС‚Р°РЅС†РёР№ РёР· РїР°РјСЏС‚Рё: ' + E.Message);
-      // Fallback РЅР° РїСѓСЃС‚РѕР№ СЃРїРёСЃРѕРє
+      //AddToLogFile(EngineLog, 'Ошибка загрузки станций из памяти: ' + E.Message);
+      // Fallback на пустой список
       StationsList.Clear;
     end;
   end;
 end;
 
-// РџРѕРёСЃРє СЃС‚Р°РЅС†РёРё РїРѕ РїРёРєРµС‚Сѓ (РєР°Рє РІ Python СЃ РїРѕРіСЂРµС€РЅРѕСЃС‚СЊСЋ В±50)
+// Поиск станции по пикету (как в Python с погрешностью ±50)
 function FindStationByPiket(currentPiket: Integer): string;
 var
   i, stationPiket, minDistance, distance: Integer;
@@ -161,11 +161,11 @@ begin
           stationPiket := StrToInt(parts[1]);
           distance := Abs(currentPiket - stationPiket);
           
-          // РС‰РµРј СЃС‚Р°РЅС†РёСЋ СЃ РїРѕРіСЂРµС€РЅРѕСЃС‚СЊСЋ В±50 РєРј
+          // Ищем станцию с погрешностью ±50 км
           if (distance <= 50) and (distance < minDistance) then
           begin
             minDistance := distance;
-            bestMatch := UpperCase(parts[0]); // Р’Р•Р РҐРќРР™ Р Р•Р“РРЎРўР  - РРЎРџР РђР’Р›Р•РќРћ!
+            bestMatch := UpperCase(parts[0]); // ВЕРХНИЙ РЕГИСТР - ИСПРАВЛЕНО!
           end;
         except
           Continue;
@@ -179,7 +179,7 @@ begin
   Result := bestMatch;
 end;
 
-// РЈР»СѓС‡С€РµРЅРЅР°СЏ С„СѓРЅРєС†РёСЏ РїРѕРёСЃРєР° С‚РµРєСѓС‰РµР№ Рё СЃР»РµРґСѓСЋС‰РµР№ СЃС‚Р°РЅС†РёРё
+// Улучшенная функция поиска текущей и следующей станции
 procedure FindCurrentAndNextStation;
 type
   TStationRecord = record
@@ -193,7 +193,7 @@ var
   parts: TStringList;
   currentTime: Cardinal;
   
-  // РњР°СЃСЃРёРІС‹ СЃС‚Р°РЅС†РёР№ РїРѕ РЅР°РїСЂР°РІР»РµРЅРёСЏРј  
+  // Массивы станций по направлениям
   stations: array[0..49] of TStationRecord;
   stationCount: Integer;
   
@@ -203,33 +203,33 @@ var
   j: Integer;
   tempStation: TStationRecord;
   
-  // РџРµСЂРµРјРµРЅРЅС‹Рµ РґР»СЏ РѕРїСЂРµРґРµР»РµРЅРёСЏ РЅР°РїСЂР°РІР»РµРЅРёСЏ
+  // Переменные для определения направления
   oneDirection: Boolean;
   directionStr: string;
 
 begin
-  // РџСЂРѕРІРµСЂСЏРµРј РєСЌС€
+  // Проверяем кэш
   currentTime := timeGetTime;
   if (LastStationUpdate > 0) and (currentTime - LastStationUpdate < StationUpdateInterval) then
     Exit;
   
   LoadStations;
   
-  // Р§РёС‚Р°РµРј С‚РµРєСѓС‰РёР№ РїРёРєРµС‚ Рё РЅР°РїСЂР°РІР»РµРЅРёРµ РёР· РїР°РјСЏС‚Рё
+  // Читаем текущий пикет и направление из памяти
   currentPiket := PWord(Pointer($00400000 + $8C08054))^;
   
-  // РћРїСЂРµРґРµР»СЏРµРј РЅР°РїСЂР°РІР»РµРЅРёРµ РґРІРёР¶РµРЅРёСЏ (РєР°Рє РІ Python РєРѕРґРµ)
+  // Определяем направление движения (как в Python коде)
   oneDirection := PByte(Pointer($749818))^ = 1;
   
   if oneDirection then
-    directionStr := 'РїСЂСЏРјРѕРµ'
+    directionStr := 'прямое'
   else
-    directionStr := 'РѕР±СЂР°С‚РЅРѕРµ';
+    directionStr := 'обратное';
     
-  //AddToLogFile(EngineLog, Format('РўРµРєСѓС‰РёР№ РїРёРєРµС‚: %d, РќР°РїСЂР°РІР»РµРЅРёРµ: %s',
+  //AddToLogFile(EngineLog, Format('Текущий пикет: %d, Направление: %s',
   //  [currentPiket, directionStr]));
   
-  // РЎРѕР±РёСЂР°РµРј РІСЃРµ СЃС‚Р°РЅС†РёРё
+  // Собираем все станции
   stationCount := 0;
   parts := TStringList.Create;
   try
@@ -258,7 +258,7 @@ begin
     parts.Free;
   end;
   
-  // РЎРѕСЂС‚РёСЂСѓРµРј СЃС‚Р°РЅС†РёРё РїРѕ РїРёРєРµС‚Р°Рј (РїРѕ РІРѕР·СЂР°СЃС‚Р°РЅРёСЋ)
+  // Сортируем станции по пикетам (по возрастанию)
   for i := 0 to stationCount - 2 do
   begin
     for j := i + 1 to stationCount - 1 do
@@ -272,8 +272,8 @@ begin
     end;
   end;
   
-  // РС‰РµРј С‚РµРєСѓС‰СѓСЋ СЃС‚Р°РЅС†РёСЋ (Р±Р»РёР¶Р°Р№С€СѓСЋ СЃ РїРѕРіСЂРµС€РЅРѕСЃС‚СЊСЋ В±50)
-  CurrentStationName := 'РќР•Рў Р”РђРќРќР«РҐ';
+  // Ищем текущую станцию (ближайшую с погрешностью ±50)
+  CurrentStationName := 'НЕТ ДАННЫХ';
   currentStationIndex := -1;
   minDistance := MaxInt;
   
@@ -290,16 +290,16 @@ begin
     end;
   end;
   
-  // Р•СЃР»Рё РќР•Рў Р”РђРќРќР«РҐ - РёСЃРїРѕР»СЊР·СѓРµРј СЃР»РµРґСѓСЋС‰СѓСЋ СЃС‚Р°РЅС†РёСЋ РєР°Рє С‚РµРєСѓС‰СѓСЋ
-  if CurrentStationName = 'РќР•Рў Р”РђРќРќР«РҐ' then
+  // Если НЕТ ДАННЫХ - используем следующую станцию как текущую
+  if CurrentStationName = 'НЕТ ДАННЫХ' then
   begin
-    // РС‰РµРј Р±Р»РёР¶Р°Р№С€СѓСЋ СЃС‚Р°РЅС†РёСЋ РїРѕ РЅР°РїСЂР°РІР»РµРЅРёСЋ РґРІРёР¶РµРЅРёСЏ
+    // Ищем ближайшую станцию по направлению движения
     minDistance := MaxInt;
     currentStationIndex := -1;
     
     if oneDirection then
     begin
-      // РџСЂСЏРјРѕРµ РЅР°РїСЂР°РІР»РµРЅРёРµ - РёС‰РµРј Р±Р»РёР¶Р°Р№С€СѓСЋ СЃС‚Р°РЅС†РёСЋ РІРїРµСЂРµРґРё
+      // Прямое направление - ищем ближайшую станцию впереди
       for i := 0 to stationCount - 1 do
       begin
         if stations[i].piket > currentPiket then
@@ -315,7 +315,7 @@ begin
     end
     else
     begin
-      // РћР±СЂР°С‚РЅРѕРµ РЅР°РїСЂР°РІР»РµРЅРёРµ - РёС‰РµРј Р±Р»РёР¶Р°Р№С€СѓСЋ СЃС‚Р°РЅС†РёСЋ РїРѕР·Р°РґРё
+      // Обратное направление - ищем ближайшую станцию позади
       for i := stationCount - 1 downto 0 do
       begin
         if stations[i].piket < currentPiket then
@@ -331,15 +331,15 @@ begin
     end;
   end;
   
-  // РС‰РµРј СЃР»РµРґСѓСЋС‰СѓСЋ СЃС‚Р°РЅС†РёСЋ РїРѕ РјР°СЂС€СЂСѓС‚Сѓ (Р’РЎР•Р“Р”Рђ РёС‰РµРј РѕС‚ РЅР°Р№РґРµРЅРЅРѕР№ С‚РµРєСѓС‰РµР№)
-  NextStationName := 'РљРћРќР•Р§РќРђРЇ';
+  // Ищем следующую станцию по маршруту (ВСЕГДА ищем от найденной текущей)
+  NextStationName := 'КОНЕЧНАЯ';
   nextStationIndex := -1;
   
   if (currentStationIndex >= 0) and (currentStationIndex < stationCount) then
   begin
     if oneDirection then
     begin
-      // РџСЂСЏРјРѕРµ РЅР°РїСЂР°РІР»РµРЅРёРµ - РёС‰РµРј СЃС‚Р°РЅС†РёСЋ СЃ Р±РѕР»СЊС€РёРј РїРёРєРµС‚РѕРј
+      // Прямое направление - ищем станцию с большим пикетом
       for i := currentStationIndex + 1 to stationCount - 1 do
       begin
         NextStationName := UpperCase(stations[i].name);
@@ -349,7 +349,7 @@ begin
     end
     else
     begin
-      // РћР±СЂР°С‚РЅРѕРµ РЅР°РїСЂР°РІР»РµРЅРёРµ - РёС‰РµРј СЃС‚Р°РЅС†РёСЋ СЃ РјРµРЅСЊС€РёРј РїРёРєРµС‚РѕРј
+      // Обратное направление - ищем станцию с меньшим пикетом
       for i := currentStationIndex - 1 downto 0 do
       begin
         NextStationName := UpperCase(stations[i].name);
@@ -359,10 +359,10 @@ begin
     end;
   end;
   
-  // РћР±РЅРѕРІР»СЏРµРј РІСЂРµРјСЏ РїРѕСЃР»РµРґРЅРµРіРѕ РѕР±РЅРѕРІР»РµРЅРёСЏ
+  // Обновляем время последнего обновления
   LastStationUpdate := currentTime;
   
- // AddToLogFile(EngineLog, Format('РќР°Р№РґРµРЅРѕ СЃС‚Р°РЅС†РёР№: %d, РўРµРєСѓС‰Р°СЏ: "%s" (РёРЅРґРµРєСЃ: %d), РЎР»РµРґСѓСЋС‰Р°СЏ: "%s" (РёРЅРґРµРєСЃ: %d)',
+ // AddToLogFile(EngineLog, Format('Найдено станций: %d, Текущая: "%s" (индекс: %d), Следующая: "%s" (индекс: %d)',
  //   [stationCount, CurrentStationName, currentStationIndex, NextStationName, nextStationIndex]));
 end;
 

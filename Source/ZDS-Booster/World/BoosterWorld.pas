@@ -14,6 +14,7 @@ procedure ApplyWorldDayNightTextures;
 procedure ProcessWorldDayNight;
 procedure ProcessWorldStepForward;
 procedure ProcessWorldSkyPatch;
+procedure SyncWorldSkyFrame;
 procedure RestoreWorldSkyHook;
 procedure ApplyWorldDomePatch;
 function FindWorldTextureFile(const FolderPath: string): string;
@@ -24,7 +25,7 @@ implementation
 
 uses
   DrawFunc3D, Variables, Textures, EngineUtils, OpenGL, Windows, MMSystem,
-  SysUtils, BoosterExtended, BoosterMegaRealism, KlubData;
+  SysUtils, BoosterExtended, BoosterMegaRealism, KlubData, WeatherFX;
 
 function FindWorldTextureFile(const FolderPath: string): string;
 var
@@ -68,7 +69,7 @@ var
   Season: Byte;
 begin
   Hour := DrawFunc3D.GetCurrentHour;
-  if DrawFunc3D.Config_MegaRealism then
+  if DrawFunc3D.SolarSkyActive then
   begin
     try
       Result := DrawFunc3D.CurrentSolarState.Elevation <= -6;
@@ -296,8 +297,7 @@ begin
     begin
       DrawFunc3D.Color3D($FFFFFF, Alpha, False, 0.0);
       DrawFunc3D.SetTexture(TextureID);
-      if DrawFunc3D.Config_MegaRealism and DrawFunc3D.Config_NewSky and
-         DrawFunc3D.BoosterTexturesLoaded and ((AstroFlags and 9)<>0) and
+      if DrawFunc3D.SolarSkyActive and ((AstroFlags and 9)<>0) and
          SkyPhotoSource(TextureID,u,v,lunar) and
          ((lunar and ((AstroFlags and 8)<>0)) or
           (not lunar and ((AstroFlags and 1)<>0))) and PhotoSkyReady then begin
@@ -419,7 +419,7 @@ begin
     // free cameras. Only orientation belongs in the sky transform. The
     // enclosing BeginObj3D/EndObj3D restores the full route view.
     glGetFloatv(GL_MODELVIEW_MATRIX,@SkyView[0]);
-    if DrawFunc3D.Config_MegaRealism and DrawFunc3D.Config_NewSky and not AstroReady then begin
+    if DrawFunc3D.SolarSkyActive and not AstroReady and WeatherFX.MainSceneTarget then begin
       Move(SkyView[0], AstroView[0], SizeOf(SkyView));
       AstroReady:=True
     end;
@@ -431,7 +431,7 @@ begin
     SkyTime:=Seconds;
     try
       SkyTime:=PDouble(Pointer($0538D920))^;
-      if not DrawFunc3D.Config_MegaRealism then
+      if not DrawFunc3D.SolarSkyActive then
         if not ((SkyTime>=Seconds) and (SkyTime<Seconds+1)) then SkyTime:=Seconds;
     except
       SkyTime:=Seconds
@@ -498,7 +498,7 @@ begin
 
     // ===== MEGA REALISM: динамические фазы неба по городу и месяцу =====
     mrHandled := False;
-    if DrawFunc3D.Config_MegaRealism and DrawFunc3D.Config_NewSky and DrawFunc3D.BoosterTexturesLoaded then
+    if DrawFunc3D.SolarSkyActive then
     begin
       Sun := DrawFunc3D.CurrentSolarState;
       Layers[0] := nightTextureID;
@@ -705,6 +705,14 @@ end;
 // ============================================================================
 var
   SkyModeKnown,LastSkyEnabled,LastSkyMega:Boolean;
+
+// Keep the original route initialisation point, then commit mode changes
+// before the frame samples the ambient light or starts drawing the dome.
+// The periodic module tick alone can lag a menu click by up to 1.5 s.
+procedure SyncWorldSkyFrame;
+begin
+  if SkyModeKnown then ProcessWorldSkyPatch
+end;
 
 procedure ProcessWorldSkyPatch;
 var

@@ -8,8 +8,48 @@ uses
 function GetSignalSequenceRuntime(AlsAddr: Cardinal): string;
 procedure InitializeTrafficLightSystemRuntime(const ARouteName: string);
 procedure FreeTrafficRuntime;
+function DecodeAlsEn(const sequence:string):string;
+procedure PublishAlsEn(table:Integer;const code:string);
+procedure ReadAlsEn(out table:Integer;out count:Byte;out yellow:Boolean);
 
 implementation
+
+var AlsEnSnapshot:Longint;
+
+// Publish only immutable numeric data to the BIL server thread.
+procedure PublishAlsEn(table:Integer;const code:string);
+var value:Longint;
+begin
+  value:=table or (Length(code) shl 8);
+  if Pos('Y',code)>0 then value:=value or $10000;
+  if value<>AlsEnSnapshot then InterlockedExchange(AlsEnSnapshot,value)
+end;
+
+procedure ReadAlsEn(out table:Integer;out count:Byte;out yellow:Boolean);
+var value:Longint;
+begin
+  value:=InterlockedCompareExchange(AlsEnSnapshot,0,0);
+  table:=value and 3;
+  count:=(value shr 8) and 7;
+  yellow:=(value and $10000)<>0
+end;
+
+function DecodeAlsEn(const sequence:string):string;
+var i:Integer;
+begin
+  Result:='';
+  // CP1251, in travel order. Four green windows and one yellow window.
+  for i:=1 to Length(sequence) do
+    case sequence[i] of
+      // Extra greens have no window, but a following yellow still has its own.
+      #$C7: if Length(Result)<4 then Result:=Result+'G';
+      #$C6: begin
+        if Result<>'' then Result:=Result+'Y';
+        Break
+      end;
+      else Break
+    end
+end;
 
 var
   s1, s2: TStringList;
@@ -35,26 +75,20 @@ var
   piketNum: Integer;
 begin
   Result := TStringList.Create;
-  if FileExists(filename) then
-  begin
+  if not FileExists(filename) then Exit;
+  try
+    AssignFile(f,filename);Reset(f);
     try
-      AssignFile(f, filename);
-      Reset(f);
-      while not Eof(f) do
-      begin
-        ReadLn(f, line);
-        line := Trim(line);
-        if line <> '' then
-        begin
-          piketNum := StrToInt(Copy(line, 1, Pos(#9, line + #9) - 1));
-          Result.Add(IntToStr(piketNum));
-        end;
-      end;
-      CloseFile(f);
-    except
-      // РРіРЅРѕСЂРёСЂСѓРµРј РѕС€РёР±РєРё
-    end;
-  end;
+      while not Eof(f) do begin
+        ReadLn(f,line);
+        line:=Trim(line);
+        if TryStrToInt(Copy(line,1,Pos(#9,line+#9)-1),piketNum) then
+          Result.Add(IntToStr(piketNum))
+      end
+    finally CloseFile(f) end
+  except
+    on E: EInOutError do Result.Clear
+  end
 end;
 
 function CompareStrings(List: TStringList; Index1, Index2: Integer): Integer;
@@ -95,6 +129,8 @@ procedure EnsureIndex(ForwardDir:Boolean);
 var i,n:Integer; addr:Cardinal; key:string; allowed,ordered:TStringList;
 begin
   n:=s1.Count+s2.Count;
+  // ZDS 55 reserves slot zero. The last reverse signal must be indexed too.
+  if (n>0) and (PInteger(SignalBase)^=0) then Inc(n);
   // Validate the location table, never cache the changing signal aspects.
   if IndexValid and (ForwardIndex=ForwardDir) and (Length(Layout)=n) then begin
     i:=0;
@@ -140,7 +176,7 @@ function GetSignalSequence:string;
 var forwardDir:Boolean; current,lo,hi,mid,i,last,step,aspect:Integer;
 begin
   Result:='';
-  if not TrafficSystemInitialized then Exit;
+  if not TrafficSystemInitialized or ((s1.Count=0) and (s2.Count=0)) then Exit;
   forwardDir:=PByte($749818)^=1;
   current:=PInteger($749A0C)^;
   EnsureIndex(forwardDir);

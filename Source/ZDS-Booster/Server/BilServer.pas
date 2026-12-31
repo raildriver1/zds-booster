@@ -19,6 +19,8 @@ function  BilServer_GetAddress(Index: Integer): string;
 
 implementation
 
+uses BoosterTrafficRuntime;
+
 var
   ServerThread: THandle = 0;
   ServerSocket: Integer = -1;
@@ -141,6 +143,7 @@ var
   URAddr: Cardinal;
   RevStr, StationStr: AnsiString;
   AlsEn: Integer;
+  EnYellow:Boolean;
 begin
   try
     Speed := Round(Abs(PSingle(BASE + $04F8C28C)^));
@@ -152,7 +155,7 @@ begin
     TrackNum := PByte(BASE + $4F8D958)^;
     Mode := PByte(BASE + $349888)^;
     PP := PByte(BASE + $349890)^;
-    BlockUch := PByte(BASE + $34988C)^;
+    ReadAlsEn(AlsEn,BlockUch,EnYellow);
     Vigil := PByte(BASE + $349894)^;
     Kasseta := PByte(BASE + $34989C)^;
     RevByte := PByte(BASE + $3498A0)^;
@@ -194,9 +197,7 @@ begin
     // Station
     StationStr := ReadStationName;
 
-    // ALS-EN value: always pass block_uch
-    AlsEn := BlockUch;
-
+    if ALS<>5 then begin BlockUch:=0;EnYellow:=False end;
     Result := AnsiString(
       '{' +
       '"speed":"' + Format('%.3d', [Speed]) + '",' +
@@ -215,6 +216,7 @@ begin
       '"target_speed":' + IntToStr(TargetSpeed) + ',' +
       '"block_uch":' + IntToStr(BlockUch) + ',' +
       '"alsen":' + IntToStr(AlsEn) + ',' +
+      '"en_yellow":' + IntToStr(Ord(EnYellow)) + ',' +
       '"vigillance":' + IntToStr(Vigil) + ',' +
       '"kasseta":' + IntToStr(Kasseta) + ',' +
       '"reverse":"' + string(RevStr) + '",' +
@@ -395,17 +397,13 @@ begin
     'else if(data.als==4)' +
     'rect.className="als-rectangle als-yellow";' +
     'else rect.className="als-rectangle als-white";' +
-    '}else if(data.alsen>0){' +
-    'if(data.block_uch==0){' +
-    'rect.className="als-rectangle als-yellowred";}' +
-    'else{rect.className="als-rectangle als-yellow";}' +
-    'if(data.block_uch>=2)g1.style.display="block";' +
-    'if(data.block_uch>=3)g2.style.display="block";' +
-    'if(data.block_uch>=4)g3.style.display="block";' +
-    'if(data.block_uch>=5)g4.style.display="block";' +
     '}else{' +
-    'rect.className="als-rectangle";' +
-    'g1.style.display="block";}' +
+    'rect.className=data.en_yellow?"als-rectangle als-yellow":"als-rectangle";' +
+    'var greens=Math.max(1,data.block_uch-(data.en_yellow||0));' +
+    'g1.style.display="block";' +
+    'if(greens>=2)g2.style.display="block";' +
+    'if(greens>=3)g3.style.display="block";' +
+    'if(greens>=4)g4.style.display="block";}' +
     'var mE=document.querySelector(".mode");' +
     'switch(data.mode){' +
     'case 2:mE.textContent="\u041F";' +

@@ -37,6 +37,8 @@ type TVertex3D = record X,Y,Z : single; Color, Alpha : integer; TexX, TexY : sin
           Texture : cardinal;
           Color : Array [1..4] of GLFloat;
           Projecting : boolean;
+          LocalY: Single;
+          MountX,MountY,MountZ:Single;
           end;
 
       TSceneMesh = record
@@ -83,6 +85,7 @@ procedure DrawLine(X,Y,Z,X1,Y1,Z1 : single; LineWidth : real = 1.0; Smooth : boo
 procedure DrawPoint(X,Y,Z : single); stdcall;
 function  LoadModel(Filename : string; ScaleType : byte; NormalInv : boolean) : integer; stdcall;
 procedure FreeModel(ModelIdent : integer); stdcall;
+function ModelOutsideView(id:Integer):Boolean;
 procedure DrawModel(ModelIdent, Frame : integer; Smooth : boolean); stdcall;
 procedure GetModelGeometry(ModelIdent, Frame : integer; GeometryData : PMeshGeometry); stdcall;
 procedure EnableSphereMapping; stdcall;
@@ -96,6 +99,8 @@ procedure DrawSprite(Width,Height : single; FramesXCount, FramesYCount, FrameNum
 procedure DrawCylinder(Radius,Height : single); stdcall;
 procedure DrawPolygon3D(points : array of TVertex3D); stdcall;
 function  ModelFramesCount(Modelident : integer):Integer; stdcall;
+procedure BeginRouteLights;
+function SetRouteLighting(mesh:TGLMultyMesh):Boolean;
 procedure DeactiveLight(ID : integer); stdcall;
 function  ModelBoundingBox(Modelident,Frame : integer):TVertex; stdcall;
 function  ModelTrianglesCount(Modelident,Frame : integer) : Cardinal; stdcall;
@@ -136,6 +141,7 @@ function  SceneGetObj( SceneIdent, ObjIdent : cardinal ) : TSceneMesh; stdcall;
 
 function ApplyKPD3Patch: Boolean;
 function ApplyBLOKPatch: Boolean;
+function BlockReplacesKlub: Boolean;
 function HandleBlockKeyboardClick(mouseX, mouseY: Integer): Boolean;
 function CheckKPD3FilesExist(locType: Integer; locNum: string): Boolean;
 procedure InitKPD3Models;
@@ -151,6 +157,7 @@ procedure InitializeTrafficLightSystemRuntime(const ARouteName: string);
 function RA3Asset(const path:string):string;
 function GetRouteName: string;
 function GetFloatDigit(Position: Integer): string;
+function SolarSkyActive: Boolean;
 function IsBoosterRenderNight: Boolean;
 function CurrentSolarState: TSunState;
 function GetMegaRealismSunrise: Integer;
@@ -176,7 +183,8 @@ Config_NewSky: Boolean;
   s1, s2: TStringList;
   TrafficSystemInitialized: Boolean;
   LastSignalUpdate: Cardinal;
-  SignalUpdateInterval: Cardinal;
+  AlsEnTable: Integer;
+  AlsEnCode: string;
   CachedSignalSequence: string;
 
 
@@ -327,6 +335,11 @@ exports
 procedure FreeEng;
 procedure InitEng;
 
+procedure BeginAlsEnFrame;
+procedure SetAlsEnTable(Table:Integer);
+procedure RefreshAlsEn;
+function AlsEnCaption:string;
+procedure DrawNativeAlsEnText(FontIdent:Integer);
 function GetAlsEnState: Boolean;
 function GetAlsEnVisibleSignalCount: Integer;
 
@@ -369,7 +382,8 @@ RA3NumberSelected: Boolean = False;
   RA3ParentPitch:Single;
   RA3PitchStack:array[0..63] of Single;
 CHS544Display: Integer;
-RA3NativeKeys: Cardinal;
+NativeKlubKeyboardTexture: Cardinal;
+NightMaterials:array[0..65535] of Boolean;
 RA3FrameDrawn: Boolean = False;
 RA3WheelLogged: Boolean = False;
 LocNum: string = '';
@@ -396,6 +410,13 @@ LastCollide : integer = -1;
 
 Obj3DInfo : array of TObj3DInfo;
 Obj3DInfoCount : Integer = 0;
+// ZDS draws the native KLUB labels separately after the instrument mesh.
+// Only suppress text in the matching sibling transform of a live BLOK.
+BlokMount:record
+  depth,labels:Integer;
+  drawing:Boolean;
+  x,y,z:Single;
+end;
 InBlock : boolean = false;
 
 CantRenderInFBO : boolean;
@@ -409,7 +430,11 @@ uses RA3Session, Advanced3D, DrawFunc2D, RA3, CheatMenu, BoosterKPD3Runtime, Boo
      BoosterPrimitives, BoosterKPD3Display, BoosterKLUB, BoosterTrafficRuntime,
      BoosterStationRuntime, BoosterCHS7, BoosterCHS8, BoosterED4M, BoosterVL85, WeatherFX, FreecamWorldAnchor;
 
-type TAMesh = record
+type
+  TEnMeshRole=(emNone,emBil,emPom,emGreen,emYellow,emOtherLamp);
+  TAMesh = record
+  EnRole:TEnMeshRole;
+  EnPair:Integer;
 NativeCabPart,NativeWheel,WeatherBoundary,WeatherPane,WeatherBlade:Boolean;
 WeatherLayout:TGlassLayout;
 Ident : cardinal;
@@ -503,10 +528,6 @@ var
   light_specular : array [0..3] of GLfloat = ( 1.0, 1.0, 1.0, 1.0 );
   mat_specular : array [0..3] of GLfloat = ( 0.0, 0.0, 0.0, 1.0 );
 
-  CachedYellowBlockID: Word = 0;
-  CachedGreenBlockID: Word = 0;
-  LightBlockIDsCached: Boolean = False;
-
   // Переменные светофоров экспортируются из interface для BoosterTrafficRuntime.
   HookAddressWritten: Boolean = False;
 
@@ -532,25 +553,23 @@ var
   blokhookklub: Boolean = False;
 
   // Флаги для обработки команд  
-  statek10: Boolean = False;  // <- ДОБАВИТЬ ЭТУ СТРОКУ
-  SavedCommand: string = '';
-  CommandCompleted: Boolean = False;
   EnterPressed: Boolean = False;
 
   // Переменные для моделей
   MyModelID: integer = 0;
-  UsavppDisplayModelID: integer = 0;
   KlubBilIndPModelID: Integer = 0;  // для klub-bil-ind_p.dmd (||)
   KlubBilIndBModelID: Integer = 0;  // для klub-bil-ind_b.dmd (|, l, -)
   MyTextureID: cardinal = 0;
   UsavppDisplayTextureID: cardinal = 0;
+  LegacyScreenChecked: Boolean = False;
   strelka: integer = 0;
 
-  LastKeyboardCheck: Cardinal = 0;
-  KeyboardCheckInterval: Cardinal = 1; // ~60 FPS = каждые 16мс
 
   // Переменные переменных
-  en_chastota: string = 'x';
+  EnRoute:string;
+  EnValid,EnKeysRead,EnPanelSeen:Boolean;
+  EnLastDir:Integer;
+  EnLastPicket:Integer;
   MemoryWritten: Boolean = False;
 
 
@@ -629,12 +648,6 @@ var
   strelkaSkorTextureID: Cardinal;
   strelkaSkorTimeTextureID: Cardinal;
 
-  bilpom_x: Single;
-  bilpom_y: Single;
-  bilpom_z: Single;
-  bilpom_AngZ: Single;
-  bilpom_AngX: Single;
-
 procedure SyncConfigFromMenu(Freecam, MainCamera, MaxDistance, NewSky: Boolean); stdcall;
 begin
   
@@ -673,9 +686,14 @@ end;
 
 // Восход / закат для «Мега реализма» — расчёт и таблицы городов живут в
 // ZDS-Booster\World\BoosterMegaRealism.pas; здесь только привязка к конфигу.
+function SolarSkyActive: Boolean;
+begin
+  Result := Config_NewSky and Config_MegaRealism and SkyPatchApplied and BoosterTexturesLoaded;
+end;
+
 function IsBoosterRenderNight: Boolean;
 begin
-  if Config_MegaRealism then Result := CurrentSolarState.Elevation <= -6
+  if SolarSkyActive then Result := CurrentSolarState.Elevation <= -6
   else Result := (GetCurrentHour>=21) or (GetCurrentHour<5);
 end;
 
@@ -4160,6 +4178,19 @@ begin
   Result:=-1;
 end;
 
+// For static frame-zero objects only. Match TGLMesh.Draw exactly.
+function ModelOutsideView(id:Integer):Boolean;
+var slot:Integer;mesh:TGLMultyMesh;part:TGLMesh;
+begin
+ Result:=False;
+ if bump_active then Exit;
+ slot:=FindMeshSlot(id);if slot<0 then Exit;
+ mesh:=Meshs[slot].Mesh;
+ if (mesh=nil) or (mesh.ScaleType<>0) or (mesh.Meshes.Count<>1) then Exit;
+ part:=TGLMesh(mesh.Meshes[0]);
+ Result:=part.BoundsReady and part.OutsideClip
+end;
+
 function ModelTrianglesCount(Modelident,Frame : integer) : Cardinal; stdcall;
 var i : integer;
 begin
@@ -4271,6 +4302,8 @@ begin
   if Pos('routes\',folder)>0 then Exit;
   if separate then begin
     if (n='okna.dmd') and (Pos('data\tem18dm\325\',folder)>0) then Result:=glTEM18;
+    if (n='okna.dmd') and ((Pos('data\chs7\',folder)>0) or
+       (Pos('data\chs8\',folder)>0)) then Result:=glChS7;
     Exit
   end;
   if (n='cab_chs4_stenki.dmd') and (Pos('data\chs4\',folder)>0) then begin
@@ -4295,6 +4328,30 @@ begin
          (Pos('data\traffic\',folder)=0) and (Pos('data\pass_wags\',folder)=0)
 end;
 
+procedure IdentifyEnMesh(index:Integer;const fileName:string);
+var name:string;j:Integer;
+begin
+  with Meshs[index] do begin
+    EnRole:=emNone;EnPair:=0;
+    name:=LowerCase(ExtractFileName(fileName));
+    if (name='klub_bil_v.dmd') or (name='klub_bil_v2.dmd') then EnRole:=emBil
+    else if name='klub_ls.dmd' then EnRole:=emPom
+    else if name='klub_ls_z.dmd' then EnRole:=emGreen
+    else if name='klub_ls_zh.dmd' then EnRole:=emYellow
+    else if (name='klub_ls_k.dmd') or (name='klub_ls_kzh.dmd') or
+            (name='klub_ls_b.dmd') then EnRole:=emOtherLamp;
+    if not (EnRole in [emGreen,emYellow]) then Exit;
+    // Pair adjacent load sets by their runtime IDs, never assume IDs 13/14.
+    for j:=index-1 downto 0 do
+      if Meshs[j].EnRole in [emGreen,emYellow] then begin
+        if (Meshs[j].EnRole<>EnRole) and (Meshs[j].EnPair=0) then begin
+          Meshs[j].EnPair:=Ident;EnPair:=Meshs[j].Ident
+        end;
+        Break
+      end
+  end
+end;
+
 function LoadModel(Filename : string; ScaleType : byte; NormalInv : boolean) : integer; stdcall;
 begin
  Filename:=RA3Asset(Filename);
@@ -4317,6 +4374,9 @@ begin
  // Composite the exterior once before drawing any cab geometry.
  if Pos('\chs4t\544\usavpp.dmd',LowerCase(StringReplace(Filename,'/','\',[rfReplaceAll])))>0 then
    CHS544Display:=Result;
+ Meshs[MeshsCount-1].Mesh.RouteSurface:=(Pos('routes\',LowerCase(StringReplace(Filename,'/','\',[rfReplaceAll])))>0) and
+   not SameText(ExtractFileName(Filename),'sky.dmd');
+ IdentifyEnMesh(MeshsCount-1,Filename);
  Meshs[MeshsCount-1].WeatherBlade:=SameText(ExtractFileName(Filename),'dvornik.dmd');
  Meshs[MeshsCount-1].WeatherPane:=IsVehicleGlass(Filename);
  with Meshs[MeshsCount-1] do begin
@@ -4346,6 +4406,323 @@ begin
  end;
 end;
 {------------------------------------------------------------------}
+// The host uses slots 2..6 for "light" objects. Its five most recently
+// submitted positions depend on map traversal order and the render radius.
+// Collect only stock station lights. Slot 1 belongs to the headlight.
+type
+  TRouteMatrix=array[0..15] of GLfloat;
+  TRouteCoord=array[0..3] of GLfloat;
+  TRouteLamp=record
+    x,y,z:Single;
+    eye:TRouteCoord;
+    seen:Cardinal
+  end;
+var
+  LampPool:array[0..255] of TRouteLamp;
+  LampIndex:array[2..6] of Integer;
+  LampFrame:Cardinal;
+  LampCount:Integer;
+  LampView:TRouteMatrix;
+  HaveLampView:Boolean;
+
+procedure BeginRouteLights;
+const unlit:TRouteCoord=(0,0,0,1);
+var i:Integer;
+begin
+  // fs/vs.arbs read the parameters of slot 0 even when GL_LIGHT0 is
+  // disabled. RA3 has its own cab lights and no stock cab to clear the
+  // default white directional light. Never borrow a host locomotive.
+  if RA3NumberSelected then begin
+    glLightfv(GL_LIGHT0,GL_DIFFUSE,@unlit);
+    glLightfv(GL_LIGHT0,GL_SPECULAR,@unlit);
+    glLightfv(GL_LIGHT0,GL_AMBIENT,@unlit)
+  end;
+  for i:=LampCount-1 downto 0 do
+    if LampPool[i].seen<>LampFrame then begin
+      Dec(LampCount);LampPool[i]:=LampPool[LampCount]
+    end;
+  Inc(LampFrame);
+  FillChar(LampIndex,SizeOf(LampIndex),$FF);
+  HaveLampView:=False
+end;
+
+procedure ProjectRouteLamp(var lamp:TRouteLamp);
+var i:Integer;
+begin
+  with lamp do begin
+    for i:=0 to 2 do
+      eye[i]:=x*LampView[i]+y*LampView[i+4]+z*LampView[i+8]+LampView[i+12];
+    eye[3]:=1
+  end
+end;
+
+procedure TrackRouteLamp(slot:Integer;x,y,z:Single);
+var i,j:Integer;v:TRouteMatrix;
+begin
+  if not HaveLampView then begin
+    glGetFloatv(GL_MODELVIEW_MATRIX,@LampView[0]);
+    HaveLampView:=True;
+    for i:=0 to LampCount-1 do ProjectRouteLamp(LampPool[i])
+  end;
+  i:=LampIndex[slot];
+  if (i>=0) and (LampPool[i].x=x) and (LampPool[i].y=y) and (LampPool[i].z=z) then Exit;
+  i:=0;
+  while i<LampCount do begin
+    if (LampPool[i].x=x) and (LampPool[i].y=y) and (LampPool[i].z=z) then Break;
+    Inc(i)
+  end;
+  if i=LampCount then begin
+    LampIndex[slot]:=-1;
+    if i>=Length(LampPool) then Exit;
+    // Local lights for rotated rolling stock can use the same colour.
+    glGetFloatv(GL_MODELVIEW_MATRIX,@v[0]);
+    for j:=0 to 14 do if Abs(v[j]-LampView[j])>0.01 then Exit;
+    LampPool[i].x:=x;LampPool[i].y:=y;LampPool[i].z:=z;
+    ProjectRouteLamp(LampPool[i]);Inc(LampCount)
+  end;
+  LampPool[i].seen:=LampFrame;
+  LampIndex[slot]:=i
+end;
+
+function SetRouteLighting(mesh:TGLMultyMesh):Boolean;
+var
+  best:array[0..4] of Integer;
+  distance:array[0..4] of Single;
+  center,ambient:TRouteCoord;matrix:TRouteMatrix;
+  i,j,k,n,tid:GLint;d,scale:Single;
+  m:TGLMesh;replace,dim:Boolean;
+begin
+  Result:=False;
+  scale:=WorldAmbientScale;
+  dim:=scale<0.999;
+  replace:=HaveLampView and (LampCount>5);
+  if not (dim or replace) or Projecting then Exit;
+  if not glIsEnabled(GL_LIGHTING) then Exit;
+  if dim then begin
+    glGetIntegerv(GL_TEXTURE_BINDING_2D,@tid);
+    // Keep emissive windows, signals and illuminated platform atlases.
+    if (tid>=0) and (tid<=High(NightMaterials)) and NightMaterials[tid] then dim:=False
+    else begin
+      glGetFloatv(GL_LIGHT_MODEL_AMBIENT,@ambient[0]);
+      // At civil twilight the host can still be supplying daylight.
+      // Keep local light slots, lamp textures and the cab independent.
+      d:=Max(ambient[0],Max(ambient[1],ambient[2]));
+      if d>0.055 then scale:=scale*(1-0.64*EnsureRange((d-0.055)/0.04,0.0,1.0)*
+        Sqr(EnsureRange((1-scale)*2.5,0.0,1.0)));
+      for i:=0 to 2 do ambient[i]:=ambient[i]*scale
+    end
+  end;
+  if replace then begin
+    for i:=2 to 6 do if LampIndex[i]<0 then replace:=False
+  end;
+  if replace then begin
+    glGetFloatv(GL_MODELVIEW_MATRIX,@matrix[0]);
+    m:=TGLMesh(mesh.Meshes[mesh.CurrentFrame]);
+    for j:=0 to 2 do begin
+      center[j]:=matrix[12+j];
+      if m.BoundsReady and (mesh.ScaleType=0) then
+        center[j]:=center[j]+matrix[j]*m.BoxCenter.x+matrix[j+4]*m.BoxCenter.y+matrix[j+8]*m.BoxCenter.z
+    end;
+    n:=0;
+    for i:=0 to LampCount-1 do begin
+      with LampPool[i] do
+        d:=Sqr(eye[0]-center[0])+Sqr(eye[1]-center[1])+Sqr(eye[2]-center[2]);
+      if (n=5) and (d>=distance[4]) then Continue;
+      j:=n;
+      while (j>0) and (distance[j-1]>d) do begin
+        if j<5 then begin best[j]:=best[j-1];distance[j]:=distance[j-1] end;
+        Dec(j)
+      end;
+      if j<5 then begin
+        best[j]:=i;distance[j]:=d;if n<5 then Inc(n)
+      end
+    end;
+    // Never touch a correct native set just to reorder it.
+    replace:=False;
+    if n=5 then for i:=0 to 4 do begin
+      k:=2;
+      while (k<=6) and (LampIndex[k]<>best[i]) do Inc(k);
+      if k>6 then begin replace:=True;Break end
+    end
+  end;
+  if not (dim or replace) then Exit;
+  glPushAttrib(GL_LIGHTING_BIT);
+  Result:=True;
+  if dim then glLightModelfv(GL_LIGHT_MODEL_AMBIENT,@ambient[0]);
+  if replace then begin
+    glPushMatrix;
+    glLoadIdentity;
+    for i:=0 to 4 do glLightfv(GL_LIGHT2+i,GL_POSITION,@LampPool[best[i]].eye[0]);
+    glPopMatrix
+  end
+end;
+
+
+function ProcessKeyboard:Boolean; forward;
+
+procedure BeginAlsEnFrame;
+begin
+  EnKeysRead:=False;
+  EnPanelSeen:=False
+end;
+
+procedure SetAlsEnTable(Table:Integer);
+begin
+  if not (Table in [0..3]) then Exit;
+  AlsEnTable:=Table;
+  als_en_state:=Table<>0;
+  statek137:=False;
+  EnValid:=False;
+  CachedSignalSequence:='';
+  AlsEnCode:='';
+  PublishAlsEn(AlsEnTable,'')
+end;
+
+function AlsEnCaption:string;
+begin
+  if AlsEnTable=0 then Result:='x'
+  else Result:=IntToStr(AlsEnTable)+'ЕН'
+end;
+
+procedure RefreshAlsEn;
+var tick:Cardinal;dir,picket,aspect:Integer;
+begin
+  if not als_en_state then Exit;
+  try
+    tick:=GetTickCount;
+    aspect:=GetALS;
+    if (ZDSVersion=54) or (aspect<>5) or (PByte($905B754)^<>0) then begin
+      EnValid:=False;AlsEnCode:='';CachedSignalSequence:='';
+      PublishAlsEn(AlsEnTable,'');Exit
+    end;
+    dir:=PByte($749818)^;
+    picket:=PInteger($749A0C)^;
+    if EnValid and (EnLastDir=dir) and (EnLastPicket=picket) and
+       (Cardinal(tick-LastSignalUpdate)<120) then Exit;
+    LastSignalUpdate:=tick;EnLastDir:=dir;EnLastPicket:=picket;
+    EnValid:=True;
+    if EnRoute='' then begin
+      EnRoute:=GetRouteName;
+      if (EnRoute='') or not DirectoryExists('routes\'+EnRoute) then
+        EnRoute:=GetRoutePathFromSettings;
+      if EnRoute<>'' then InitializeTrafficLightSystemRuntime(EnRoute)
+    end;
+    CachedSignalSequence:=GetSignalSequenceRuntime(_dlgAls);
+    AlsEnCode:=DecodeAlsEn(CachedSignalSequence);
+  except
+    EnRoute:='';CachedSignalSequence:='';AlsEnCode:=''
+  end;
+  PublishAlsEn(AlsEnTable,AlsEnCode)
+end;
+
+procedure NativeEnKeys;
+var received:Boolean;
+begin
+  if EnKeysRead or (PointerAddress=0) or BlockReplacesKlub then Exit;
+  EnKeysRead:=True;
+  received:=ProcessKeyboard;
+  if statek137 then begin
+    if EnterPressed then begin
+      if (Length(CommandBuffer)=1) and (CommandBuffer[1] in ['0'..'3']) then
+        SetAlsEnTable(Ord(CommandBuffer[1])-Ord('0'));
+      statek137:=False;CommandBuffer:='';EnterPressed:=False;
+      if PByte(_dlgCommandBlock)^ in [52,53] then
+        WriteBoosterAndVerify(_dlgCommandBlock,30)
+    end;
+    Exit
+  end;
+  if not received then Exit;
+  if LastCommand='137' then
+    statek137:=WriteBoosterAndVerify(_dlgCommandBlock,52)
+  else if LastCommand='10' then
+    WriteBoosterAndVerify(_dlgCommandBlock,53);
+  CommandBuffer:='';EnterPressed:=False
+end;
+
+// The native pressure field already carries the exact font, colour, tilt,
+// scale and power state of the loaded cab. Offsets are in glyph units.
+procedure DrawNativeAlsEnText(FontIdent:Integer);
+var ut:Boolean;
+  procedure Put(dx,dz:Single;const value:string);
+  begin
+    glPushMatrix;
+    try
+      glTranslatef(dx,dz,0);
+      glCallLists(Length(value),GL_UNSIGNED_BYTE,@value[1])
+    finally glPopMatrix end
+  end;
+begin
+  if not EnPanelSeen or (Obj3DInfoCount<2) or BlockReplacesKlub then Exit;
+  with Obj3DInfo[Obj3DInfoCount-2] do begin
+    ut:=(Abs(MountX-0.060)<0.0001) and (Abs(MountZ-0.178)<0.0001) and
+        (Abs(MountY)<0.0001);
+    if not ut and not ((Abs(MountX+0.092)<0.0001) and
+       (Abs(MountY-0.001)<0.0001) and (Abs(MountZ-0.1215)<0.0001)) then Exit
+  end;
+  // The UT location shares the top row with TM. Center x and nEN in
+  // the available space, keeping the native font and baseline.
+  if ut then begin
+    if AlsEnTable=0 then Put(2.24,0,'x') else Put(1.62,0,AlsEnCaption)
+  end else begin
+    if AlsEnTable=0 then Put(4.60,0,'x') else Put(4.00,0,AlsEnCaption)
+  end;
+  if statek137 then begin
+    if ut then Put(-9.6,-9.73,'ТАБЛИЦА АЛС-ЕН')
+    else Put(4.3,1.95,'ТАБЛИЦА АЛС-ЕН')
+  end
+end;
+
+function DrawEnMesh(index:Integer):Boolean;
+var yellowID,i,greens:Integer;scale,step,gap:Single;
+    isYellow,mainLamp:Boolean;
+  procedure CopyLamp(slot:Integer;dz:Single);
+  begin
+    glPushMatrix;
+    try
+      glTranslatef(0,0,dz/scale);
+      Meshs[slot].Mesh.Draw
+    finally glPopMatrix end
+  end;
+begin
+  Result:=False;
+  if Obj3DInfoCount<1 then Exit;
+  case Meshs[index].EnRole of
+    emBil: begin
+      EnPanelSeen:=True;
+      NativeEnKeys;
+      RefreshAlsEn;
+      Exit
+    end;
+    emPom:begin RefreshAlsEn;Exit end
+  end;
+  // The lamp is a child of the actual BIL or assistant's panel. Detect
+  // the native slot before applying the mesh scale. Leave other lamps alone.
+  with Obj3DInfo[Obj3DInfoCount-1] do begin
+    mainLamp:=(Abs(MountX+0.0865)<0.0001) or (Abs(MountX+0.0875)<0.0001);
+    if mainLamp and BlockReplacesKlub then begin Result:=True;Exit end;
+    if (Meshs[index].EnRole<>emGreen) or (Length(AlsEnCode)<2) then Exit;
+    if (Abs(MountX+0.0865)<0.0001) and (Abs(MountZ-0.236)<0.0002) then begin
+      scale:=0.89;step:=0.013;gap:=0.013
+    end else if (Abs(MountX+0.0875)<0.0001) and (Abs(MountZ-0.146)<0.0002) then begin
+      scale:=0.717;step:=0.013;gap:=0.013
+    end else if (Abs(MountX)<0.0001) and (Abs(MountZ-0.085)<0.0002) then begin
+      scale:=1;step:=0.0154;gap:=0.015
+    end else Exit
+  end;
+  greens:=Length(AlsEnCode);
+  isYellow:=AlsEnCode[greens]='Y';
+  yellowID:=-1;
+  if isYellow then begin
+    Dec(greens);
+    yellowID:=FindMeshSlot(Meshs[index].EnPair);
+    if (yellowID<0) or (Meshs[yellowID].EnRole<>emYellow) then Exit
+  end;
+  // G1 remains the simulator's own green lamp. Never overdraw that quad.
+  if isYellow then CopyLamp(yellowID,-gap);
+  for i:=1 to greens-1 do CopyLamp(index,i*step)
+end;
+
+
 procedure DrawModel(ModelIdent, Frame : integer; Smooth : boolean); stdcall;
 var i:Integer; mesh:TGLMultyMesh;
 begin
@@ -4364,8 +4741,17 @@ begin
   mesh.fSmooth:=Smooth;
   if (Frame>0) and (Frame<mesh.Meshes.Count) then mesh.CurrentFrame:=Frame
   else mesh.CurrentFrame:=0;
-  mesh.Draw;
-  if Meshs[i].WeatherBlade and not RA3NumberSelected then WeatherBlade(mesh);
+  if (Meshs[i].EnRole<>emNone) and not RA3NumberSelected then
+    if DrawEnMesh(i) then Exit;
+  if Meshs[i].WeatherBlade and not RA3NumberSelected then begin
+    glPushMatrix;
+    try
+      if Obj3DInfoCount>=2 then with Obj3DInfo[Obj3DInfoCount-2] do
+        SmoothBlade(mesh,MountX,MountY,MountZ,Obj3DInfo[Obj3DInfoCount-1].LocalY);
+      mesh.Draw;
+      WeatherBlade(mesh)
+    finally glPopMatrix end
+  end else mesh.Draw;
   if Meshs[i].WeatherPane and not RA3NumberSelected then WeatherGlass(mesh,Meshs[i].WeatherLayout);
   // The CHS4T-544 cab does not enter the standard BLOK/KLUB drawing pass.
   if (ModelIdent=CHS544Display) and (CHS544Display<>0) then begin
@@ -4410,6 +4796,9 @@ begin
    // Grow array only when needed — avoids per-frame heap churn
    if Obj3DInfoCount >= Length(Obj3DInfo) then
      SetLength(Obj3DInfo, Obj3DInfoCount + 8);
+   with Obj3DInfo[Obj3DInfoCount] do begin
+     LocalY:=0;MountX:=0;MountY:=0;MountZ:=0
+   end;
    Obj3DInfo[Obj3DInfoCount].Texture:=curTexture;
    Obj3DInfo[Obj3DInfoCount].Projecting:=Projecting;
    glGetFloatv(GL_CURRENT_COLOR, @Obj3DInfo[Obj3DInfoCount].Color);
@@ -4446,8 +4835,10 @@ end;
 procedure EndObj3D; stdcall;
 begin
   if RA3NumberSelected and RouteReady and not RA3FrameDrawn and
-     (Obj3DInfoCount=1) and not In2DWeAre then DrawNativeRA3;
+     (Obj3DInfoCount=1) and not In2DWeAre and MainSceneTarget then DrawNativeRA3;
   glPopMatrix();
+  if Obj3DInfoCount=BlokMount.labels then BlokMount.labels:=0;
+  if Obj3DInfoCount=BlokMount.depth then BlokMount.depth:=0;
   Dec(Obj3DInfoCount);
   glcolor4f(Obj3DInfo[Obj3DInfoCount].Color[1],Obj3DInfo[Obj3DInfoCount].Color[2],Obj3DInfo[Obj3DInfoCount].Color[3],Obj3DInfo[Obj3DInfoCount].Color[4]);
   SetTexture(Obj3DInfo[Obj3DInfoCount].Texture);
@@ -4708,6 +5099,11 @@ begin
   v[3].Y:=v[3].Y/length*Height;
   v[3].Z:=v[3].Z/length*Width;
 
+      // Translucent exhaust, including the zero-alpha quads of a stopped
+      // TEP70BS, must not punch holes in the scene depth used by fog/SSAO.
+      glPushAttrib(GL_DEPTH_BUFFER_BIT);
+      if glIsEnabled(GL_BLEND) and not glIsEnabled(GL_ALPHA_TEST) then
+        glDepthMask(False);
       glBegin(GL_QUADS);
         glNormal3f( 0.0, 0.0, 1.0);
         _glTexCoord2f(imgWidth*XFrame, imgHeight*YFrame);
@@ -4722,6 +5118,7 @@ begin
         _glTexCoord2f(imgWidth*XFrame, imgHeight*YFrame+imgHeight);
         glVertex3fv(@v[3]);
       glEnd;
+      glPopAttrib;
 
 end;
 {------------------------------------------------------------------}
@@ -4878,7 +5275,9 @@ Color : Array [1..4] of GLFloat;
 LightPos : Array [0..3] of GLfloat;
 begin
 
-if (ID = -1) or (ID>GL_MAX_LIGHTS) then Exit;
+if (ID<0) or (ID>7) then Exit;
+  if (ID>=2) and (ID<=6) and (Obj3DInfoCount=3) and (LightColor=$CCEEFF) and
+     (Radius=100) and not Visualize then TrackRouteLamp(ID,X,Y,Z);
 
   LightPos[0]:=X;
   LightPos[1]:=Y;
@@ -4935,6 +5334,12 @@ end;
 {------------------------------------------------------------------}
 procedure Position3D(X,Y,Z : single); stdcall;
 begin
+if Obj3DInfoCount>0 then with Obj3DInfo[Obj3DInfoCount-1] do begin
+  MountX:=X;MountY:=Y;MountZ:=Z
+end;
+if (BlokMount.depth>0) and (Obj3DInfoCount=BlokMount.depth+1) and
+   (Abs(X-BlokMount.x)<0.0001) and (Abs(Y-BlokMount.y)<0.0001) and
+   (Abs(Z-BlokMount.z)<0.0001) then BlokMount.labels:=Obj3DInfoCount;
 if not In2DWeAre and ((x<>0) or (y<>0) or (z<>0)) then
 glTranslatef(x,y,z);
 end;
@@ -4949,6 +5354,7 @@ begin
 if not Projecting then
 begin
  if not InBlock then CurTexture:=Texture;
+ if SolarNight then Texture:=RouteNightTexture(Texture);
  glBindTexture(GL_TEXTURE_2D, Texture);
 end;
 end;
@@ -5033,6 +5439,7 @@ end;
 {------------------------------------------------------------------}
 procedure RotateY(Angle : single); stdcall;
 begin
+if Obj3DInfoCount>0 then with Obj3DInfo[Obj3DInfoCount-1] do LocalY:=LocalY+Angle;
 if Angle<>0 then glRotatef(Angle,0,-1,0);
 end;
 {------------------------------------------------------------------}
@@ -5719,13 +6126,15 @@ begin
     KeyOffsets[10] := $61; KeyChars[10] := 'ENTER';
     KeyOffsets[11] := $F1; KeyChars[11] := 'CANCEL';
 
+    if PointerAddress=0 then Exit;
     BaseAddr := PCardinal(PointerAddress)^;
+    if BaseAddr=0 then Exit;
 
-    ExternalByte := PByte(Pointer($00400000 + $34988C))^;
-if (ExternalByte <> 30) and (ExternalByte <> 53) then
-begin
-  CommandBuffer := '';
-end;
+    ExternalByte:=PByte(_dlgCommandBlock)^;
+    if (ExternalByte<>30) and (ExternalByte<>53) then CommandBuffer:='';
+    if statek137 and not (ExternalByte in [52,53]) then begin
+      statek137:=False;CommandBuffer:=''
+    end;
 
     // Инициализация состояний клавиш
     if not KeyStatesInitialized then
@@ -5755,7 +6164,9 @@ end;
         else
         begin
           // Добавляем цифру к буферу
-          CommandBuffer := CommandBuffer + KeyChars[i];
+          if KeyChars[i]='CANCEL' then begin
+            CommandBuffer:='';statek137:=False
+          end else if Length(CommandBuffer)<8 then CommandBuffer:=CommandBuffer+KeyChars[i];
           //AddToLogFile(EngineLog, 'Добавлена цифра: ' + KeyChars[i] + ', буфер: "' + CommandBuffer + '"');
         end;
       end;
@@ -5948,7 +6359,7 @@ end;
 
 procedure DrawKLUB(x, y, z, AngZ: Single); stdcall;
 begin
-  if RA3NumberSelected then Exit;
+  if BlockReplacesKlub then Exit;
   DrawKLUBRuntime(x, y, z, AngZ);
 end;
 
@@ -6039,6 +6450,11 @@ begin
 end;
 
 
+function BlockReplacesKlub: Boolean;
+begin
+  Result:=RA3NumberSelected or BLOCKInitialized;
+end;
+
 function HandleBlockKeyboardClick(mouseX, mouseY: Integer): Boolean;
 begin
   Result := HandleBlockKeyboardClickRuntime(mouseX, mouseY);
@@ -6115,7 +6531,20 @@ var
 
 procedure DrawBLOCK(x: Single; y: Single; z: Single; AngZ: Single);
 begin
-  DrawBLOCKRuntime(x, y, z, AngZ);
+  BlokMount.depth:=0; BlokMount.labels:=0;
+  // The display and its illuminated text must not change the cab lighting.
+  glPushAttrib(GL_ENABLE_BIT or GL_LIGHTING_BIT or GL_CURRENT_BIT or GL_COLOR_BUFFER_BIT or GL_TEXTURE_BIT);
+  BlokMount.drawing:=True;
+  try
+    DrawBLOCKRuntime(x, y, z, AngZ);
+  finally
+    BlokMount.drawing:=False;
+    glPopAttrib;
+  end;
+  if BLOCKInitialized and not RA3NumberSelected and (Obj3DInfoCount>0) then begin
+    BlokMount.depth:=Obj3DInfoCount;
+    BlokMount.x:=AngZ; BlokMount.y:=z; BlokMount.z:=y
+  end;
 end;
 
 procedure ReinitializeBLOCK;
@@ -6143,7 +6572,7 @@ procedure DrawKlubBilVData(
   AngZ, Z, Y, X: Single
 ); stdcall;
 begin
-  if RA3NumberSelected then Exit;
+  if BlockReplacesKlub then Exit;
   DrawKlubBilVDataRuntime(ModelParam2, ModelParam1, AngZ, Z, Y, X);
 end;
 
@@ -6189,17 +6618,9 @@ var
   speedAngle: Single;
   i: Integer;
   initialized: Boolean;
-  NewCommandReceived: Boolean;
 
   currentLocType: Integer;
   locFolder: string;
-  // Переменные для светофоров
-  signalSequence: string;
-  signalChar: Char;
-  signalIndex: Integer;
-  mainTrafficLight: Byte;
-  visibleSignalCount: Integer;
-
   File3D: TextFile;
   PosX, PosY, PosZ: Single;
   RotX3D, RotY3D: Single;
@@ -6212,10 +6633,6 @@ var
   textureAddr, modelAddr: Pointer;
   textureID: Cardinal;
   modelID: Integer;
-
-  baseStructAddr: Cardinal;
-  yellowBlockModelAddr, greenBlockModelAddr: Pointer;
-  yellowBlockModelID, greenBlockModelID: Word;
 
       alsValue: Byte;
     diskColor: Integer;
@@ -6286,6 +6703,51 @@ begin
   except
     Result := '0';
   end;
+end;
+
+// The older cabs have live USAVP graphics but no panel behind them.
+procedure DrawLegacyScreen(kind:Integer;const num:string);
+var path:string;shift:Single;
+  procedure corner(u,v:Single);
+  begin
+    glTexCoord2f(0.030+0.951*u,0.865-0.731*v);
+    glVertex3f(0.845442+0.203008*u-0.01855*v,
+               7.51454-0.14214*u-0.02649*v-shift,3.51446+0.18341*v)
+  end;
+  procedure panel(lo,hi:Single);
+  begin
+    glBegin(GL_QUADS);
+    corner(lo,lo);corner(hi,lo);corner(hi,hi);corner(lo,hi);
+    glEnd
+  end;
+begin
+  if kind=812 then begin
+    if StrToIntDef(num,0)<>48 then Exit;
+    shift:=0.104
+  end else begin
+    if (kind<>822) or (StrToIntDef(num,0)<>65) then Exit;
+    shift:=0
+  end;
+  if not LegacyScreenChecked then begin
+    LegacyScreenChecked:=True;
+    path:='data\'+GetLocomotiveFolder(kind)+'\'+num+'\loc\usavpp-display.bmp';
+    if not FileExists(path) then path:='data\chs7\321\loc\usavpp-display.bmp';
+    if not FileExists(path) then path:='data\chs4kvr\007\loc\usavpp-display.bmp';
+    if FileExists(path) then UsavppDisplayTextureID:=LoadTextureFromFile(path,0,-1)
+  end;
+  if UsavppDisplayTextureID=0 then Exit;
+  BeginObj3D;
+  glPushAttrib(GL_ENABLE_BIT or GL_TEXTURE_BIT or GL_CURRENT_BIT or GL_LIGHTING_BIT);
+  try
+    glDisable(GL_CULL_FACE);glDisable(GL_LIGHTING);glDisable(GL_FOG);
+    glDisable(GL_TEXTURE_2D);glColor4f(0.045,0.048,0.052,1);panel(-0.06,1.06);
+    glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,UsavppDisplayTextureID);
+    glTexEnvi(GL_TEXTURE_ENV,GL_TEXTURE_ENV_MODE,GL_MODULATE);
+    glColor4f(0.88,0.94,0.98,1);
+    glTranslatef(0,-0.0007,0);panel(0,1)
+  finally
+    glPopAttrib;EndObj3D
+  end
 end;
 
 procedure InitializeStaticData;
@@ -6821,157 +7283,11 @@ begin
   // ===== ИНИЦИАЛИЗАЦИЯ СВЕТОФОРНОЙ СИСТЕМЫ =====
   if not SystemInitialized then
   begin
-    InitializeTrafficLightSystemRuntime(GetRouteName);
     LoadBoosterConfig;
     InitRA3;
-    try
-      baseStructAddr := PCardinal(Pointer($00400000 + $8D10D70))^;
-      CachedYellowBlockID := PWord(Pointer(baseStructAddr + $1A))^;
-      CachedGreenBlockID := PWord(Pointer(baseStructAddr + $1C))^;
-      LightBlockIDsCached := True;
-    except
-      CachedYellowBlockID := 13;
-      CachedGreenBlockID := 14;
-      LightBlockIDsCached := True;
-    end;
-
-
-    if CheckBLOCKFiles then
-      begin
-        blokhookklub := True;
-        DrawBLOCK(x, y, z, AngZ);
-        //DrawBLOCK(x-20, y, z, 0);
-      end;
-
-
-    //InitializeBoosterKeyboard;
-    //SetBoosterKeyboardCallback(@MyKeyHandler);
-
-    SystemInitialized := True;
+    blokhookklub:=CheckBLOCKFiles;
+    SystemInitialized:=True
   end;
-
-  if not LightBlockIDsCached then
-  begin
-    try
-      baseStructAddr := PCardinal(Pointer($00400000 + $8D10D70))^;
-      CachedYellowBlockID := PWord(Pointer(baseStructAddr + $1A))^;
-      CachedGreenBlockID := PWord(Pointer(baseStructAddr + $1C))^;
-      LightBlockIDsCached := True;
-
-    except
-      // При ошибке используем значения по умолчанию
-      CachedYellowBlockID := 13;
-      CachedGreenBlockID := 14;
-      LightBlockIDsCached := True;
-    end;
-  end;
-
-  //UpdateBoosterKeyboard;
-  //RenderBoosterKeyboard;
-  
-  // ===== ОБРАБОТКА КЛАВИАТУРЫ =====
-  if (timeGetTime - LastKeyboardCheck) > KeyboardCheckInterval then
-  begin
-    NewCommandReceived := ProcessKeyboard;
-    LastKeyboardCheck := timeGetTime;
-  end;
-
-  // ===== ОБРАБОТКА КОМАНДЫ 137 =====
-  
-  // Проверяем новую команду "137" только если она еще не активна
-  if NewCommandReceived and (LastCommand = '137') and not statek137 then
-  begin
-    statek137 := True;
-    SavedCommand := LastCommand;
-    CommandCompleted := False;
-
-    if WriteBoosterAndVerify($00400000 + $34988C, 52) then
-    begin
-      //AddToLogFile(EngineLog, 'Команда "137" успешно активирована');
-      CommandBuffer := ''; // < ОЧИЩАЕМ БУФЕР СРАЗУ!
-      EnterPressed := False;
-    end
-    else
-    begin
-      //AddToLogFile(EngineLog, 'ОШИБКА активации команды "137"');
-      statek137 := False;
-      CommandBuffer := '';
-    end;
-  end;
-
-  // Отображаем интерфейс команды 137
-  // 1.17, 7.1799998, 3.4319999
-  // angZ - 0.033, z + 0.0340002, y + 0.1210001
-  if statek137 and not CommandCompleted and (PByte(Pointer($00400000 + $34988C))^ = 53) then
-  begin
-    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
-    BeginObj3D;
-    Position3D(angZ - 0.045, z + 0.0400002, y + 0.1420001);
-    RotateX(-90.0);
-    RotateY(45.0);
-    Scale3D(0.011);
-     Position3D(-0.045, 0.0400002, 0.1420001);
-    Color3D(3407667, 255, False, 0.0);
-    SetTexture(0);
-    DrawText3D(0, 'ТАБЛИЦА АЛС-ЕН');
-    EndObj3D;
-    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
-  end;
-
-
-  // Завершаем команду 137 при повторном нажатии ENTER
-  if statek137 and not CommandCompleted and EnterPressed then
-  begin
-
-    if WriteBoosterAndVerify($00400000 + $34988C, 30) then
-    begin
-      // ПРОВЕРЯЕМ И СОХРАНЯЕМ ВВЕДЕННОЕ ЧИСЛО В en_chastota
-    try
-      if (CommandBuffer <> '') and (StrToInt(CommandBuffer) <= 3) and (StrToInt(CommandBuffer) > 0) then
-      begin
-        en_chastota := CommandBuffer + 'ЕН';
-        als_en_state := True;
-      end
-      else
-      begin
-        en_chastota := 'x';
-        als_en_state := False;
-      end;
-    except
-      en_chastota := 'x'; // На случай ошибки преобразования
-      als_en_state := False;
-    end;
-
-
-      
-      CommandCompleted := True;
-      statek137 := False;
-      CommandBuffer := '';
-      SavedCommand := '';
-    end
-  end;
-  
-  // Проверяем новую команду "10" только если она еще не активна
-  if NewCommandReceived and (LastCommand = '10') and not statek10 then
-  begin
-    statek10 := True;
-    SavedCommand := LastCommand;
-    CommandCompleted := False;
-    
-    if WriteBoosterAndVerify($00400000 + $34988C, 53) then  // Попробуй 53, потом 54 если не работает
-    begin
-      CommandBuffer := '';
-      EnterPressed := False;
-    end
-    else
-    begin
-      statek10 := False;
-      CommandBuffer := '';
-    end;
-  end;
-
-
-
 
   try
     textureAddr := Pointer(PCardinal(Pointer($9110D60))^ + $34);
@@ -7005,221 +7321,6 @@ begin
 
 
 
-  // ======== АНАЛИЗ СВЕТОФОРОВ ========
-  if (timeGetTime - LastSignalUpdate) > SignalUpdateInterval then
-  begin
-    CachedSignalSequence := GetSignalSequenceRuntime(_dlgAls);
-    LastSignalUpdate := timeGetTime;
-  end;
-  signalSequence := CachedSignalSequence; // используем кэш
-
-
-  // Частота ЕН
-  if (not BLOCKInitialized) and (PByte(Pointer(PCardinal(Pointer($00400000 + $348638))^ + $2D0))^ > 0) then
-  begin
-    glDisable(GL_LIGHTING); // < ДОБАВИТЬ
-    BeginObj3D;
-    Position3D(angZ - 0.033, z + 0.0340002, y + 0.1210001);
-    // Position3D(1.137, 7.214, 3.553);
-    RotateX(-90.0);
-    RotateY(45.0);
-    Scale3D(0.011);
-    Color3D(3407667, 255, False, 0.0);
-    SetTexture(0);
-    DrawText3D(0, en_chastota);
-    EndObj3D;
-    glEnable(GL_LIGHTING); // < ДОБАВИТЬ
-  end;
-
-
-  // ======== ЛОГИКА ОТОБРАЖЕНИЯ МОДЕЛЕЙ ОТКЛОНЕНИЯ ========
-  if (not BLOCKInitialized) and (als_en_state) and (PByte($905B754)^ <> 0) and (PByte(Pointer(PCardinal(Pointer($00400000 + $348638))^ + $2D0))^ > 0) then
-  begin
-    if KlubBilIndPModelID > 0 then
-    begin
-      BeginObj3D;
-      glDisable(GL_LIGHTING);
-      Position3D(0, 0, 0);
-      Color3D($00FF00, 255, False, 0.0);
-      SetTexture(0);
-      DrawModel(KlubBilIndPModelID, 0, False);
-      glEnable(GL_LIGHTING);
-      EndObj3D;
-    end;
-  end
-  else if (als_en_state) then
-  begin
-    if KlubBilIndPModelID > 0 then
-    begin
-      BeginObj3D;
-      glDisable(GL_LIGHTING);
-      Position3D(0, 0, 0);
-      Color3D($00FF00, 255, False, 0.0);
-      SetTexture(0);
-      DrawModel(KlubBilIndPModelID, 0, False);
-      glEnable(GL_LIGHTING);
-      EndObj3D;
-    end;
-  end;
-
-  BeginObj3D;
-
-
-
-
-  // Получаем состояние основного светофора
-  mainTrafficLight := PByte(Pointer(_dlgAls))^;
-
-  // Показываем блоки ТОЛЬКО при mainTrafficLight == 5
-  if not IsRA3Active and (mainTrafficLight = 5) and (als_en_state) and (PByte($905B754)^ = 0) then
-  begin
-    // ИСПРАВЛЕННАЯ ЛОГИКА: Подсчитываем видимые сигналы ДО первого КРАСНОГО (К)
-    visibleSignalCount := 0;
-
-    // Сначала найдем позицию красного сигнала или конец строки
-    signalIndex := Length(signalSequence);
-    for i := 1 to Length(signalSequence) do
-    begin
-      if signalSequence[i] = 'К' then  // < ИЗМЕНЕНО: ищем красный вместо черного
-      begin
-        signalIndex := i - 1; // Берем все символы ДО красного
-        Break;
-      end;
-    end;
-    
-    // Теперь считаем видимые сигналы (Ж и З) в диапазоне от 1 до signalIndex
-    for i := 1 to signalIndex do
-    begin
-      signalChar := signalSequence[i];
-      if (signalChar = 'Ж') or (signalChar = 'З') then
-        Inc(visibleSignalCount);
-    end;
-
-    try
-      // Получаем базовый адрес структуры
-      baseStructAddr := PCardinal(Pointer($00400000 + $8D10D70))^;
-      
-      // Читаем ID желтого блока светофора - klub_ls_zh.dmd
-      yellowBlockModelAddr := Pointer(baseStructAddr + $1A);
-      yellowBlockModelID := PWord(yellowBlockModelAddr)^;
-      
-      // Читаем ID зеленого блока светофора - klub_ls_z.dmd  
-      greenBlockModelAddr := Pointer(baseStructAddr + $1C);
-      greenBlockModelID := PWord(greenBlockModelAddr)^;
-
-    except
-      // В случае ошибки используем значения по умолчанию
-      yellowBlockModelID := $0D; // 13
-      greenBlockModelID := $0E;  // 14
-    end;
-
-
-    SetTexture(textureID);
-    // ======== СИСТЕМА КЛУБ ========
-    if (visibleSignalCount > 0) and (not BLOCKInitialized) then
-
-    begin
-      // Нижний блок - желтый
-      BeginObj3D;
-      glDisable(GL_LIGHTING); // < ДОБАВИТЬ
-      // angZ, z, y 1.17, 7.1799998, 3.4319999
-      Position3D(angZ, z, y);
-      RotateZ(x);
-      Position3D(-0.086499996, 0.0, 0.223);
-      Scale3D(0.88999999);
-      SetTexture(textureID);
-      DrawModel(yellowBlockModelID, 0, False); // Читаем из памяти
-      glEnable(GL_LIGHTING); // < ДОБАВИТЬ
-      EndObj3D;
-
-      // Остальные блоки выше - зеленые
-      for i := 1 to visibleSignalCount - 1 do
-      begin
-        BeginObj3D;
-        glDisable(GL_LIGHTING); // < ДОБАВИТЬ
-        // angZ, z, y
-        Position3D(angZ, z, y);
-        RotateZ(x);
-        Position3D(-0.086499996, 0.0, 0.223 + i * 0.013);
-        Scale3D(0.88999999);
-        SetTexture(textureID);
-        DrawModel(greenBlockModelID, 0, False); // Читаем из памяти
-        glEnable(GL_LIGHTING); // < ДОБАВИТЬ
-        EndObj3D;
-
-        if i >= 4 then Break; // Ограничиваем максимум 5 блоков
-      end;
-    end;
-
-
-    if GetLocomotiveFolder(GetLocomotiveTypeFromSettings) = 'chs8' then
-    begin
-      bilpom_x := 32.0;
-      bilpom_y := 0.0;
-      bilpom_z := 3.572;
-      bilpom_AngZ := 7.467;
-      bilpom_AngX := 0.0020000001;
-    end
-    else if GetLocomotiveFolder(GetLocomotiveTypeFromSettings) = 'chs7' then
-    begin
-      bilpom_x := 30.0;
-      bilpom_y := 0.0;
-      bilpom_z := 3.5699999;
-      bilpom_AngZ := 7.5500002;
-      bilpom_AngX := 0.0020000001;
-    end
-    else if GetLocomotiveFolder(GetLocomotiveTypeFromSettings) = 'ed4m' then
-    begin
-      bilpom_x := 5.0;
-      bilpom_y := 0.0;
-      bilpom_z := 3.1059999;
-      bilpom_AngZ := 10.087;
-      bilpom_AngX := -0.0089999996;
-    end;
-
-
-    // ======== СИСТЕМА BIL POM ========
-    if visibleSignalCount > 0 then
-    begin
-      // Нижний блок - желтый
-      BeginObj3D;
-      glDisable(GL_LIGHTING); // < ДОБАВИТЬ
-
-      // DRAWKLUBLS Single x, Single y, Single z, Single AngZ, Single AngX
-      // AngX AngZ z
-      Position3D(bilpom_AngX, bilpom_AngZ, bilpom_z);
-      RotateZ(bilpom_y);
-      RotateX(-bilpom_x);
-      Position3D(0.0, 0.0, 0.07);
-      SetTexture(textureID);
-      DrawModel(yellowBlockModelID, 0, False); // Читаем из памяти
-      glEnable(GL_LIGHTING); // < ДОБАВИТЬ
-      EndObj3D;
-
-      // Остальные блоки выше - зеленые
-      for i := 1 to visibleSignalCount - 1 do
-      begin
-        BeginObj3D;
-        glDisable(GL_LIGHTING); // < ДОБАВИТЬ
-        // DRAWKLUBLS Single x, Single y, Single z, Single AngZ, Single AngX
-        // AngX AngZ z
-        Position3D(bilpom_AngX, bilpom_AngZ, bilpom_z);
-        RotateZ(bilpom_y);
-        RotateX(-bilpom_x);
-        Position3D(0.0, 0.0, 0.07 + i * 0.014);
-        SetTexture(textureID);
-        DrawModel(greenBlockModelID, 0, False); // Читаем из памяти
-
-        glEnable(GL_LIGHTING); // < ДОБАВИТЬ
-        EndObj3D;
-
-        if i >= 4 then Break; // Ограничиваем максимум 5 блоков
-      end;
-    end;
-  end;
-
-  EndObj3D;
-
   // ======== ИНИЦИАЛИЗАЦИЯ ========
   initialized := False;
 
@@ -7228,18 +7329,8 @@ begin
   begin
     MyModelID := LoadModel('data\loc\klub_bil_v.dmd', 0, False);
     MyTextureID := LoadTextureFromFile('data\loc\klub_bil.bmp', 0, -1);
-    UsavppDisplayModelID := LoadModel('data\' + GetLocomotiveFolder(GetLocomotiveTypeFromMemory) + '\' + LocNum + '\loc\usavpp-display.dmd', 0, False);
-    UsavppDisplayTextureID := LoadTextureFromFile('data\' + GetLocomotiveFolder(GetLocomotiveTypeFromMemory) + '\' + LocNum + '\loc\usavpp-display.bmp', 0, -1);
     strelka := LoadModel('data\' + GetLocomotiveFolder(GetLocomotiveTypeFromMemory) + '\' + LocNum + '\strelka-m.dmd', 0, False);
   end;
-
-//  BeginObj3D;
-//  glDisable(GL_LIGHTING);
-//  Position3D(0,0,0);
-//  SetTexture(UsavppDisplayTextureID);
-//  DrawModel(UsavppDisplayModelID, 0, False); // Читаем из памяти
-//  glEnable(GL_LIGHTING);
-//  EndObj3D;
 
   currentLocType := GetLocomotiveTypeFromMemory;
   locFolder := GetLocomotiveFolder(currentLocType);
@@ -7276,6 +7367,7 @@ begin
   // Отображение элементов УСАВПП при включенном КЛУБ
   if (PByte(Pointer(PCardinal(Pointer($00400000 + $348638))^ + $2D0))^ > 0) then
   begin
+    if Config_BGSD then DrawLegacyScreen(currentLocType,LocNum);
     for i := 0 to 35 do
       DrawObject(StaticData[i], i);
   end;
@@ -7455,32 +7547,8 @@ begin
 end;
 
 function GetAlsEnVisibleSignalCount: Integer;
-var
-  i, idx, count: Integer;
-  seq: string;
-  ch: Char;
 begin
-  Result := 0;
-  seq := CachedSignalSequence;
-  if seq = '' then Exit;
-
-  idx := Length(seq);
-  for i := 1 to Length(seq) do
-    if seq[i] = 'К' then
-    begin
-      idx := i - 1;
-      Break;
-    end;
-
-  count := 0;
-  for i := 1 to idx do
-  begin
-    ch := seq[i];
-    if (ch = 'Ж') or (ch = 'З') then
-      Inc(count);
-  end;
-
-  Result := count;
+  Result:=Length(AlsEnCode)
 end;
 
 initialization

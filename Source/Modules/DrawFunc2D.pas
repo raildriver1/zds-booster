@@ -138,7 +138,7 @@ Color4 : boolean = false; VColor1: integer = 0; VColor2: integer = 0; VColor3: i
 var imgWidth, imgHeight : glfloat; XFrame, YFrame : byte;
 sprite : boolean;
 begin
-if (Texture<>0) and (Texture=RA3NativeKeys) and RA3NumberSelected then Exit;
+if (Texture<>0) and (Texture=NativeKlubKeyboardTexture) and BlockReplacesKlub then Exit;
 if RectInScreen(X,Y,FrameWidth,FrameHeight) then
 begin
   glEnable(GL_BLEND);

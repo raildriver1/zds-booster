@@ -666,6 +666,16 @@ var
   i  : integer;
   lX : single;
 begin
+ // Native BIL-V data can be emitted under a different parent (external
+ // views). Identify the local glyph anchors, never move text in world space.
+ if (BlokMount.labels=0) and not BlokMount.drawing and
+    (Obj3DInfoCount>=2) and BlockReplacesKlub then
+   with Obj3DInfo[Obj3DInfoCount-1] do
+     if (Abs(MountY-0.001)<0.00001) and
+        (((Abs(MountX+0.011)<0.00001) and (Abs(MountZ-0.237)<0.00001)) or
+         ((Abs(MountX+0.026)<0.00001) and (Abs(MountZ-0.301)<0.00001))) then
+       BlokMount.labels:=Obj3DInfoCount-1;
+ if BlokMount.labels<>0 then Exit;
  lX:=0;  // Просто оставляем 0, без вычислений
  
   glPushMatrix();
@@ -675,6 +685,7 @@ begin
       glTexGeni(GL_S, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
       glTexGeni(GL_T, GL_TEXTURE_GEN_MODE, GL_OBJECT_LINEAR);
       glListBase(Fonts3D[FontIdent].List);
+      DrawNativeAlsEnText(FontIdent);
       glCallLists(Length(Text),GL_UNSIGNED_BYTE,@Text[1]);
     glDisable(GL_TEXTURE_GEN_S);
     glDisable(GL_TEXTURE_GEN_T);

@@ -91,6 +91,7 @@ procedure SetTextureDefaultFilteringParameters(x: integer; y: integer); stdcall;
 
 
 implementation
+uses BoosterBLOKRuntime;
 
 type
   TVSyncMode = (vsmSync, vsmNoSync);
@@ -116,6 +117,7 @@ WheelDelta : integer = 0;
 MouseMove : boolean = false;
 
 MouseButton : Integer = -1;
+BlockMouseDown: Boolean;
 Xcoord, Ycoord : Integer;
 
 h_Instance : HINST;
@@ -943,6 +945,9 @@ begin
        MeshCalls:=0;MeshSkipped:=0;
        QueryPerformanceCounter(DrawStart);
        
+       BeginAlsEnFrame;
+       BlockKeyboardRequested:=False;
+       BlokMount.depth:=0; BlokMount.labels:=0;
        WeatherStart(paused); if @glDraw<>nil then glDraw; WeatherEnd;
        QueryPerformanceCounter(DrawStop);
        Inc(DrawTicks,DrawStop-DrawStart);
@@ -973,6 +978,12 @@ begin
        ApplyPostFX;
 
        
+       // One keyboard per frame. Never enter 2D while drawing cab geometry.
+       BlockKeyboardVisible:=False;
+       if BlockKeyboardRequested and BLOCKInitialized then begin
+         glPushAttrib(GL_ALL_ATTRIB_BITS);
+         try DrawBlockKeyboard(GetMousePos) finally glPopAttrib end;
+       end;
        DrawRA3Prompting;
        DrawCheatMenu;
 
@@ -1352,6 +1363,7 @@ begin
     WM_KILLFOCUS:
      begin
       try
+        BlockMouseDown:=False;
         RA3CancelMouse; if _AllowAutoPause then
         begin
           paused := true;
@@ -1486,23 +1498,14 @@ WM_LBUTTONDOWN:
     try
       ReleaseCapture();
       SetCapture(h_Wnd);
-      RA3MouseEdge(1,True); MouseButton := 1;
-      MBLeft := true;
-      Xcoord := LOWORD(lParam);
-      Ycoord := HIWORD(lParam);
-
-      // Сначала проверяем клик по клавиатуре БЛОК
-      if HandleBlockKeyboardClick(Xcoord, Ycoord) then
-      begin
-        // Клик обработан клавиатурой БЛОК, не передаем дальше
-        AddToLogFile(EngineLog, 'Клик обработан клавиатурой БЛОК');
-      end
-      else
-      begin
-        // Клик не попал в клавиатуру, обрабатываем как обычно
+      BlockMouseDown:=HandleBlockKeyboardClick(LOWORD(lParam),HIWORD(lParam));
+      if not BlockMouseDown then begin
+        RA3MouseEdge(1,True); MouseButton := 1;
+        MBLeft := True;
+        Xcoord := LOWORD(lParam);
+        Ycoord := HIWORD(lParam);
         HandleMenuClick(Xcoord, Ycoord);
       end;
-
     except
       // Игнорируем ошибки мыши
     end;
@@ -1559,6 +1562,11 @@ WM_LBUTTONDOWN:
       begin
         try
           ReleaseCapture();
+          if BlockMouseDown then begin
+            BlockMouseDown:=False;
+            Result:=0;
+            Exit;
+          end;
           MBLeft := false; RA3MouseEdge(1,False);
           MouseButton := 0;
           XCoord := 0;

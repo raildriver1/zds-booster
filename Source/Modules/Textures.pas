@@ -36,6 +36,7 @@ uses
 
 
 procedure FreeTexture(Texture : TGLuint); stdcall;
+function RouteNightTexture(Texture:TGLuint):TGLuint;
 function SkyPhotoSource(Texture:Cardinal;out U,V:Single;out Lunar:Boolean):Boolean;
 function  GetTextureInfo(Texture : Cardinal) : TTextureInfo; stdcall;
 function  CreateTexture(Width, Height, Format : Word; pData : Pointer) : Cardinal; stdcall;
@@ -325,9 +326,62 @@ begin
   SkyPhotoSlot:=(SkyPhotoSlot+1) mod Length(SkyPhotos)
 end;
 
+// Pair only route atlases with their own named _night variant. The host
+// can load either member first. Never allocate additional GL textures.
+var
+  RouteNames:TStringList;
+  RouteKeys:array[0..65535] of string;
+  Alternate:array[0..65535] of TGLuint;
+  NightSide:array[0..65535] of Boolean;
+procedure DropRouteTexture(id:TGLuint);
+var i:Integer;other:TGLuint;
+begin
+ if (id=0) or (id>High(RouteKeys)) or (RouteKeys[id]='') then Exit;
+ other:=Alternate[id];
+ if (other<>0) and (Alternate[other]=id) then Alternate[other]:=0;
+ Alternate[id]:=0;
+ i:=RouteNames.IndexOf(RouteKeys[id]);
+ if (i>=0) and (Cardinal(RouteNames.Objects[i])=id) then RouteNames.Delete(i);
+ RouteKeys[id]:=''
+end;
+
+procedure RegisterRouteTexture(id:TGLuint;const filename:string);
+var key,peer,ext:string;i:Integer;other:TGLuint;
+begin
+ if (id=0) or (id>High(RouteKeys)) then Exit;
+ DropRouteTexture(id);
+ key:=AnsiLowerCase(StringReplace(filename,'/','\',[rfReplaceAll]));
+ if (Pos('routes\',key)<>1) or (Pos('\textures\',key)=0) or
+    (Pos('sky_',ExtractFileName(key))=1) then Exit;
+ ext:=ExtractFileExt(key);key:=ChangeFileExt(key,'');
+ NightSide[id]:=Copy(key,Length(key)-5,6)='_night';
+ if NightSide[id] then peer:=Copy(key,1,Length(key)-6) else peer:=key+'_night';
+ if not Assigned(RouteNames) then begin
+   RouteNames:=TStringList.Create;RouteNames.Sorted:=True
+ end;
+ RouteKeys[id]:=key+ext;
+ i:=RouteNames.IndexOf(RouteKeys[id]);
+ if i>=0 then DropRouteTexture(Cardinal(RouteNames.Objects[i]));
+ RouteNames.AddObject(RouteKeys[id],TObject(id));
+ i:=RouteNames.IndexOf(peer+ext);
+ if i<0 then Exit;
+ other:=Cardinal(RouteNames.Objects[i]);
+ Alternate[id]:=other;Alternate[other]:=id
+end;
+
+function RouteNightTexture(Texture:TGLuint):TGLuint;
+begin
+ Result:=Texture;
+ if (Texture<=High(Alternate)) and (Alternate[Texture]<>0) and not NightSide[Texture] then
+   Result:=Alternate[Texture]
+end;
+
 procedure FreeTexture(Texture : TGLuint); stdcall;
 var i : integer;
 begin
+   if Texture=DrawFunc3D.NativeKlubKeyboardTexture then DrawFunc3D.NativeKlubKeyboardTexture:=0;
+   DropRouteTexture(Texture);
+   if Texture<=High(DrawFunc3D.NightMaterials) then DrawFunc3D.NightMaterials[Texture]:=False;
  for i:=0 to High(SkyPhotos) do
    if SkyPhotos[i].id=Texture then SkyPhotos[i].id:=0;
 
@@ -1255,14 +1309,23 @@ end;
 {------------------------------------------------------------------}
 function LoadTextureFromFile(FileName: String; Detail : byte; TransparentColor : integer) : TGLuint;  stdcall;
 begin
+Result:=0;
 FileName:=DrawFunc3D.RA3Asset(FileName);
 if copy(Uppercase(filename), length(filename)-3, 4) = '.BMP' then Result := LoadBMPTexture(FileName,Detail,TransparentColor,0);
 if copy(Uppercase(filename), length(filename)-3, 4) = '.JPG' then Result := LoadJPGTexture(FileName,Detail,TransparentColor,DefJPGTolerance);
 if copy(Uppercase(filename), length(filename)-3, 4) = 'O3TC' then Result := LoadO3TCTexture(FileName);
 if copy(Uppercase(filename), length(filename)-3, 4) = '.TGA' then LoadTGATexture(FileName,result,nil);
-if SameText(ExtractFileName(FileName),'klub_buttons.bmp') then DrawFunc3D.RA3NativeKeys:=Result;
+RegisterRouteTexture(Result,FileName);
+if (Result<>0) and (Result<=High(DrawFunc3D.NightMaterials)) then
+  DrawFunc3D.NightMaterials[Result]:=(Pos('_night',LowerCase(ExtractFileName(FileName)))>0) or
+    (Pos('platform',LowerCase(ExtractFileName(FileName)))=1);
+if SameText(ExtractFileName(FileName),'klub_buttons.bmp') then DrawFunc3D.NativeKlubKeyboardTexture:=Result;
 if Result<>0 then AddToLogFile(EngineLog,'Texture "'+ Filename +'" loaded successfully.') else
 AddToLogFile(EngineLog,'Texture "'+ Filename +'" loaded with errors!');
 end;
 
+initialization
+  RouteNames:=nil;
+finalization
+  RouteNames.Free;
 end.
