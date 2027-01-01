@@ -104,6 +104,14 @@ begin
  if ready or not IsRA3Session then Exit;
  if not MatchesGame or (PInteger(TrainTypeAddr)^<>RA3Type) then
     raise Exception.Create('RA3: incompatible ZDS route interface');
+ // 55.008 chooses models, sounds and safety equipment before loading the
+ // cab. A custom type is absent from its KLUB list and falls back to 3SL2M.
+ // Request the same electronic route interface as the KLUB-equipped stock.
+ // RA3 still owns the BLOK display and the train protection limits.
+ if (PCardinal($0074AEDC)^<>$007498A8) or (PCardinal($0074B378)^<>$007498AC) then
+   raise Exception.Create('RA3: incompatible ZDS cab equipment interface');
+ PByte($007498A8)^:=1;
+ PByte($007498AC)^:=0;
  // Expose a stable Delphi 7 literal, never a heap string owned by the DLL.
  cab:=RA3Folder+'\'+Number;
  CabLiteral.refs:=-1;CabLiteral.len:=Length(cab);

@@ -45,7 +45,7 @@ procedure RA3MouseEdge(button:Integer;down:Boolean);
 function RA3OwnsMouse(button:Integer):Boolean;
 implementation
 
-uses RA3PA, RA3Mix, RA3Session, Console,
+uses MMSystem, RA3PA, RA3Mix, RA3Session, Console,
   OpenGL, Windows, Messages, SysUtils, Classes, Math, Variables, EngineUtils, DrawFunc3D, Advanced3D, Textures, KlubData, CheatMenu, RA3Air, RA3Physics, RA3Animation, BoosterBLOKRuntime, WeatherFX, BoosterTrafficRuntime;
 
 
@@ -246,8 +246,8 @@ RBSPressed: Boolean = False;
 LastButtonsLMB: Boolean = False;
 
 const
-  DOOR_FORWARD_MAX: Single = 0.12; // выдвиг по X наружу перед разъездом
-  DOOR_SIDE_MAX: Single = 0.55;    // разъезд по Y
+  DOOR_FORWARD_MAX: Single = 0.09; // выдвиг по X наружу перед разъездом
+  DOOR_SIDE_MAX: Single = 0.63;    // разъезд по Y
   DOOR_STEP: Single = 0.04;
 
   // Локомотивные двери — двухстворчатые сдвижные. Медленнее вагонных
@@ -328,11 +328,14 @@ type
 
 const
   NEWCAB_HOVER_RADIUS_PX: Integer = 25;     // px радиус hit-теста
-  MicTravel = 0.0055;
+  MicTravel = 0.0025;
   NEWCAB_PRESS_DEPTH:     Single  = -0.004; // насколько кнопка "приседает" по Z
   NEWCAB_PRESS_LERP:      Single  = 0.3;    // скорость анимации press
 
 var
+  // Some RRS XML axes run across the cap or along the rear wall.
+  // Allow a literal animation comparison without breaking normal picking.
+  RRSXmlAxes:Boolean;
   Toggle3State: array of Integer;       // 0/1/2 для 3-позиционных тумблеров
 
 function NewCabAnimSpec(const Name: AnsiString;
@@ -349,6 +352,7 @@ begin
     Result.Mode:=ncamRotation;Result.AxisX:=1;Result.ValueCount:=2;
     Result.Values[1]:=180;
     if Name='cap_emergency_management' then begin Result.Values[1]:=120;Result.AxisX:=-1 end;
+    if RRSXmlAxes then begin Result.AxisX:=0;Result.AxisY:=-1 end;
     Exit
   end;
   if Name = 'key_emergency_management' then
@@ -363,7 +367,8 @@ begin
   if ItemType = nciDimmer then
   begin
     Result.Mode := ncamRotation;
-    if Name='dimmer_temperature_cabin' then Result.AxisY:=-1 else Result.AxisZ:=-1;
+    if RRSXmlAxes then Result.AxisX:=1
+    else if Name='dimmer_temperature_cabin' then Result.AxisY:=-1 else Result.AxisZ:=-1;
     Result.Values[0] := 0; Result.Values[1] := 360;
     Result.ValueCount := 2;
     Exit;
@@ -375,7 +380,7 @@ begin
     // Travel along the cap normal before OrientCabPart transforms it.
     // Back wall faces +Y. Desk and tilted console caps face local +Z.
     if (Name = 'button_boardnet_on') or (Name = 'button_boardnet_off') or
-       (Name = 'button_transition') or (Name = 'button_recharge') then
+       (not RRSXmlAxes and ((Name = 'button_transition') or (Name = 'button_recharge'))) then
       Result.AxisY := -1
     else
       Result.AxisZ := -1;
@@ -412,7 +417,7 @@ begin
 
   // The desk controls were exported horizontally. Rear wall controls
   // retain their local Y axis. Restore the left-hand detent on the desk.
-  if (Name = 'toggle_searchlight') or (Name = 'toggle_lighting_salon') or
+  if RRSXmlAxes or (Name = 'toggle_searchlight') or (Name = 'toggle_lighting_salon') or
      (Name = 'toggle_windscreen_wipers') or (Name = 'toggle_parking_brake') or
      (Name = 'toggle_cabin_lighting') or (Name = 'toggle_buffered_warning_lights') or
      (Name = 'toggle_maneuvering_warning_lights') or
@@ -455,7 +460,6 @@ end;
 
 procedure OrientCabPart(const Name:AnsiString);
 begin
-  if Name='button_microphone' then begin glTranslatef(0,0,MicTravel);Exit end;
   // The DMD stores local vertices. Apply the static node transform first.
   if Pos('azv_',Name)=1 then begin glRotatef(-80,1,0,0);Exit end;
   if Name='pult_light' then begin glScalef(3,3,3);Exit end;
@@ -1064,9 +1068,18 @@ var DoorL,DoorR:Double;
 var DoorStage:Integer;
 procedure StepGear;
 var tick:Cardinal;dt,h:Double;j,last:Integer;live:Boolean;
- procedure MoveLeaf(var a:Double;opening:Boolean);
+ procedure MoveLeaf(var a,warning:Double;opening:Boolean);
+ var travelTime:Double;
  begin
-   if opening then a:=a+dt/2.2 else a:=a-dt/2.2;
+   if opening then begin warning:=0;a:=a+dt/3.5 end
+   else if a>0 then begin
+     // Two seconds of warning precede closure. Obstruction reopens
+     // the door and starts a fresh warning before the next attempt.
+     travelTime:=Max(0.0,dt-Max(0.0,2.0-warning));
+     warning:=warning+dt;
+     a:=a-travelTime/3.5;
+     if a<=0 then warning:=0
+   end;
    if a<0 then a:=0;
    if a>1 then a:=1;
  end;
@@ -1106,27 +1119,27 @@ begin
    else FanRPM[j]:=FanRPM[j]*Exp(-h/2.7);
    FanPhase[j]:=Frac(FanPhase[j]/360+FanRPM[j]*h/60)*360;
    dt:=h*Ord(live)*EnsureRange(Nodes[j].Main/6.5,0.0,1.0);
-   if DeploySteps and LeftDoorsOpen then sl:=Min(0.17,sl+dt*0.34)
-   else if l<=0 then sl:=Max(0.0,sl-dt*0.34);
-   if DeploySteps and RightDoorsOpen then sr:=Min(0.17,sr+dt*0.34)
-   else if r<=0 then sr:=Max(0.0,sr-dt*0.34);
+   if DeploySteps and LeftDoorsOpen then sl:=Min(0.17,sl+dt*0.085)
+   else if l<=0 then sl:=Max(0.0,sl-dt*0.085);
+   if DeploySteps and RightDoorsOpen then sr:=Min(0.17,sr+dt*0.085)
+   else if r<=0 then sr:=Max(0.0,sr-dt*0.085);
    // Wait for the footboard before opening. Never close a door just because steps were enabled.
-   if not LeftDoorsOpen or not DeploySteps or (sl>=0.17) then MoveLeaf(l,LeftDoorsOpen or (Nodes[j].ObstructL and (l>0)));
-   if not RightDoorsOpen or not DeploySteps or (sr>=0.17) then MoveLeaf(r,RightDoorsOpen or (Nodes[j].ObstructR and (r>0)));
-   outL:=LOCO_DOOR_X_MAX*Ease(l*5);outR:=LOCO_DOOR_X_MAX*Ease(r*5);
-   sideL:=LOCO_DOOR_SIDE_MAX*Ease((l-0.2)*1.25);sideR:=LOCO_DOOR_SIDE_MAX*Ease((r-0.2)*1.25);
+   if not LeftDoorsOpen or not DeploySteps or (sl>=0.17) then MoveLeaf(l,warnL,LeftDoorsOpen or (Nodes[j].ObstructL and (l>0)));
+   if not RightDoorsOpen or not DeploySteps or (sr>=0.17) then MoveLeaf(r,warnR,RightDoorsOpen or (Nodes[j].ObstructR and (r>0)));
+   outL:=LOCO_DOOR_X_MAX*Ease(l*7);outR:=LOCO_DOOR_X_MAX*Ease(r*7);
+   sideL:=LOCO_DOOR_SIDE_MAX*Ease((l*7-1)/6);sideR:=LOCO_DOOR_SIDE_MAX*Ease((r*7-1)/6);
    DoorsUnsafe:=DoorsUnsafe or (l+r+sl+sr>0)
  end;
  DoorL:=DoorMotion[0].l;DoorR:=DoorMotion[0].r;
  StepL:=DoorMotion[0].sl;StepR:=DoorMotion[0].sr;
- LeftForwardOffset:=DOOR_FORWARD_MAX*Ease(DoorL*5);
- DoorForwardOffset:=DOOR_FORWARD_MAX*Ease(DoorR*5);
- LeftDoorOffset:=DOOR_SIDE_MAX*Ease((DoorL-0.2)*1.25);
- RightDoorOffset:=DOOR_SIDE_MAX*Ease((DoorR-0.2)*1.25);
- LocoLeftDoorXOut:=LOCO_DOOR_X_MAX*Ease(DoorL*5);
- LocoRightDoorXOut:=LOCO_DOOR_X_MAX*Ease(DoorR*5);
- LocoLeftDoorSide:=LOCO_DOOR_SIDE_MAX*Ease((DoorL-0.2)*1.25);
- LocoRightDoorSide:=LOCO_DOOR_SIDE_MAX*Ease((DoorR-0.2)*1.25);
+ LeftForwardOffset:=DOOR_FORWARD_MAX*Ease(DoorL*7);
+ DoorForwardOffset:=DOOR_FORWARD_MAX*Ease(DoorR*7);
+ LeftDoorOffset:=DOOR_SIDE_MAX*Ease((DoorL*7-1)/6);
+ RightDoorOffset:=DOOR_SIDE_MAX*Ease((DoorR*7-1)/6);
+ LocoLeftDoorXOut:=LOCO_DOOR_X_MAX*Ease(DoorL*7);
+ LocoRightDoorXOut:=LOCO_DOOR_X_MAX*Ease(DoorR*7);
+ LocoLeftDoorSide:=LOCO_DOOR_SIDE_MAX*Ease((DoorL*7-1)/6);
+ LocoRightDoorSide:=LOCO_DOOR_SIDE_MAX*Ease((DoorR*7-1)/6);
  if DoorStage<>Ord(DoorL=1)+2*Ord(DoorR=1)+4*Ord(DoorL+DoorR+StepL+StepR>0) then begin
    DoorStage:=Ord(DoorL=1)+2*Ord(DoorR=1)+4*Ord(DoorL+DoorR+StepL+StepR>0);
    NewCabLog(Format('RA3 doors stage=%d L=%.2f/%.2f R=%.2f/%.2f steps=%.2f/%.2f',[DoorStage,LocoLeftDoorXOut,LocoLeftDoorSide,LocoRightDoorXOut,LocoRightDoorSide,StepL,StepR]))
@@ -2884,8 +2897,8 @@ begin
       else if NewCabItems[i].Name='indicator_overheating_axle_boxes' then sigVal:=Ord(AxleAlarm)
       else if NewCabItems[i].Name='indicator_alarm' then sigVal:=Ord(FireAlarm or AxleAlarm or Emergency or Air.Emergency or Packs[1].Overheat or Packs[2].Overheat or Packs[1].PressureTrip or Packs[2].PressureTrip or ((SkifStage=skReady) and (StartBlock<>'') and (GetRRSHandlePos=0)))
       else if NewCabItems[i].Name='indicator_anxiety' then sigVal:=Ord(Air.Main<5.5)
-      else if NewCabItems[i].Name='indicator_SOT' then sigVal:=Ord(Air.FrontTC<0.25)
-      else if NewCabItems[i].Name='indicator_SOTH' then sigVal:=Ord(Air.RearTC<0.25);
+      else if NewCabItems[i].Name='indicator_SOT' then sigVal:=Ord(BrakesReleased(False))
+      else if NewCabItems[i].Name='indicator_SOTH' then sigVal:=Ord(BrakesReleased(True));
       if BoardOn and (sigVal>0) then glColor4f(1,1,1,1) else glColor4f(0.085,0.085,0.085,1)
     end
 
@@ -2975,7 +2988,7 @@ var
 //
 // Визуальный угол ControllerAngle вычисляется как
 //   handle_pos = (mode_pos*10 + trac_level - brake_level) / 100  ? [-1.1, +1]
-//   ControllerAngle = handle_pos * 59°                            ? [-65, +59]°
+//   ControllerAngle = sampled SIGNAL_KM_HANDLE keyframe.
 // и передаётся в физику через SetVirtualController(handle_pos * 5).
 // ============================================================================
 const
@@ -3270,11 +3283,9 @@ begin
 
   // -- ВЫЧИСЛЕНИЕ УГЛА ИЗ handle_pos ------------------------------------
   // RRS handle_pos = (mode_pos*10 + trac_level - brake_level)/100  ? [-1.1, +1]
-  // Маппим в визуальные ±59° (для экстренного допускаем -65° зрительно).
   handle_pos_norm := (RRS_mode_pos * 10 + RRS_trac_level - RRS_brake_level) / 100.0;
-  ControllerAngle := handle_pos_norm * 59.0;
-  if ControllerAngle > 59  then ControllerAngle := 59;
-  if ControllerAngle < -65 then ControllerAngle := -65;
+  InitAnimChannels;
+  ControllerAngle := EvalAnim(AnimChannels[SIGNAL_KM_HANDLE],handle_pos_norm);
 
   // =========================
   // DRAW
@@ -3302,13 +3313,29 @@ begin
 end;
 
 {$I RA3Track.inc}
+var RouteLimitLogged:Boolean;
+    LoggedSection,LoggedAspect:Integer;
 procedure CheckCabProtection;
-var pss,ack:Boolean;limit:Integer;
+var pss,ack:Boolean;limit,current,upcoming,boundary,aspect,native:Integer;dist:Double;
 begin
   pss:=False;limit:=0;
   if (ZDSVersion=55) and BoardOn and Breakers[15] then begin
     // Use the simulator vigilance notification. The legacy PSS byte varies with motion.
-    if GetALS>0 then limit:=GetLimitSpeedValue
+    ReadRA3Section(GradePicket,GradeForward,current,upcoming,boundary);
+    dist:=-1;
+    if not GradeForward then Inc(boundary);
+    if (boundary>=1) and (boundary<=Length(Pieces)) and (TrackError<400) then
+      dist:=Abs(Pieces[boundary-1].StartM-TrackM);
+    aspect:=GetALS;native:=NativeSpeedLimit;
+    UpdateBlockLimits(EPKSelected,aspect,current,upcoming,native,dist,GetDistanceValue);
+    if aspect>0 then limit:=CabMeters.Limit;
+    if EPKSelected and (aspect>0) then begin
+      if not RouteLimitLogged or (LoggedSection<>current) or (LoggedAspect<>aspect) then begin
+        AddToLogFile(EngineLog,Format('RA3 BLOK pk=%d ALS=%d trackRaw=%d nextRaw=%d native=%d limit=%d',
+          [GradePicket,aspect,current,upcoming,native,CabMeters.Limit]));
+        RouteLimitLogged:=True;LoggedSection:=current;LoggedAspect:=aspect
+      end
+    end else RouteLimitLogged:=False
   end;
   pss:=pss or RoutePSS or ((RouteDemandAt<>0) and (Cardinal(GetTickCount-RouteDemandAt)<250));
   ack:=IsKeyDownEx(90) or IsKeyDownEx(77) or (RBWindow<>0);
@@ -3451,8 +3478,8 @@ begin
 
   DrawSimpleModel(
     ButtonRBSModelID,
-    RBS_X, RBS_Y,
-    RBS_Z + RBS_Offset,
+    RBS_X+0.00206255*RBS_Offset, RBS_Y+0.00258523*RBS_Offset,
+    RBS_Z + 0.99999447*RBS_Offset,
     ControllerTextureID
   );
 end;
@@ -3469,8 +3496,8 @@ begin
     glRotatef(-22.036,0,0,1);
     glRotatef(60.20,1,0,0);
     if (ModelID = ArrowPMModelID) or (ModelID = ArrowTMModelID) then
-      glRotatef(7.5-angle,0,0,1)
-    else glRotatef(6.5-angle,0,0,1);
+      glRotatef(10.792-angle,0,0,1)
+    else glRotatef(-0.753-angle,0,0,1);
     glColor4f(1,1,1,1);
     if ArrowTextureID <> 0 then
       SetTexture(ArrowTextureID)
@@ -3701,9 +3728,9 @@ begin
   else if (CabDir=0) and (GetRRSHandlePos<>0) then Result:='Перед выбором направления поставьте КМ в ноль [Ctrl+D]'
   else if CabDir=0 then Result:='Выберите направление [W вперёд / S назад]'
   else if NeedNeutral then Result:='Сбросьте КМ в ноль [Ctrl+D или ПКМ на КМ]'
-  else if (Air.Handle<>0) and (CylinderMax>0.01) then Result:='Отпуск [/] или кран в положение 1'
+  else if (Air.Handle<>0) and (CylinderMax>=ContactPressure) then Result:='Отпуск [/] или кран в положение 1'
   else if HoldingBrake then Result:='Удержание. Для трогания задайте тягу [A]'
-  else if (CylinderMax>0.01) and (GetRRSHandlePos>0) then Result:=Format('Отпуск тормозов. ТЦ %.2f',[CylinderMax])
+  else if (CylinderMax>=ContactPressure) and (GetRRSHandlePos>0) then Result:=Format('Отпуск тормозов. ТЦ %.2f',[CylinderMax])
   else if GetPressureTCf>0.25 then Result:='Тормозные цилиндры под давлением'
   else if GetRRSHandlePos=0 then Result:='КМ в нуле. Тяга [A]  Тормоз [D]'
   else Result:=Format('КМ %d%%   Выбег [Ctrl+D]',[Round(GetRRSHandlePos*100)]);
@@ -3816,6 +3843,7 @@ begin
   if AirTraceInterval=100 then line:=line+Format(' parent=%.4f slope=%.4f dz=%.4f/%.4f',[RA3ParentPitch,RailFit[0].Slope,RailFit[1].Height,RailFit[2].Height]);
   if AirTraceInterval=100 then line:=line+Format(' direct=%d linklost=%d sparefault=%d cab=%d',[Ord(Network.Direct),Ord(Nodes[Network.CabIndex].LinkLost),Ord(Nodes[Network.CabIndex].SpareFault),Network.CabIndex]);
   if AirTraceInterval=100 then line:=line+Format(' axleSpanErrMM=%.2f/%.2f/%.2f',[RailFit[0].CheckMM,RailFit[1].CheckMM,RailFit[2].CheckMM]);
+  if AirTraceInterval=100 then line:=line+Format(' acceleration=%.3f limit=%d target=%d',[CabMeters.Acceleration,CabMeters.Limit,CabMeters.Target]);
   if AirTraceInterval=100 then line:=line+Format(' track=%.2f err=%.2f liveSeg=%d meshAxles=%d',[TrackM,Sqrt(TrackError),LiveIndex,MeshAxles]);
   if (AirTraceInterval=100) and (TrainLast>=1) then with CarState[0] do
     line:=line+Format(' slip=%.4f ax=%.4f/%.4f/%.4f/%.4f swayMM=%.3f rollDeg=%.4f pitchDeg=%.4f heaveMM=%.3f break=%d',[PeakSlip,Axle[0].Slip,Axle[1].Slip,Axle[2].Slip,Axle[3].Slip,1000*Sway.X,Roll.X*180/Pi,Pitch.X*180/Pi,1000*Heave.X,FirstBreak]);
@@ -3844,6 +3872,7 @@ begin
   LeftDoorsOpen := False;
   RightDoorsOpen := False;
   FillChar(FanRPM,SizeOf(FanRPM),0);
+  RRSXmlAxes:=SysUtils.GetEnvironmentVariable('RA3_RRS_AXES')='1';
   FillChar(DoorMotion,SizeOf(DoorMotion),0);
   FillChar(ServiceOpen,SizeOf(ServiceOpen),0);FillChar(ServiceAngle,SizeOf(ServiceAngle),0);
   WindowOpen:=False;WindowSlide:=0;PassageOpen:=False;PassageAngle:=0;
@@ -4078,10 +4107,10 @@ begin
   UpdateNewCabClicks;TraceCabPointer;
   StepGear;
   SyncToggleSignals;
+  if IsRA3BoosterActive then UpdateRouteGrade;
   UpdateBrakeHandle;
   if IsRA3BoosterActive then
   begin
-    UpdateRouteGrade;
     SetVirtualController(GetRRSHandlePos * 5.0);
     CabReverser := CabSign*CabDir;
     // The section reports the normalized handle. DriveKN supplies the wheel forces.

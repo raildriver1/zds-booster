@@ -17,15 +17,12 @@ procedure ResetTrain(last:Integer; speed:Double);
 var j,i:Integer;
 begin
   TrainLast:=last;FirstBreak:=-1;
+  ResetBlockMotion(speed);
   FillChar(CarState,SizeOf(CarState),0);
   for j:=0 to last do with CarState[j] do begin
     V:=speed;
     for i:=0 to 3 do begin Axle[i].Rim:=speed;Axle[i].Grip:=1 end;
-    case MotorIndex(j,last) of
-      1,4: Mass:=50.5;
-      2,3: Mass:=51.0;
-      else Mass:=41.0
-    end;
+    if MotorIndex(j,last)>0 then Mass:=50.5 else Mass:=39.4;
     Inertia:=Mass+0.4/Sqr(0.43)
   end
 end;
@@ -43,6 +40,7 @@ procedure SetTrainVelocity(last:Integer;speed:Double);
 var j,i:Integer;
 begin
   RailV:=speed;
+  ResetBlockMotion(speed);
   for j:=0 to last do with CarState[j] do begin
     V:=speed;Accel:=0;
     for i:=0 to 3 do with Axle[i] do begin
@@ -115,6 +113,7 @@ begin
     end;
   end;
   RailV:=CarState[0].V;
+  SampleBlockMotion(RailV,dt);
   ProfileTravel:=CarState[0].Travel;
   p^:=RailV;
   {$IFNDEF TRAIN_TEST}

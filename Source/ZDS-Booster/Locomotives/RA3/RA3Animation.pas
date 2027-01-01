@@ -289,13 +289,13 @@ begin
   AnalogSignal[SIGNAL_ARROW_BC_FWD] := tc;
   AnalogSignal[SIGNAL_ARROW_BC_BWD] := tc;
   if Air.Active then begin
-    AnalogSignal[SIGNAL_ARROW_BC_FWD]:=Air.FrontTC*ToMPa/0.6;
-    AnalogSignal[SIGNAL_ARROW_BC_BWD]:=Air.RearTC*ToMPa/0.6;
+    AnalogSignal[SIGNAL_ARROW_BC_FWD]:=CabBogieTC(0)*ToMPa/0.6;
+    AnalogSignal[SIGNAL_ARROW_BC_BWD]:=CabBogieTC(1)*ToMPa/0.6;
   end;
 
   // The RRS cab names are crossed relative to the printed dial scales.
-  AnalogSignal[SIGNAL_ARROW_VOLT_24V]:=EnsureRange(Nodes[0].U110/150,0.0,1.0);
-  AnalogSignal[SIGNAL_ARROW_VOLT_110V]:=EnsureRange(Nodes[0].U24/30,0.0,1.0);
+  AnalogSignal[SIGNAL_ARROW_VOLT_24V]:=EnsureRange(Nodes[Network.CabIndex].U110/150,0.0,1.0);
+  AnalogSignal[SIGNAL_ARROW_VOLT_110V]:=EnsureRange(Nodes[Network.CabIndex].U24/30,0.0,1.0);
 end;
 
 end.

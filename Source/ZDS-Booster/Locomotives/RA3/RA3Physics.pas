@@ -32,7 +32,7 @@ type TDieselState = (dsOff, dsPriming, dsCranking, dsRunning);
     y_gt,y_gm,y_gb,i_gp,revers_soft,M_in_cur,M_out_cur,M_gb_cur: Double;
     u_traction,u_brake: Double;
     MTUProfile,OilWarn,OilHot:Boolean;
-    Boost,TurboDemand,FlowLph,UsedLitres,FuelLitres,GBTemp,GBPressure,Wear,GBHeat:Double;
+    Boost,TurboDemand,FlowLph,UsedLitres,FuelLitres,TankA,TankB,GBTemp,GBPressure,Wear,GBHeat:Double;
     AmbientC,OilC,WaterC,RadiatorC,OilLevel,WaterLevel,OilLeak,WaterLeak:Double;
     Thermostat,FanDuty,RunSeconds,LowTime,ShaftKW,AuxKW:Double;
     PumpFailed,WaterPumpFailed,FanFailed,PressureTrip,WarningHot,Overheat,Preheat,Burner:Boolean;
@@ -178,7 +178,7 @@ const
   //   else:              n_ref = n_min    + trac_level  · (n_max - n_min)
   // (в v4.0.0 было: n_min + (n_max-n_min)·(trac-trac_min)/(1-trac_min))
   N_MIN_RPM        : Double = 800.0;
-  N_MAX_RPM        : Double = 1800.0;
+  N_MAX_RPM        : Double = 2500.0;
   N_MIN_GB_RPM     : Double = 1700.0;
 
   // ---- Гидропередача (hydro-transmission.xml) ----
@@ -643,21 +643,20 @@ begin
   // ── РЕГУЛЯТОР ─────────────────────────────────────────────────────────
   // RRS preStep: s1 = (K[4]*delta_omega + K[5]*Y[2]) * mv6_state, u = cut(s1,0,1)
   // Y[2] — интеграл delta_omega (dY[2]/dt = delta_omega), ограниченный 0..1.
-  integ_governor := integ_governor + delta_omega * dt;
   integ_governor := Clamp(integ_governor, 0.0, 1.0);
 
   // RRS v4.0.5: s1 = K[4]·δω + K[2]·Y[2] (использует K[2], не K[5] как было в v4.0.0)
   s1 := K4_P_GOVERNOR * delta_omega + K2_I_GOVERNOR * integ_governor;
   u := Clamp(s1, 0.0, 1.0);
 
-  // Spool and smoke limiter. Keep cranking torque independent.
+  // Turbo response drives the sound and exhaust, independently of the governor.
   TurboDemand:=0;
   if DieselState=dsRunning then TurboDemand:=Clamp((u-0.035)*3.95,0,1);
   Boost:=Boost+(TurboDemand-Boost)*(1-Exp(-dt/IfThen(TurboDemand>Boost,1.35,0.65)));
-  u:=Min(u,0.135+0.865*Boost)*(1-0.12*Wear);
+  integ_governor := Clamp(integ_governor + delta_omega * dt, 0.0, 1.0);
   Q := u * Q_MAX;
-  // Net torque limits from 753 RE p26, add friction back for the integrator.
-  M_d:=Min(K3_TORQUE*Q,MC_LOAD+Min(2200.0,360000/Max(1.0,omega_eng)));
+  M_d := K3_TORQUE * Q;
+
   // ZDS has no fuel pressure channel. Approximate priming before cranking.
   if DieselState <> dsRunning then
   begin
@@ -682,7 +681,6 @@ begin
   // RRS stepDisel feeds M_in to M_gen directly. The starter alone uses ip.
   Mr := Clamp(MC_LOAD * omega_eng / 20.0, -MC_LOAD, MC_LOAD);
 
-  if DieselState=dsRunning then Mr:=Mr+(AuxKW+12*Sqr(FanDuty)*FanDuty)*1000/Max(65.0,omega_eng);
   dOmega := (M_d - M_in_cur - Mr) / J_SHAFT;
   omega_eng := omega_eng + dOmega * dt;
   omega_eng := Clamp(omega_eng, 0.0, OMEGA_MAX_CLAMP);
@@ -740,8 +738,8 @@ begin
   // ── СКОРОСТИ ВРАЩЕНИЯ ─────────────────────────────────────────────────
   // omega_in = omega дизеля
   // omega_out = ip_total * wheel_omega (RRS: hydro_trans->setOmegaOutput(ip*wheel_omega))
-  // Equivalent input speed for the original 2500 rpm converter map.
-  omega_in := omega_eng * (2500.0/1800.0);
+  omega_in := omega_eng;
+
   omega_out := Abs(speed_kph) / 3.6 / WHEEL_RADIUS * IP_GEAR;
 
   if Abs(omega_in) >= 0.1 then
@@ -788,8 +786,7 @@ begin
   u_gb_ref := Ord(is_brake);
 
   // ── АПЕРИОДИЧЕСКИЕ ЗВЕНЬЯ НАПОЛНЕНИЯ (ode_system) ────────────────────
-  u_gt_ref:=u_gt_ref*Clamp(GBPressure/0.8,0,1);
-  u_gm_ref:=u_gm_ref*Clamp(GBPressure/0.8,0,1);
+
   y_gt := y_gt + (u_gt_ref - y_gt) / T_GT * dt;
   y_gm := y_gm + (u_gm_ref - y_gm) / T_GM * dt;
   y_gb := y_gb + (u_gb_ref - y_gb) / T_GB * dt;
@@ -798,8 +795,7 @@ begin
   y_gb := Clamp(y_gb, 0.0, 1.0);
 
   // ── МОМЕНТ НА ВХОДЕ (RRS: M_in = cut(y_gt+y_gm,0,1) * k * omega_in²) ─
-  M_in_cur := Clamp(y_gt + y_gm, 0.0, 1.0) * Min(K_HT*Sqr(omega_in),Max(0.0,Min(2200.0,360000/Max(1.0,omega_eng))-
-      (AuxKW+12*Sqr(FanDuty)*FanDuty)*1000/Max(65.0,omega_eng)));
+  M_in_cur := Clamp(y_gt + y_gm, 0.0, 1.0) * K_HT * Sqr(omega_in);
 
   // ── ГИДРОТОРМОЗ ───────────────────────────────────────────────────────
   // RRS: M_gb = k_gb * brake_level_ref * Y[2] * omega_out²
@@ -815,7 +811,7 @@ begin
   // RRS: M_out = Y[0]*GTcoef*M_in + Y[1]*GMcoef*M_in - M_gb
   M_gt_tmp := y_gt * GTCoeff(omega_in, omega_out) * M_in_cur;
   M_gm_tmp := y_gm * GMCoeff(omega_in, omega_out) * M_in_cur;
-  M_gm_tmp:=M_gm_tmp*(1800.0/2500.0);
+
   GBHeat:=Clamp((M_in_cur*omega_eng-Abs((M_gt_tmp+M_gm_tmp)*omega_out)+
     Abs(M_gb_cur*omega_out))*0.001,0,400);
   M_out_cur := M_gt_tmp + M_gm_tmp - M_gb_cur;
@@ -876,17 +872,17 @@ begin
   if (brake>0) and (DieselState=dsRunning) and not Air.Emergency and
      (Abs(speed_raw)>=V_HYDRO_BRAKE_OFF_KPH) then begin
     demand:=brake*MaxBrakeKN(speed_raw);
-    targetGB:=Clamp(0.5*demand*WHEEL_RADIUS*OMEGA_GB_MAX/(P_GB_KW*IP_GEAR),0,1);
+    targetGB:=Clamp(demand*WHEEL_RADIUS*OMEGA_GB_MAX/(P_GB_KW*IP_GEAR),0,1);
 
     for id:=1 to MotorCount(RA3Cars+1) do begin
       hydro:=0;
       if Packs[id].DieselState=dsRunning then hydro:=Packs[id].M_gb_cur*IP_GEAR/(1000*WHEEL_RADIUS);
-      supplement[id]:=Clamp((demand-2*hydro)/MaxBrakeKN(speed_raw),0,brake)
+      supplement[id]:=Clamp((demand-hydro)/Max(0.00001,demand),0,brake)
     end
   end;
   HoldingBrake:=ControlAlive and (Abs(speed_raw)<1.0) and
     (Air.Handle=0) and (traction=0) and (brake=0) and not HoldSpeed;
-  if HoldingBrake then for id:=1 to MotorCount(RA3Cars+1) do supplement[id]:=1.5/2.7;
+  if HoldingBrake then for id:=1 to MotorCount(RA3Cars+1) do supplement[id]:=0.15/0.38;
   // RRS: the trailer receives SME_BRAKE_LEVEL. Only powered bogies release with GDB.
   BrakeCarCount:=Max(2,RA3Cars+1);
   BrakeCarCount:=Min(65,BrakeCarCount);
@@ -897,6 +893,7 @@ begin
   for id:=1 to MotorCount(RA3Cars+1) do with Nodes[MotorCar(id,BrakeCarCount-1)] do begin
     BlendActive:=True;
     MotorDemand:=supplement[id];
+    ReleaseMotor:=(targetGB>0) and (Packs[id].DieselState=dsRunning) and (Packs[id].M_gb_cur>0.01);
     Priming:=Packs[id].DieselState=dsPriming;
     Running:=Packs[id].DieselState=dsRunning;
     Cranking:=Packs[id].DieselState=dsCranking
@@ -905,7 +902,7 @@ begin
     (targetGB>0) and (Packs[1].DieselState=dsRunning) and (Packs[1].M_gb_cur>0.01),
     (targetGB>0) and (Packs[2].DieselState=dsRunning) and (Packs[2].M_gb_cur>0.01));
   cutTraction:=not Nodes[Network.CabIndex].Control or CabTractionLock or (DieselState<>dsRunning) or (revers_raw=0)
-    or Air.Emergency or Air.WagonBrakeFault or ParkingApplied or (Air.Handle=2) or (CylinderMax>0.001) or (brake>0);
+    or Air.Emergency or Air.WagonBrakeFault or ParkingApplied or (Air.Handle=2) or (CylinderMax>=ContactPressure) or (brake>0);
   if cutTraction then traction:=0;
   M_out_cur:=0;
   F_rail_cur:=0;
@@ -919,8 +916,8 @@ begin
   for id:=1 to MotorCount(RA3Cars+1) do begin
     packSpeed:=speed_raw;
     if IndependentDMU and (TrainLast=BrakeCarCount-1) then begin
-      car:=MotorCar(id,TrainLast);bog:=2*MotorBogie(id);
-      packSpeed:=1.8*(CarState[car].Axle[bog].Rim+CarState[car].Axle[bog+1].Rim)
+      car:=MotorCar(id,TrainLast);bog:=3*MotorBogie(id);
+      packSpeed:=3.6*CarState[car].Axle[bog].Rim
     end;
     Packs[id].AuxKW:=Nodes[MotorCar(id,BrakeCarCount-1)].DriveKW;
     for i:=1 to SUB_STEPS do begin
@@ -943,20 +940,7 @@ begin
       if (targetGB>0) and ((DumpTime[MotorBogie(id)]>0) or (SlideRatio[MotorBogie(id)]>0.06)) then part:=0;
     M_out_cur:=M_out_cur+part;
     rawN:=part*IP_GEAR/WHEEL_RADIUS;
-    // Only taper powered motion near the design speed.
-    if IndependentDMU and (traction>0) then begin
-      // Empirical wheel-force correction for the TMH 0..60 targets. Keep
-      // braking, the high-speed characteristic and the adhesion limit intact.
-      if (rawN*revers_raw>0) and (Abs(speed_raw)<80) then
-        case RA3Cars+1 of
-          2,4:rawN:=rawN*(1-0.0581*Clamp((80-Abs(speed_raw))/20,0,1));
-          3,6:rawN:=rawN*(1-0.0261*Clamp((80-Abs(speed_raw))/20,0,1));
-          5:rawN:=rawN*(1-0.0421*Clamp((80-Abs(speed_raw))/20,0,1))
-        end;
-      // Use drivetrain losses already included in the transmission.
-      // Taper positive effort near design speed without clamping the velocity.
-      if rawN*speed_raw>0 then rawN:=rawN*Clamp((121.0-Abs(speed_raw))/1.0,0,1)
-    end;
+
     if Packs[id].DieselState=dsRunning then F_adh_max_cur:=F_adh_max_cur+limitN;
     if Abs(rawN)>limitN then IsWheelSlipping:=True;
     DriveKN[id]:=rawN*0.001;
@@ -991,7 +975,6 @@ begin
     else if Abs(speed_raw) >= SpeedLimitKPH - 10.0 then
       F_to_write := F_to_write * (SpeedLimitKPH - Abs(speed_raw)) / 10.0;
   end;
-
 
   F_to_write:=BrakeForce(speed_raw,F_to_write);
   LocSection36_cur := F_to_write;  // оставляем для GetLocSection36() API
@@ -1061,6 +1044,7 @@ begin
   for id:=1 to 4 do begin
     with Packs[id] do begin
       FuelLitres:=EnsureRange(StrToIntDef(SysUtils.GetEnvironmentVariable('RA3_FUEL_L_'+IntToStr(id)),700),0,700);
+      TankA:=FuelLitres*0.5;TankB:=FuelLitres-TankA;
       AmbientC:=ambient;
       MTUProfile:=SameText(SysUtils.GetEnvironmentVariable('RA3_COOLANT_PROFILE'),'MTU');
       GBTemp:=AmbientC;

@@ -18,7 +18,7 @@ var
   SndToggles:array of Integer;
   SndValve,SndLastPipe,SndFilter,SndWindowGain,SndDeskGain,SndDeskPan:Single;
   SndBlade:Double;
-  SndDoor:array[0..5,0..1] of Double;
+  SndDoor,SndDoorWarn:array[0..5,0..1] of Double;
   SndRolling:array[0..5] of record Range,Velocity,TC,Flow:Single;Travel:Double end;
   SndJoint:array[0..5,0..3] of Integer;
   SndWorld:array[0..15] of Single;
@@ -32,42 +32,84 @@ begin
   Result:=bytes
 end;
 
-function AudioReady:Boolean;
-var folder:string;cnt:Integer;
+procedure RA3AudioLog(const line:string);
 begin
-  if not AudioTried then begin
-    AudioTried:=True;SoundFirst:=True;
-    folder:=ExtractFilePath(ParamStr(0));
-    AudioLib:=LoadLibrary(PChar(folder+'bass.dll'));
-    if AudioLib<>0 then begin
-      @AudioInit:=GetProcAddress(AudioLib,'BASS_Init');
-      @AudioDevice:=GetProcAddress(AudioLib,'BASS_GetDevice');
-      @AudioStream:=GetProcAddress(AudioLib,'BASS_StreamCreate');
-      @AudioPlay:=GetProcAddress(AudioLib,'BASS_ChannelPlay');
-      @AudioPause:=GetProcAddress(AudioLib,'BASS_ChannelPause');
-      @AudioAttr:=GetProcAddress(AudioLib,'BASS_ChannelSetAttribute');
-      @AudioRelease:=GetProcAddress(AudioLib,'BASS_StreamFree');
-      @AudioFree:=GetProcAddress(AudioLib,'BASS_Free');
-      if Assigned(AudioInit) and Assigned(AudioDevice) and Assigned(AudioStream)
-        and Assigned(AudioPlay) and Assigned(AudioPause) and Assigned(AudioRelease)
-        and Assigned(AudioFree) then begin
-        AudioOwned:=AudioInit(-1,44100,0,0,nil);
-        if AudioOwned or (AudioDevice<>$FFFFFFFF) then begin
-          cnt:=BuildBank(RA3Root+'sounds\');
-          NewCabLog(Format('RA3 stereo sources %d/%d',[cnt,LastClip]));
-          MixStream:=AudioStream(MixRate,2,0,@RA3StreamProc,nil);
-          if MixStream<>0 then begin
-            // Unbuffered pull from BASS' mixer thread for responsive controls.
-            if Assigned(AudioAttr) then AudioAttr(MixStream,13,0);
-            AudioOK:=AudioPlay(MixStream,False)
-          end
-        end
-      end
-    end;
-    NewCabLog('RA3 stereo ready='+IntToStr(Ord(AudioOK)))
+  NewCabLog(line);
+  AddToLogFile(EngineLog,line)
+end;
+
+{$I RA3Wave.inc}
+
+var AudioRetry:Cardinal;
+    AudioClips:Integer;
+
+procedure ReleaseAudioOutput;
+begin
+  AudioOK:=False;
+  CloseWave;
+  if MixStream<>0 then AudioRelease(MixStream);
+  MixStream:=0;
+  if AudioOwned then AudioFree;
+  AudioOwned:=False;
+  if AudioLib<>0 then FreeLibrary(AudioLib);
+  AudioLib:=0
+end;
+
+function TryBass(const folder:string):Boolean;
+begin
+  Result:=False;
+  if not FileExists(folder+'bass.dll') then Exit;
+  AudioLib:=LoadLibrary(PChar(folder+'bass.dll'));
+  if AudioLib=0 then Exit;
+  @AudioInit:=GetProcAddress(AudioLib,'BASS_Init');
+  @AudioDevice:=GetProcAddress(AudioLib,'BASS_GetDevice');
+  @AudioStream:=GetProcAddress(AudioLib,'BASS_StreamCreate');
+  @AudioPlay:=GetProcAddress(AudioLib,'BASS_ChannelPlay');
+  @AudioPause:=GetProcAddress(AudioLib,'BASS_ChannelPause');
+  @AudioAttr:=GetProcAddress(AudioLib,'BASS_ChannelSetAttribute');
+  @AudioRelease:=GetProcAddress(AudioLib,'BASS_StreamFree');
+  @AudioFree:=GetProcAddress(AudioLib,'BASS_Free');
+  if not (Assigned(AudioInit) and Assigned(AudioDevice) and Assigned(AudioStream)
+    and Assigned(AudioPlay) and Assigned(AudioPause) and Assigned(AudioRelease)
+    and Assigned(AudioFree)) then Exit;
+  AudioOwned:=AudioInit(-1,44100,0,0,nil);
+  if (AudioDevice=$FFFFFFFF) or (AudioDevice=0) then Exit;
+  MixStream:=AudioStream(MixRate,2,0,@RA3StreamProc,nil);
+  if MixStream=0 then Exit;
+  if Assigned(AudioAttr) then AudioAttr(MixStream,13,0);
+  Result:=AudioPlay(MixStream,False)
+end;
+
+function AudioReady:Boolean;
+var folder:string;tick:Cardinal;
+begin
+  Result:=False;
+  if AudioOK then begin
+    if (WaveDevice=0) or (InterlockedCompareExchange(WaveFailed,0,0)=0) then begin Result:=True;Exit end;
+    ReleaseAudioOutput
   end;
+  tick:=GetTickCount;
+  if AudioTried and (Cardinal(tick-AudioRetry)<4000) then Exit;
+  AudioRetry:=tick;SoundFirst:=True;
+  folder:=ExtractFilePath(ParamStr(0));
+  if not AudioTried then begin
+    AudioTried:=True;
+    if RouteReady then RA3AudioLog(Format('RA3: KLUB=%d alternate=%d',[PByte($007498A8)^,PByte($007498AC)^]));
+    AudioClips:=BuildBank(RA3Root+'sounds\',folder+'data\'+RA3Folder+'\01801\sounds\');
+    RA3AudioLog(Format('RA3 stereo sources %d/%d',[AudioClips,LastClip]))
+  end;
+  if AudioClips=0 then Exit;
+  AudioOK:=TryBass(folder);
+  if AudioOK then RA3AudioLog('RA3 output BASS')
+  else begin
+    ReleaseAudioOutput;
+    AudioOK:=OpenWave;
+    if AudioOK then RA3AudioLog('RA3 output waveOut')
+  end;
+  RA3AudioLog('RA3 stereo ready='+IntToStr(Ord(AudioOK)));
   Result:=AudioOK
 end;
+
 
 procedure PauseRA3Audio(value:Boolean);
 begin
@@ -75,22 +117,22 @@ begin
   AudioPaused:=value;
   if value then begin PAStop(False);Captured:=-1 end;
   if not AudioOK then Exit;
+  if WaveDevice<>0 then begin
+    if value then waveOutPause(WaveDevice) else begin
+      LastMix:=0;SoundFirst:=True;waveOutRestart(WaveDevice)
+    end;
+    Exit
+  end;
   if value then AudioPause(MixStream) else begin
     LastMix:=0;SoundFirst:=True;AudioPlay(MixStream,False)
   end
 end;
 procedure StopRA3Audio;
 begin
+  ReleaseAudioOutput;
   PAShutdown;
-  if not AudioTried then Exit;
-  AudioOK:=False;
-  if MixStream<>0 then AudioRelease(MixStream);
-  MixStream:=0;
-  if AudioOwned then AudioFree;
-  AudioOwned:=False;
-  ClearBank;
-  if AudioLib<>0 then FreeLibrary(AudioLib);
-  AudioLib:=0;AudioTried:=False
+  if AudioTried then ClearBank;
+  AudioTried:=False;AudioPaused:=False;AudioRetry:=0;AudioClips:=0
 end;
 
 function UnitLevel(x:Single):Single;inline;
@@ -191,7 +233,7 @@ begin
     dsCranking:WorldLoop(slot+3,cCrank,0,y,1,0.47,rate,0.015,0.15);
     dsRunning:begin
       rpm:=PackRPM(i);
-      q:=UnitLevel((rpm-800)/1000);
+      q:=UnitLevel((rpm-800)/1700);
       power:=UnitLevel((Packs[i].ShaftKW-0.3*Packs[i].omega_eng-20)/342);
       boost:=UnitLevel(Packs[i].Boost);
       outside:=UnitLevel((SndWindowGain-0.69)/0.31);
@@ -203,7 +245,7 @@ begin
       // before the shafts have spun down. The turbo follows simulated boost.
       WorldLoop(slot+4,cIdle,0,y,0.9,(0.39-0.102*outside)*Cos(q*1.41),rate*(0.97+0.405*q),0.10,0.145);
       WorldLoop(slot+5,cPower,0,y,0.9,(0.26+0.105*power)*(1-0.35*outside)*Sin(q*1.55),rate*(0.70+0.365*q));
-      WorldLoop(slot+6,cBlock,0,y,0.97,0.068+0.15*power,rate*EnsureRange(rpm/800,0.83,2.31));
+      WorldLoop(slot+6,cBlock,0,y,0.97,0.068+0.15*power,rate*(1+1.31*q));
       WorldLoop(slot+7,cTurbo,0,y,1.26,0.082*boost*(0.24+0.76*q),0.72+0.42*q+0.14*boost,0.12,0.24)
     end
   end
@@ -234,8 +276,8 @@ begin
   flow:=Min(1.0,Abs(delta)/dt*0.52);
   SndRolling[j].TC:=tc;
   SndRolling[j].Flow:=SndRolling[j].Flow+(flow-SndRolling[j].Flow)*Min(1.0,dt*11);
-  WorldLoop(88+j,cFill,0,1.3,1,0.135*SndRolling[j].Flow,0.81+0.16*UnitLevel(tc/2.7),0.025,0.13);
-  pressure:=UnitLevel(tc/2.7);
+  WorldLoop(88+j,cFill,0,1.3,1,0.135*SndRolling[j].Flow,0.81+0.16*UnitLevel(tc/FullCylinderPressure),0.025,0.13);
+  pressure:=UnitLevel(tc/FullCylinderPressure);
   slip:=0;for i:=0 to 3 do slip:=Max(slip,Abs(CarState[j].Axle[i].Slip));
   squeal:=UnitLevel(Abs(CarCurve[j])*530-0.48)*UnitLevel(v/23);
   WorldLoop(64+j,cShoe,0,5.6,0.62,UnitLevel(v/3)*pressure*(0.059+0.096*UnitLevel((26-v)/20)),
@@ -279,13 +321,17 @@ begin
     if not SoundFirst then begin
       if (delta>0) and (SndDoor[j,i]<=0) or (delta<0) and (SndDoor[j,i]>=1) then
         WorldHit(cVent,dx,0,1.2,0.154,1.18);
-      if (delta<0) and (SndDoor[j,i]>=1) then WorldHit(cDoor,dx,0,2.7,0.245,1);
+
       if ((delta<0) and (w<=0)) or ((delta>0) and (w>=1)) then
         WorldHit(cLatch,dx,0,1.47,0.30-0.103*w,0.92+0.19*w);
       WorldLoop(76+j*2+i,cDoorDrive,dx,0,1.66,0.173*UnitLevel(Abs(delta)/dt*2.7),
         0.67+0.43*UnitLevel(Abs(delta)/dt*1.9),0.033,0.075)
     end;
-    SndDoor[j,i]:=w
+    SndDoor[j,i]:=w;
+    if i=0 then w:=DoorMotion[j].warnL else w:=DoorMotion[j].warnR;
+    if not SoundFirst and (w>0) and ((SndDoorWarn[j,i]=0) or
+        (Trunc(w)>Trunc(SndDoorWarn[j,i]))) then WorldHit(cDoor,dx,0,2.7,0.245,1);
+    SndDoorWarn[j,i]:=w
   end;
   if FanRPM[j]>1 then WorldLoop(100+j,cFan,0,0,3.63,0.064*UnitLevel(FanRPM[j]/480),0.65+0.39*UnitLevel(FanRPM[j]/480))
 end;

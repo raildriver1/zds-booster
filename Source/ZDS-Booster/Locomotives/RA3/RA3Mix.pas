@@ -27,7 +27,7 @@ type
   TMixFrame=array[0..LastSlot] of TMixCmd;
 var
   Scene:TMixFrame;
-function BuildBank(const folder:string):Integer;
+function BuildBank(const folder,standard:string):Integer;
 procedure ClearBank;
 procedure OpenScene;
 procedure PublishScene;
@@ -91,8 +91,13 @@ begin
   end
 end;
 
-function BuildBank(const folder:string):Integer;
+function BuildBank(const folder,standard:string):Integer;
 var i:Integer; suffix:string;
+  function TrySource(const dir:string):Boolean;
+  begin
+    Result:=LoadPCM(dir+'ra3-mix\'+suffix,Clips[i]) or
+            LoadPCM(dir+'ra3-head\'+suffix,Clips[i])
+  end;
 begin
   Result:=0;
   if not Locked then begin InitializeCriticalSection(Lock);Locked:=True end;
@@ -100,8 +105,7 @@ begin
   FillChar(Live,SizeOf(Live),0);Counter:=0;NextHit:=LastBed;
   for i:=1 to LastClip do begin
     suffix:=ClipNames[i]+'.wav';
-    if LoadPCM(folder+'ra3-mix\'+suffix,Clips[i]) then Inc(Result)
-    else LoadPCM(folder+'ra3-head\'+suffix,Clips[i])
+    if TrySource(folder) or (not SameText(folder,standard) and TrySource(standard)) then Inc(Result)
   end
 end;
 procedure ClearBank;

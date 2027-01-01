@@ -918,7 +918,7 @@ begin
 
   limit:=GetLimitSpeedValue;
 
-  if (limit<=0) or (limit>120) then limit:=120;
+  if (limit<0) or (limit>121) or ((limit=0) and not CabMeters.Valid) then limit:=120;
 
   Box(0,55,800,2,Grid);
 

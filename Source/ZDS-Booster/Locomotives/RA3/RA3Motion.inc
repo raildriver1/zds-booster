@@ -1,6 +1,6 @@
 function MotionDir:string; begin Result:=RA3Root+'motion018\' end;
 type TDoorMotion=record
-  l,r,sl,sr,outL,outR,sideL,sideR:Double
+  l,r,sl,sr,outL,outR,sideL,sideR,warnL,warnR:Double
 end;
 var Moving:array[1..23,0..7] of Integer;
     LastPart:array[1..23] of Integer;

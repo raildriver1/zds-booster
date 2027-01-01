@@ -1357,7 +1357,7 @@ begin
 
       // Отрисовываем барграфы давления
       if RA3NumberSelected then begin
-      DrawCompletePressureBar(0.0676, 'ТЦ', CylinderMax * scaleFactor);
+      DrawCompletePressureBar(0.0676, 'ТЦ', CabBogieTC(1) * scaleFactor);
       DrawCompletePressureBar(0.0896, 'ТМ', Air.Pipe * scaleFactor);
       DrawCompletePressureBar(0.111, 'УР', Air.Equalizer * scaleFactor);
       end else begin

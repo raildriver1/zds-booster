@@ -79,7 +79,7 @@ begin
   Assert((Abs(host)<0.00001) and (RailReport.Mass>140) and (RailReport.Mass<145));
   Assert((RailReport.Profile>12) and (RailReport.Braking>9) and (Abs(RailReport.Resultant)<0.001));
   Air.Parked:=False;
-  for i:=0 to 2 do Nodes[i].ParkPipe:=5.1;
+  for i:=0 to 2 do Nodes[i].ParkPipe:=FullParkPressure;
   for i:=1 to 1000 do ApplyRailForce(0.01);
   Assert((host>0.5) and (RailReport.Acceleration>0));
   Air.WagonBrakeFault:=True;
@@ -98,6 +98,25 @@ begin
   Assert(not SpeedPending);
   RequestRA3Speed(-30);ApplyRailForce(0.001);Assert(Abs(host*3.6+30)<0.1);
   RequestRA3Speed(0);ApplyRailForce(0.001);Assert(Abs(host)<0.01);
+  ResetAir;Air.Active:=True;BrakeCarCount:=3;RA3Cars:=2;
+  for i:=0 to 2 do begin CarGrade[i]:=-8;CarCurve[i]:=0 end;
+  FillChar(DriveKN,SizeOf(DriveKN),0);
+  Integrating:=False;host:=60/3.6;
+  for i:=1 to 1500 do begin
+    ApplyRailForce(0.01);
+    if i=100 then x:=RailV
+  end;
+  Assert(Abs(RailReport.Mass-140.4)<0.00001);
+  Assert(Abs((RailV-x)/14-0.04381)<0.0001);
+  for i:=0 to 2 do CarCurve[i]:=-1/500;
+  Integrating:=False;host:=60/3.6;
+  for i:=1 to 1500 do begin
+    ApplyRailForce(0.01);
+    if i=100 then x:=RailV
+  end;
+  Assert(Abs((RailV-x)/14-0.03079)<0.0001);
+  Assert((RailReport.Braking=0) and (RailReport.Traction=0));
+  writeln('PASS mass 140.4 t, coast -8 permille, straight and R500');
   writeln('PASS speed 100/-30/0, preserve travel, synchronize axles');
   writeln('PASS parked start, HUD, instructor 30, release, running start');
   writeln('PASS SA3, independent traction, braking, rear-only descent, axle slip, rupture, roll')

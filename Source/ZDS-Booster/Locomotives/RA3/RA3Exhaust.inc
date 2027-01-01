@@ -58,7 +58,7 @@ begin
   end;
   with Packs[id] do begin
     load:=EnsureRange((ShaftKW-0.3*omega_eng)/360,0.0,1.0);
-    spin:=EnsureRange((PackRPM(id)-800)/1000,0.0,1.0);
+    spin:=EnsureRange((PackRPM(id)-800)/1700,0.0,1.0);
     lag:=EnsureRange(TurboDemand-Boost,0.0,1.0);
     cold:=EnsureRange((65-WaterC)/62,0.0,1.0);
     steam:=EnsureRange((8-AmbientC)/26,0.0,1.0);

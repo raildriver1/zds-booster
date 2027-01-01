@@ -16,9 +16,9 @@ begin
   Assert(Nodes[4].Pump and not Nodes[0].Pump);
   Assert((Nodes[0].I110>0) and (Nodes[1].I110<0));
   Assert((Nodes[1].U24=0) and (Nodes[0].U24>20));
-  AdvanceAir(1.5,1,1,0.5,True,False);
+  AdvanceAir(3.0,1,1,0.5,True,False);
   Assert((Nodes[0].TC[0]=0) and (Nodes[0].TC[1]>Nodes[1].TC[0]));
-  Run(100);Air.Handle:=2;Run(100);
+  Run(1200);Air.Handle:=2;Run(100);
   Assert((Nodes[0].BP<Nodes[1].BP) and (Nodes[1].BP<Nodes[2].BP));
   Assert(Nodes[0].TC[0]>Nodes[4].TC[0]);
   Nodes[1].Split:=True;Run(100);

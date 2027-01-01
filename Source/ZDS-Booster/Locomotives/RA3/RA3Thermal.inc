@@ -21,7 +21,9 @@ begin
     end;
     if dt>0 then FlowLph:=Min(FlowLph,FuelLitres*3600/dt);
     UsedLitres:=UsedLitres+FlowLph*dt/3600;
-    FuelLitres:=Max(0.0,FuelLitres-FlowLph*dt/3600);
+    TankA:=Max(0.0,TankA-FlowLph*dt/7200);
+    TankB:=Max(0.0,TankB-FlowLph*dt/7200);
+    FuelLitres:=TankA+TankB;
     if FuelLitres<1E-8 then FuelLitres:=0;
     gbTarget:=Min(1.12,spin*0.86)*Clamp(1.0+(85-GBTemp)*0.004,0.55,1.25)*(1-0.16*Wear);
     GBPressure:=GBPressure+(gbTarget-GBPressure)*(1-Exp(-dt/0.65));

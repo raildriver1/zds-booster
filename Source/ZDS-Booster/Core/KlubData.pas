@@ -3,6 +3,8 @@ interface
 uses
   SysUtils, Windows, Classes;
 
+procedure ReadRA3Section(picket:Integer;forwardDir:Boolean;out current,upcoming,boundary:Integer);
+function NativeSpeedLimit:Integer;
 var BilBlock160: Boolean = False;
 
 function GetSpeed: string;
@@ -303,6 +305,7 @@ begin
     // Настройки изменились - сбрасываем кеш
     CachedRoutePath := RoutePath;
     CachedRouteValue := RouteValue;
+    CachedFileName := '';
     RangesCount := 0;
     
     Result := (CachedRoutePath <> '');
@@ -416,6 +419,35 @@ begin
 end;
 
 // Модифицированная функция GetSpeedLimitByTRACK с патчингом
+function NativeSpeedLimit:Integer;
+begin Result:=PWord(BaseAddress+_speedLimit)^ end;
+
+procedure ReadRA3Section(picket:Integer;forwardDir:Boolean;out current,upcoming,boundary:Integer);
+var lo,hi,i,k:Integer;
+begin
+  current:=0;upcoming:=0;boundary:=-1;
+  if (picket<=0) or not GetCachedSettings then Exit;
+  if CachedFileName='' then LoadSpeedRanges;
+  lo:=0;hi:=RangesCount-1;
+  while lo<=hi do begin
+    i:=(lo+hi) div 2;
+    if picket<SpeedRanges[i].MinRange then hi:=i-1
+    else if picket>SpeedRanges[i].MaxRange then lo:=i+1
+    else begin
+      current:=SpeedRanges[i].SpeedLimit;
+      k:=i;
+      repeat
+        if forwardDir then Inc(k) else Dec(k);
+        if (k<0) or (k>=RangesCount) then Exit
+      until SpeedRanges[k].SpeedLimit<>current;
+      upcoming:=SpeedRanges[k].SpeedLimit;
+      if forwardDir then boundary:=SpeedRanges[k].MinRange
+      else boundary:=SpeedRanges[k].MaxRange;
+      Exit
+    end
+  end
+end;
+
 function GetSpeedLimitByTRACK: Integer;
 const
   PATCH_ADDRESS = $004970BE + 3; // Адрес где находятся байты A0 00
@@ -1060,7 +1092,8 @@ var
   val: Word;
 begin
   try
-    val := PWord(BaseAddress + _speedLimit)^;
+    if Air.Active and CabMeters.Valid then val:=CabMeters.Limit
+    else val := PWord(BaseAddress + _speedLimit)^;
     Result := IntToStr(val);
   except
     Result := 'Err';
@@ -1098,6 +1131,7 @@ function GetLimitSpeedValue: Integer;
 begin
   try
     // Используй тот же адрес, что и в GetLimitSpeed, но возвращай число
+    if Air.Active and CabMeters.Valid then begin Result:=CabMeters.Limit;Exit end;
     Result := PWord(BaseAddress + _speedLimit)^;
     Result := Abs(Result);
   except
@@ -1108,6 +1142,7 @@ end;
 function GetTargetSpeedValue: Integer;
 begin
   try
+    if Air.Active and CabMeters.Valid then begin Result:=CabMeters.Target;Exit end;
     Result := PWord(BaseAddress + _targetSpeed)^;
     Result := Abs(Result);
   except
@@ -1552,7 +1587,8 @@ begin
     OldDecimalSeparator := DecimalSeparator;
     DecimalSeparator := '.';
     try
-      val := PDouble(BaseAddress + _acceleration)^;
+      if Air.Active then val:=CabMeters.Acceleration
+      else val := PDouble(BaseAddress + _acceleration)^;
       Result := FormatFloat('0.00', val);
     finally
       DecimalSeparator := OldDecimalSeparator;

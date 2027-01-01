@@ -1,5 +1,13 @@
 unit RA3Air;
 interface
+// BTO-092 pressure reducer (both head and trailer). The air network
+// uses kgf/cm2. The brake force curve reaches Kmax at 0.40 MPa.
+const FullCylinderPressure = 0.38 / 0.0980665;
+      FullParkPressure = 0.40 / 0.0980665;
+      ContactPressure = 0.04 / 0.0980665;
+function AxleBrakeKN(speed,tc,parkRatio:Double):Double;
+function CabBogieTC(b:Integer):Double;
+function BrakesReleased(tailOnly:Boolean):Boolean;
 function CylinderKN(speed,tc:Double):Double;
 type
   TAirCircuit = record
@@ -10,8 +18,9 @@ type
   TCarNetwork=record
     Main,Reserve,BP,Volume,GenV,PumpV,Soc24,Soc110,U24,U110,I24,I110:Double;
     TC,SlideRatio,DumpTime:array[0..1] of Double;
+    PilotBP,PilotEP:Double;
     ParkPipe,MotorDemand:Double;
-    BlendActive,ObstructL,ObstructR:Boolean;
+    BlendActive,ReleaseMotor,ObstructL,ObstructR:Boolean;
     PhaseTime,SupplyV,PhaseA,PhaseB,PhaseC,DriveKW,LoadW:Double;
     SalonDemand,CabDemand,GenVA,GenAmps,LoadVar:Double;
     EPKTrip:Boolean;
@@ -25,7 +34,12 @@ type
     ExternalPlug,Feed380,Feed110,OilTrip,OilLow,CoolantLow,HotTrip,MTUTrip,LinkFault,PhaseFault:Boolean;
     Split,Connected,Control,Running,Cranking,Converter,Pump:Boolean
   end;
-var Nodes:array[0..64] of TCarNetwork;
+var CabMeters:record
+      PreviousSpeed,SampleSpeed,LastSpeed,Elapsed,Acceleration,LostDistance:Double;
+      LastAspect,LostCap,Limit,Target:Integer;
+      HavePrevious,LostCode,Valid:Boolean
+    end;
+    Nodes:array[0..64] of TCarNetwork;
     Network:record
       EPBOff:Boolean;
       CabAux110,CabAux24:Double; // auxiliary currents, estimated in A
@@ -42,7 +56,6 @@ function MotorBogie(id:Integer):Integer;
 function CarCentreOffset(car,last:Integer):Double;
 function CarHalfLength(car,last:Integer):Double;
 function TruckCentreOffset(car,last:Integer):Double;
-function FullTC(car,b,last:Integer):Double;
 function ParkingEffort(car:Integer):Double;
 function ParkingApplied:Boolean;
 procedure BlockSupervision(powered,armed,pss,rb:Boolean;limit,speed,dt:Double);
@@ -52,8 +65,13 @@ procedure AdvanceAir(dt, front, rear, middle: Double; releaseFront, releaseRear:
 function CylinderMax: Double;
 function CylinderMin: Double;
 function BrakeForce(speed, drive: Double): Double;
+procedure ResetBlockMotion(v:Double);
+procedure SampleBlockMotion(v,dt:Double);
+procedure UpdateBlockLimits(armed:Boolean;aspect,track,next,native:Integer;
+                           toChange,toSignal:Double);
 implementation
 uses Math;
+{$I RA3Instruments.inc}
 // Heads 1 and 2 are the outer cabs. 4=2+2, 5=3+2, 6=3+3.
 function MotorCount(cars:Integer):Integer;
 begin if cars in [4..6] then Result:=4 else Result:=2 end;
@@ -97,15 +115,9 @@ begin
 end;
 function MotorBogie(id:Integer):Integer;
 begin Result:=Ord(id in [2,3]) end;
-function FullTC(car,b,last:Integer):Double;
-var id:Integer;
-begin
- id:=MotorIndex(car,last);
- if (id>0) and (b=MotorBogie(id)) then Result:=2.7 else Result:=2.6
-end;
 function ParkingEffort(car:Integer):Double;
 begin
- Result:=EnsureRange((5.1-Nodes[car].ParkPipe)/5.1,0.0,1.0);
+ Result:=EnsureRange(1-Nodes[car].ParkPipe/FullParkPressure,0.0,1.0);
  if not Air.Active and Air.Parked then Result:=1
 end;
 function ParkingApplied:Boolean;
@@ -131,7 +143,7 @@ begin
     if pss and (not Watching or not LastPSS) then VigilancePending:=True;
     if rb and not LastRB and VigilancePending and (VigilanceTime>0) then VigilancePending:=False;
     if VigilancePending then VigilanceTime:=VigilanceTime+dt else VigilanceTime:=0;
-    OverspeedWarn:=(limit>0) and (limit<=300) and (speed>limit+0.5);
+    OverspeedWarn:=((limit>0) or (CabMeters.Valid and (CabMeters.LastAspect in [2,3]))) and (limit<=300) and (speed>limit+0.5);
     if OverspeedWarn then OverspeedTime:=OverspeedTime+dt else OverspeedTime:=0;
     if ((speed>0.05) and (VigilanceTime>=ResponseTime)) or (OverspeedTime>=OverTime) then EPKLatched:=True
   end;
@@ -157,12 +169,13 @@ end;
 procedure ResetAir;
 var j:Integer;
 begin
+  FillChar(CabMeters,SizeOf(CabMeters),0);
   FillChar(Air,SizeOf(Air),0);
   FillChar(Network,SizeOf(Network),0);
   Network.Gen:=True;Network.HighBus:=True;Network.LowBus:=True;Network.Controls:=True;
   FillChar(Nodes,SizeOf(Nodes),0);for j:=0 to High(Nodes) do Nodes[j].LoadFactor:=1;
   for j:=0 to High(Nodes) do with Nodes[j] do begin
-    Main:=8.0;Reserve:=8.0;BP:=5.1;ParkPipe:=5.1;Soc110:=1;Soc24:=1
+    Main:=8.0;Reserve:=8.0;BP:=5.1;ParkPipe:=FullParkPressure;Soc110:=1;Soc24:=1
   end;
   Air.Main:=8.0;
   Air.Equalizer:=5.1;
@@ -214,7 +227,80 @@ begin
  Result:=True;
  if last in [3..5] then Result:=(a<MotorCar(4,last))=(b<MotorCar(4,last))
 end;
+// All local bogie numbers run from the active cab towards the tail.
+function CabBogieTC(b:Integer):Double;
+var j:Integer;
+begin
+  j:=EnsureRange(Network.CabIndex,0,BrakeCarCount-1);
+  if not Air.Active then begin Result:=0; Exit end;
+  if j>0 then b:=1-b;
+  Result:=Nodes[j].TC[b]
+end;
+
+function BrakesReleased(tailOnly:Boolean):Boolean;
+var j,b,tail,outer:Integer;
+begin
+  tail:=BrakeCarCount-1;outer:=1;
+  if Network.CabIndex>0 then begin tail:=0;outer:=0 end;
+  Result:=False;
+  if tailOnly then begin Result:=Nodes[tail].TC[outer]<ContactPressure;Exit end;
+  for j:=0 to BrakeCarCount-1 do
+    for b:=0 to 1 do
+      if ((j<>tail) or (b<>outer)) and (Nodes[j].TC[b]>=ContactPressure) then Exit;
+  Result:=True
+end;
+
+// BTO-092: pneumatic and EPB pilots feed a common selector. Pressures
+// are kgf/cm2. The two 1-litre chambers use the ZPK direct-flow option.
+function PilotPressure(var car:TCarNetwork; cmd,h:Double):Double;
+const PilotVolume=0.001;
+      HalfBand=0.002/0.0980665;
+var head,d,old:Double;
+begin
+  with car do begin
+    head:=Min(Reserve,FullCylinderPressure);
+    d:=(0.47*PilotBP+BP)*0.0980665-0.49;
+    old:=PilotBP;
+    if d<0 then PilotBP:=PilotBP+Max(0.0,head-PilotBP)*Min(1.0,-1000*d)*0.002*h/PilotVolume
+    else PilotBP:=PilotBP*(1-Min(1.0,1000*d)*0.001*h/PilotVolume);
+    Reserve:=Reserve-Max(0.0,PilotBP-old)*PilotVolume/0.1;
+    d:=FullCylinderPressure*EnsureRange(cmd,0.0,1.0)-PilotEP;
+    old:=PilotEP;
+    if d>=HalfBand then PilotEP:=PilotEP+Max(0.0,head-PilotEP)*0.001*h/PilotVolume
+    else if (d<=-HalfBand) or (cmd<=0) then PilotEP:=PilotEP*(1-0.002*h/PilotVolume);
+    Reserve:=Reserve-Max(0.0,PilotEP-old)*PilotVolume/0.1;
+    Result:=Max(PilotBP,PilotEP)
+  end
+end;
+
+// RD-304 relay and four cylinders per bogie. Integrate the open branch
+// exactly over one step, limiting the exchanged mass at pilot balance.
+procedure StepCylinder(var p,reserve:Double; target,h:Double; dumping:Boolean);
+const Volume=0.001+Pi*0.19*0.19*0.132;
+      SupplyVolume=0.1;
+      Inlet=0.006;Outlet=0.01;
+var source,dp,k,d:Double;
+begin
+  p:=Max(0.0,p-h*1E-6*p/Volume);
+  d:=(target-p)*0.0980665;
+  if (d< -0.001) or dumping then begin
+    k:=Min(Outlet,5*(-d-0.001));
+    if dumping then k:=0.04;
+    p:=Max(target,p*Exp(-k*h/Volume))
+  end else if (d>0.001) and (reserve>p) then begin
+    source:=Min(FullCylinderPressure,reserve);
+    k:=Min(Inlet,5*(d-0.001));
+    dp:=Min(target-p,(source-p)*(1-Exp(-k*h/Volume)));
+    dp:=Max(0.0,Min(dp,(reserve-p)/(1+Volume/SupplyVolume)));
+    p:=p+dp;
+    reserve:=reserve-dp*Volume/SupplyVolume
+  end;
+  if (target<0.001) and (p*0.0980665<0.0015) then p:=0
+end;
+
 procedure NetworkStep(h,front,rear,middle:Double;releaseFront,releaseRear:Boolean);
+const ParkVolume=2*2*0.005; // two accumulators on each of two bogies
+      SupplyVolume=0.1;
 var j,b,last:Integer; head,linked,live:Boolean;
     cmd,target,q,flow,old,source,starter,charge,auxLoad,acLoad,hvac,dc,shared,sharedQ,amps,online:Double;
     db,dm:array[0..64] of Double;
@@ -385,21 +471,27 @@ begin
     Air.Pump:=Air.Pump or Pump;
     // Distributed emergency vent and finite spring-brake chamber travel.
     if Air.Emergency then BP:=Approach(BP,0,6.0*h);
-    if Air.Parked then ParkPipe:=Approach(ParkPipe,0,3.0*h)
-    else ParkPipe:=Approach(ParkPipe,Min(Main,5.1),2.5*h);
+    if Air.Parked then ParkPipe:=ParkPipe*Exp(-0.006*h/ParkVolume)
+    else if (Reserve>ParkPipe) and (ParkPipe<FullParkPressure) then begin
+      flow:=Min(FullParkPressure-ParkPipe,(Reserve-ParkPipe)*(1-Exp(-0.003*h/ParkVolume)));
+      ParkPipe:=ParkPipe+flow;
+      Reserve:=Reserve-flow*ParkVolume/SupplyVolume
+    end;
+    cmd:=middle;
+    if j=0 then cmd:=front;
+    if j=last then cmd:=rear;
+    if BlendActive then cmd:=MotorDemand;
+    if Network.EPBOff or not Control or not Nodes[Network.CabIndex].Control then cmd:=0;
+    if Air.Emergency and Control and not Network.EPBOff then cmd:=1;
+    if not Connected then cmd:=0;
+    source:=PilotPressure(Nodes[j],cmd,h);
     for b:=0 to 1 do begin
-      cmd:=middle;
-      if j=0 then begin cmd:=front;if releaseFront and (b=0) then cmd:=0 end;
-      if j=last then begin cmd:=rear;if releaseRear and (b=1) then cmd:=0 end;
-      if BlendActive and (b=MotorBogie(MotorIndex(j,last))) then cmd:=MotorDemand;
-      if Network.EPBOff or not Control or not Nodes[Network.CabIndex].Control then cmd:=0;
-      // 753.00.00.00.000 RE2, leaves 112-114. Empty-car reference.
-      q:=FullTC(j,b,last);
-      target:=q*EnsureRange((5.06-BP)/1.4,0.0,1.0);
-      if Air.Emergency or not Connected then begin
-        cmd:=0;
-        if BP<5.0 then target:=q
-      end else target:=Max(target,q*EnsureRange(cmd,0.0,1.0));
+      q:=FullCylinderPressure;
+      target:=source;
+      // KEB vents just the motor bogie under powered hydraulic braking.
+      if not Air.Emergency and Connected and Control and (U110>=99) and
+         ((BlendActive and ReleaseMotor and (b=MotorBogie(MotorIndex(j,last)))) or
+          ((j=0) and releaseFront and (b=0)) or ((j=last) and releaseRear and (b=1))) then target:=0;
       // Instructor 30 acts through the individual car distributors, even
       // without electrical control. Leave the driver's car under local control.
       if Air.WagonBrakeFault and (j<>Network.CabIndex) then target:=q;
@@ -408,15 +500,7 @@ begin
       DumpTime[b]:=Max(0.0,DumpTime[b]-h);
       if DumpTime[b]>0 then target:=0
       else if SlideRatio[b]>0.06 then target:=Min(target,TC[b]);
-      old:=TC[b];
-      if target<old then TC[b]:=Approach(old,target,IfThen(DumpTime[b]>0,6.0,1.1)*h)
-      else if Reserve>old then begin
-        target:=Min(Reserve,target);
-        if Air.Emergency or not Connected then TC[b]:=Approach(old,target,1.45*h)
-        else if cmd>0 then TC[b]:=Approach(old,target,1.08*h)
-        else TC[b]:=Approach(old,target,1.0*h);
-        Reserve:=Max(0.0,Reserve-0.12*(TC[b]-old))
-      end
+      StepCylinder(TC[b],Reserve,target,h,DumpTime[b]>0)
     end
   end
 end;
@@ -450,11 +534,18 @@ begin
   Result:=8*9.81*K*0.44*(K+20)*(speed+150)/((4*K+20)*(2*speed+150))
 end;
 function MaxBrakeKN(speed:Double):Double;
-begin Result:=CylinderKN(speed,2.7) end;
+begin Result:=CylinderKN(speed,FullCylinderPressure) end;
 function CylinderKN(speed,tc:Double):Double;
 begin
   // RRS brake-mech: the piston takes up clearance before shoe contact.
   Result:=ShoeForceKN(speed,1.45*EnsureRange((tc*0.0980665-0.04)/0.36,0.0,1.0))
+end;
+function AxleBrakeKN(speed,tc,parkRatio:Double):Double;
+var k,k2:Double;
+begin
+  k:=1.45*EnsureRange((tc*0.0980665-0.04)/0.36,0.0,1.0);
+  k2:=Min(1.45,k+1.45*EnsureRange(parkRatio,0.0,1.0));
+  Result:=(ShoeForceKN(speed,k)+ShoeForceKN(speed,k2))/8
 end;
 function BrakeForce(speed,drive: Double): Double;
 var effort: Double;j:Integer;
@@ -465,9 +556,9 @@ begin
   if Air.Active then begin
     effort:=0;
     for j:=0 to BrakeCarCount-1 do
-      effort:=effort+0.5*(CylinderKN(speed,Nodes[j].TC[0])+CylinderKN(speed,Nodes[j].TC[1]))
-  end;
-  if ParkingApplied then effort:=Max(70.0*ParkingEffort(Network.CabIndex),effort);
+      effort:=effort+2*(AxleBrakeKN(speed,Nodes[j].TC[0],ParkingEffort(j))
+        +AxleBrakeKN(speed,Nodes[j].TC[1],ParkingEffort(j)))
+  end else if Air.Parked then effort:=Max(effort,4*BrakeCarCount*AxleBrakeKN(speed,0,1));
   if effort<=0.05 then begin Result:=drive; Exit end;
   effort:=Min(Abs(speed)*200,Min(225.0,effort+Max(0.0,-Sign(speed)*drive)));
   Result:=-Sign(speed)*effort;

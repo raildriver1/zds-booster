@@ -33,7 +33,7 @@ end;
 procedure AdvanceVehicle(j:Integer;h:Double);
 const mw=0.1/(0.43*0.43);
 var i,b,pass,id:Integer;
-  speed,oldV,psi,drag,tc,br,drive,cap,imp,old,transfer,delta,holding:Double;
+  speed,oldV,psi,drag,tc,br,drive,cap,imp,old,delta,holding:Double;
   canHold:Boolean;
   limits,brakes,used:array[0..3] of Double;
 begin
@@ -42,24 +42,23 @@ begin
     Nodes[j].SlideRatio[0]:=0;Nodes[j].SlideRatio[1]:=0;
     oldV:=V;
     speed:=Abs(V)*3.6;
-    psi:=(0.118+5/(27.5+speed))*AdhesionScale;
-    drag:=Mass*GRAVITY*(1.9+0.008*speed+0.00025*Sqr(speed))/1000;
+    if id=0 then psi:=30/(100+speed)*AdhesionScale
+    else psi:=(0.118+5/(27.5+speed))*AdhesionScale;
+    drag:=Mass*GRAVITY*(1.9+0.008*speed+0.00025*Sqr(speed)+700*Abs(CarCurve[j]))/1000;
     V:=V+Force*h/Mass;
     RailReport.Rolling:=RailReport.Rolling+EnsureRange(V*Mass/h,-drag,drag);
     V:=V-EnsureRange(V,-drag*h/Mass,drag*h/Mass);
     holding:=0;canHold:=Abs(oldV)<0.001;
-    transfer:=EnsureRange(15*Pitch.X,-0.12,0.12);
     for i:=0 to 3 do with Axle[i] do begin
       b:=i div 2;
       tc:=Air.MiddleTC;
       if j=0 then tc:=IfThen(b=0,Air.MotorFrontTC,Air.FrontTC);
       if j=TrainLast then tc:=IfThen(b=1,Air.MotorRearTC,Air.RearTC);
       if Air.Active and (TrainLast=BrakeCarCount-1) then tc:=Nodes[j].TC[b];
-      br:=CylinderKN(Abs(Rim)*3.6,tc)*0.25;
-      br:=Max(br,17.5*ParkingEffort(j)/(TrainLast+1));
+      br:=AxleBrakeKN(Abs(Rim)*3.6,tc,ParkingEffort(j));
       drive:=0;
       if (FirstBreak<0) and (id>0) and (b=MotorBogie(id)) then drive:=DriveKN[id]*0.5;
-      Load:=Mass*GRAVITY*0.25*(1+(2*b-1)*transfer+(2*(i mod 2)-1)*0.04*Primary[b].D);
+      Load:=Mass*GRAVITY*0.25;
       cap:=Load*psi*Grip/(1+Tanh(Abs(Rim-oldV)));
       if (id>0) and (b=MotorBogie(id)) then cap:=cap*SandScale;
       holding:=holding+Min(br,cap);

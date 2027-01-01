@@ -129,7 +129,7 @@ begin
  Moving(PickBrake,ControllerBrakingModelID,BRAKE_POS_X,BRAKE_POS_Y,BRAKE_POS_Z,-BrakeControllerAngle);
  Moving(PickRB,ButtonRBModelID,RB_X,RB_Y,RB_Z+RB_Offset,0);
  Moving(PickRBP,ButtonRBPModelID,RBP_X,RBP_Y,RBP_Z+RBP_Offset,0);
- Moving(PickRBS,ButtonRBSModelID,RBS_X,RBS_Y,RBS_Z+RBS_Offset,0);
+ Moving(PickRBS,ButtonRBSModelID,RBS_X+0.00206255*RBS_Offset,RBS_Y+0.00258523*RBS_Offset,RBS_Z+0.99999447*RBS_Offset,0);
  FillChar(tr,SizeOf(tr),0);
  for i:=0 to High(NewCabItems) do with NewCabItems[i],PickMeshes[i] do begin
    if (ModelID=0) or (ItemType=nciGeneric) then Continue;
